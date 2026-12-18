@@ -45,27 +45,26 @@ const NAV_ITEMS: NavItem[] = [
 
 function tailscaleSummary(tailscale: ReturnType<typeof useStatus>['tailscale'], loading: boolean) {
   if (loading && !tailscale) {
-    return { label: 'Checking…', dot: 'bg-zinc-500', tone: 'text-zinc-400', pulse: false, state: 'unknown' as const };
+    return { label: 'Checking…', dot: 'bg-neutral-500', tone: 'text-neutral-400', pulse: false };
   }
   if (!tailscale) {
-    return { label: 'Unavailable', dot: 'bg-zinc-500', tone: 'text-zinc-400', pulse: false, state: 'unknown' as const };
+    return { label: 'Unavailable', dot: 'bg-neutral-500', tone: 'text-neutral-400', pulse: false };
   }
   if (!tailscale.installed || tailscale.backend_state === 'NotInstalled') {
-    return { label: 'Not installed', dot: 'bg-amber-400', tone: 'text-amber-300', pulse: false, state: 'warning' as const };
+    return { label: 'Not installed', dot: 'bg-amber-400', tone: 'text-amber-400', pulse: false };
   }
   if (tailscale.backend_state === 'Running') {
     return {
       label: tailscale.serve_enabled ? 'Connected · HTTPS' : 'Connected',
       dot: 'bg-emerald-400',
-      tone: 'text-emerald-300',
+      tone: 'text-emerald-400',
       pulse: true,
-      state: 'up' as const,
     };
   }
   if (tailscale.backend_state === 'NeedsLogin') {
-    return { label: 'Needs login', dot: 'bg-amber-400', tone: 'text-amber-300', pulse: true, state: 'warning' as const };
+    return { label: 'Needs login', dot: 'bg-amber-400', tone: 'text-amber-400', pulse: true };
   }
-  return { label: 'Stopped', dot: 'bg-zinc-400', tone: 'text-zinc-400', pulse: false, state: 'unknown' as const };
+  return { label: 'Stopped', dot: 'bg-neutral-500', tone: 'text-neutral-400', pulse: false };
 }
 
 export function Layout() {
@@ -107,39 +106,44 @@ export function Layout() {
   const ts = tailscaleSummary(tailscale, tailscaleLoading);
 
   const sidebar = (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Brand */}
+    <div className="flex h-full min-h-0 flex-col bg-black">
+      {/* Brand header — T3 Code compact 52px chrome */}
       <div
         className={classNames(
-          'flex h-16 shrink-0 items-center gap-3 border-b border-white/[0.06] px-4',
+          'flex h-[52px] shrink-0 items-center gap-2.5 border-b border-white/[0.08] px-3',
           collapsed && 'lg:justify-center lg:px-0',
         )}
       >
-        <Link to="/" className="flex min-w-0 items-center gap-3" title="DSD — Dank Server Dashboard">
-          <Logo className="size-9" />
+        <Link to="/" className="flex min-w-0 items-center gap-2.5" title="DSD — Dank Server Dashboard">
+          <Logo className="size-7" />
           <div className={classNames('min-w-0', collapsed && 'lg:hidden')}>
-            <div className="flex items-center gap-2">
-              <span className="text-base font-bold leading-none tracking-tight text-white">DSD</span>
-              <span className="rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13px] font-semibold leading-none tracking-tight text-[#f1f3f7]">DSD</span>
+              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] leading-none text-neutral-400">
                 v{APP_VERSION}
               </span>
             </div>
-            <p className="mt-1 truncate text-[11px] text-zinc-500">Dank Server Dashboard</p>
+            <p className="mt-0.5 truncate text-[11px] text-neutral-500">Dank Server Dashboard</p>
           </div>
         </Link>
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="ml-auto rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100 lg:hidden"
+          className="ml-auto rounded-md p-1.5 text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100 lg:hidden"
           aria-label="Close navigation"
         >
-          <X className="size-5" />
+          <X className="size-4" />
         </button>
       </div>
 
-      {/* Nav */}
-      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        <p className={classNames('mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-600', collapsed && 'lg:hidden')}>
+      {/* Navigation — quiet monochrome T3 rows */}
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2.5">
+        <p
+          className={classNames(
+            'mb-1.5 px-2.5 text-[10px] font-medium uppercase tracking-[0.1em] text-neutral-500',
+            collapsed && 'lg:hidden',
+          )}
+        >
           Workspace
         </p>
         {NAV_ITEMS.map((item) => {
@@ -152,34 +156,27 @@ export function Layout() {
               title={collapsed ? item.label : undefined}
               className={({ isActive }) =>
                 classNames(
-                  'group relative flex items-center gap-3 rounded-xl px-2.5 py-2 text-sm font-medium transition-all duration-150',
+                  'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-100',
                   collapsed && 'lg:justify-center lg:px-0',
                   isActive
-                    ? 'bg-gradient-to-r from-emerald-500/[0.16] to-emerald-500/[0.04] text-white ring-1 ring-emerald-500/20'
-                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100',
+                    ? 'bg-[#191a1d] text-[#f1f3f7]'
+                    : 'text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-100',
                 )
               }
             >
               {({ isActive }) => (
                 <>
-                  <span
-                    className={classNames(
-                      'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-emerald-400 transition-opacity',
-                      isActive ? 'opacity-100' : 'opacity-0',
-                      collapsed && 'lg:hidden',
-                    )}
-                  />
                   <Icon
                     className={classNames(
-                      'size-[18px] shrink-0 transition-colors',
-                      isActive ? 'text-emerald-300' : 'text-zinc-500 group-hover:text-zinc-300',
+                      'size-[15px] shrink-0 transition-colors',
+                      isActive ? 'text-[#f1f3f7]' : 'text-neutral-500 group-hover:text-neutral-300',
                     )}
                   />
                   <span className={classNames('truncate', collapsed && 'lg:hidden')}>{item.label}</span>
                   {item.to === '/alerts' && activeAlerts > 0 && (
                     <span
                       className={classNames(
-                        'ml-auto rounded-full border border-rose-500/30 bg-rose-500/15 px-1.5 py-px text-[10px] font-semibold leading-4 text-rose-300 tnum',
+                        'ml-auto rounded bg-red-500/16 px-1.5 py-px text-[10px] font-medium leading-4 text-red-400 tnum',
                         collapsed && 'lg:hidden',
                       )}
                     >
@@ -193,74 +190,70 @@ export function Layout() {
         })}
       </nav>
 
-      {/* Status shortcuts + account */}
-      <div className="shrink-0 space-y-2 border-t border-white/[0.06] p-3">
+      {/* Compact status footer */}
+      <div className="shrink-0 space-y-1 border-t border-white/[0.08] p-2">
         <Link
           to="/tailscale"
           title={collapsed ? `Tailscale — ${ts.label}` : undefined}
           className={classNames(
-            'group flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 transition-colors hover:border-white/15 hover:bg-white/[0.05]',
-            collapsed && 'lg:justify-center lg:px-0 lg:py-2',
+            'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.05]',
+            collapsed && 'lg:justify-center lg:px-0',
           )}
         >
-          <span className="relative flex size-5 shrink-0 items-center justify-center">
-            <Network className={classNames('size-4', ts.tone)} />
-            <span className={classNames('absolute -right-0.5 -top-0.5 size-2 rounded-full ring-2 ring-[#0d1016]', ts.dot)}>
-              {ts.pulse && <span className={classNames('absolute inline-flex size-full animate-ping rounded-full opacity-60', ts.dot)} />}
+          <span className="relative flex size-4 shrink-0 items-center justify-center">
+            <Network className={classNames('size-3.5', ts.tone)} />
+            <span className={classNames('absolute -right-0.5 -top-0.5 size-1.5 rounded-full ring-2 ring-black', ts.dot)}>
+              {ts.pulse && (
+                <span className={classNames('absolute inline-flex size-full animate-ping rounded-full opacity-60', ts.dot)} />
+              )}
             </span>
           </span>
           <span className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-            <span className="block text-xs font-medium text-zinc-200">Tailscale</span>
-            <span className={classNames('block truncate text-[11px]', ts.tone)}>{ts.label}</span>
+            <span className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-neutral-300">Tailscale</span>
+              <span className={classNames('truncate text-[11px]', ts.tone)}>{ts.label}</span>
+            </span>
           </span>
-          <ChevronRight className={classNames('size-3.5 shrink-0 text-zinc-600 transition-transform group-hover:translate-x-0.5', collapsed && 'lg:hidden')} />
         </Link>
 
         <Link
           to="/alerts"
           title={collapsed ? `Active alerts — ${activeAlerts}` : undefined}
           className={classNames(
-            'group flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 transition-colors hover:border-white/15 hover:bg-white/[0.05]',
-            collapsed && 'lg:justify-center lg:px-0 lg:py-2',
+            'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.05]',
+            collapsed && 'lg:justify-center lg:px-0',
           )}
         >
-          <span className="relative flex size-5 shrink-0 items-center justify-center">
-            <BellRing className={classNames('size-4', activeAlerts > 0 ? 'text-rose-300' : 'text-zinc-500')} />
+          <span className="relative flex size-4 shrink-0 items-center justify-center">
+            <BellRing className={classNames('size-3.5', activeAlerts > 0 ? 'text-red-400' : 'text-neutral-500')} />
             {collapsed && activeAlerts > 0 && (
-              <span className="absolute -right-1 -top-1 size-2 rounded-full bg-rose-400 ring-2 ring-[#0d1016] lg:block" />
+              <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-red-400 ring-2 ring-black lg:block" />
             )}
           </span>
           <span className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-            <span className="block text-xs font-medium text-zinc-200">Active alerts</span>
-            <span className={classNames('block text-[11px]', activeAlerts > 0 ? 'text-rose-300' : 'text-zinc-500')}>
-              {activeAlerts > 0 ? `${activeAlerts} firing` : 'All clear'}
+            <span className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-neutral-300">Alerts</span>
+              <span className={classNames('text-[11px] tnum', activeAlerts > 0 ? 'text-red-400' : 'text-neutral-500')}>
+                {activeAlerts > 0 ? `${activeAlerts} firing` : 'All clear'}
+              </span>
             </span>
-          </span>
-          <span
-            className={classNames(
-              'rounded-full border px-1.5 py-px text-[10px] font-semibold leading-4 tnum',
-              activeAlerts > 0
-                ? 'border-rose-500/30 bg-rose-500/15 text-rose-300'
-                : 'border-white/10 bg-white/[0.05] text-zinc-400',
-              collapsed && 'lg:hidden',
-            )}
-          >
-            {activeAlerts}
           </span>
         </Link>
 
+        <div className="my-1 h-px bg-white/[0.06]" />
+
         <div
           className={classNames(
-            'flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2',
-            collapsed && 'lg:flex-col lg:gap-1.5 lg:border-transparent lg:bg-transparent lg:p-0',
+            'flex items-center gap-2 rounded-lg px-2 py-1.5',
+            collapsed && 'lg:flex-col lg:gap-1 lg:px-0',
           )}
         >
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400/30 to-cyan-400/20 text-sm font-semibold uppercase text-emerald-200 ring-1 ring-white/10">
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-white/[0.1] bg-[#141416] text-xs font-medium uppercase text-neutral-200">
             {user?.username.slice(0, 1) ?? '?'}
           </div>
           <div className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-            <p className="truncate text-xs font-medium text-zinc-100">{user?.username}</p>
-            <div className="mt-0.5">
+            <div className="flex items-center gap-1.5">
+              <p className="truncate text-xs font-medium text-[#f1f3f7]">{user?.username}</p>
               <RoleBadge role={user?.role ?? 'viewer'} />
             </div>
           </div>
@@ -268,14 +261,14 @@ export function Layout() {
             label="Sign out"
             icon={LogOut}
             onClick={() => void logout()}
-            className={classNames('hover:bg-rose-500/15 hover:text-rose-300', collapsed && 'lg:hidden')}
+            className={classNames('size-7 hover:bg-red-500/14 hover:text-red-300', collapsed && 'lg:hidden')}
           />
         </div>
 
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="hidden w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-300 lg:flex"
+          className="hidden w-full items-center justify-center gap-1.5 rounded-md py-1 text-[11px] text-neutral-500 transition-colors hover:bg-white/[0.05] hover:text-neutral-300 lg:flex"
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
@@ -286,11 +279,11 @@ export function Layout() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-canvas text-zinc-100">
+    <div className="flex h-screen w-full overflow-hidden bg-black text-[#f1f3f7]">
       {/* Mobile backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/65 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-30 bg-black/75 backdrop-blur-xs lg:hidden"
           onClick={() => setMobileOpen(false)}
           aria-hidden
         />
@@ -299,46 +292,46 @@ export function Layout() {
       {/* Sidebar */}
       <aside
         className={classNames(
-          'fixed inset-y-0 left-0 z-40 w-[272px] border-r border-white/[0.07] bg-[#0a0d12]/95 backdrop-blur-xl transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0 lg:bg-[#0a0d12]',
+          'fixed inset-y-0 left-0 z-40 w-[252px] border-r border-white/[0.08] bg-black transition-transform duration-150 lg:static lg:z-auto lg:translate-x-0',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
-          collapsed ? 'lg:w-[76px]' : 'lg:w-[260px]',
+          collapsed ? 'lg:w-[60px]' : 'lg:w-[240px]',
         )}
       >
         {sidebar}
       </aside>
 
-      {/* Main column */}
-      <div className="flex h-full min-w-0 flex-1 flex-col">
-        <header className="z-20 flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.06] bg-canvas/85 px-3 backdrop-blur-xl sm:px-5">
+      {/* Main workspace column */}
+      <div className="flex h-full min-w-0 flex-1 flex-col bg-black">
+        <header className="z-20 flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[0.08] bg-black/90 px-3 backdrop-blur-md sm:px-5">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="rounded-lg p-2 text-zinc-400 hover:bg-white/5 hover:text-zinc-100 lg:hidden"
+            className="rounded-md p-1.5 text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100 lg:hidden"
             aria-label="Open navigation"
           >
-            <Menu className="size-5" />
+            <Menu className="size-4" />
           </button>
 
           <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-sm font-semibold text-zinc-100">{currentTitle}</h1>
+            <h1 className="truncate text-[13px] font-medium text-[#f1f3f7]">{currentTitle}</h1>
             {snapshot && (
               <>
-                <span className="hidden text-zinc-700 sm:inline">/</span>
-                <span className="hidden truncate text-xs text-zinc-500 sm:inline">
+                <span className="hidden text-neutral-700 sm:inline">/</span>
+                <span className="hidden truncate font-mono text-[11px] text-neutral-500 sm:inline">
                   {snapshot.hostname} · {snapshot.os}
                 </span>
               </>
             )}
           </div>
 
-          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+          <div className="ml-auto flex items-center gap-2">
             {snapshot && (
-              <span className="hidden items-center gap-1.5 text-[11px] text-zinc-500 md:flex">
-                <span className="text-zinc-600">Uptime</span>
-                <span className="mono text-zinc-300">{formatUptime(snapshot.uptime_secs)}</span>
+              <span className="hidden items-center gap-1.5 text-[11px] text-neutral-500 md:flex">
+                <span>Uptime</span>
+                <span className="mono text-neutral-300">{formatUptime(snapshot.uptime_secs)}</span>
               </span>
             )}
-            <span className="hidden h-4 w-px bg-white/10 md:block" />
+            <span className="hidden h-3.5 w-px bg-white/[0.08] md:block" />
             {connected ? (
               <Badge tone="emerald" dot pulse>
                 Live
@@ -354,16 +347,16 @@ export function Layout() {
             )}
             <Link
               to="/terminal"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-emerald-500/30 hover:bg-emerald-500/10 hover:text-emerald-200"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] px-2.5 text-xs font-medium text-neutral-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7]"
               title="Open web terminal"
             >
-              <SquareTerminal className="size-3.5" />
+              <SquareTerminal className="size-3.5 text-neutral-400" />
               <span className="hidden sm:inline">Terminal</span>
             </Link>
             {user?.role === 'admin' && (
               <Link
                 to="/alerts"
-                className="hidden items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/[0.08] sm:inline-flex"
+                className="hidden h-7 w-7 items-center justify-center rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7] sm:inline-flex"
                 title="Alerts & settings"
               >
                 <Settings2 className="size-3.5" />
@@ -378,7 +371,7 @@ export function Layout() {
           </main>
         ) : (
           <main className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
+            <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-5 lg:p-6">
               <Outlet />
             </div>
           </main>

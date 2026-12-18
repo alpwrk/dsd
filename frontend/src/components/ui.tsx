@@ -29,20 +29,22 @@ type ButtonSize = 'xs' | 'sm' | 'md';
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
-    'bg-emerald-500 text-emerald-950 hover:bg-emerald-400 active:bg-emerald-500 font-semibold shadow-[0_0_24px_-8px_rgba(16,185,129,0.65)]',
+    'border border-transparent bg-[var(--color-primary)] text-white shadow-xs inset-shadow-[0_1px_rgba(255,255,255,0.16)] hover:bg-[var(--color-primary-hover)] active:scale-[0.97] font-medium',
   secondary:
-    'border border-white/10 bg-white/[0.05] text-zinc-100 hover:border-white/20 hover:bg-white/[0.09]',
-  ghost: 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100',
+    'border border-white/[0.11] bg-white/[0.04] text-neutral-100 inset-shadow-[0_-1px_rgba(255,255,255,0.04)] hover:border-white/[0.16] hover:bg-white/[0.08] active:scale-[0.97]',
+  ghost:
+    'border border-transparent text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100 active:scale-[0.97]',
   danger:
-    'border border-rose-500/25 bg-rose-500/10 text-rose-300 hover:border-rose-500/40 hover:bg-rose-500/20',
-  outline: 'border border-white/10 bg-transparent text-zinc-200 hover:bg-white/[0.06]',
-  cyan: 'border border-cyan-500/30 bg-cyan-500/12 text-cyan-300 hover:bg-cyan-500/20',
+    'border border-red-500/25 bg-red-500/12 text-red-300 hover:border-red-500/40 hover:bg-red-500/20 active:scale-[0.97]',
+  outline:
+    'border border-white/[0.11] bg-transparent text-neutral-200 hover:bg-white/[0.06] active:scale-[0.97]',
+  cyan: 'border border-blue-500/25 bg-blue-500/12 text-blue-300 hover:bg-blue-500/20 active:scale-[0.97]',
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  xs: 'h-7 gap-1 rounded-md px-2 text-[11px]',
-  sm: 'h-8 gap-1.5 rounded-lg px-2.5 text-xs',
-  md: 'h-9 gap-2 rounded-lg px-3.5 text-sm',
+  xs: 'h-6 gap-1 rounded-md px-2 text-[11px]',
+  sm: 'h-7 gap-1.5 rounded-[var(--control-radius)] px-2.5 text-xs',
+  md: 'h-8 gap-1.5 rounded-[var(--control-radius)] px-3 text-[13px]',
 };
 
 export function buttonClasses(variant: ButtonVariant = 'secondary', size: ButtonSize = 'md', extra?: string): string {
@@ -144,14 +146,14 @@ export function IconButton({
 export type BadgeTone = 'zinc' | 'emerald' | 'cyan' | 'amber' | 'rose' | 'violet' | 'brand' | 'sky';
 
 const badgeTones: Record<BadgeTone, string> = {
-  zinc: 'border-white/10 bg-white/[0.06] text-zinc-300',
-  emerald: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-300',
-  cyan: 'border-cyan-500/25 bg-cyan-500/12 text-cyan-300',
-  amber: 'border-amber-500/25 bg-amber-500/12 text-amber-300',
-  rose: 'border-rose-500/25 bg-rose-500/12 text-rose-300',
-  violet: 'border-violet-500/25 bg-violet-500/12 text-violet-300',
-  brand: 'border-red-500/30 bg-red-500/15 text-red-300',
-  sky: 'border-sky-500/25 bg-sky-500/12 text-sky-300',
+  zinc: 'border-white/[0.08] bg-white/[0.04] text-neutral-300',
+  emerald: 'border-transparent bg-emerald-500/14 text-emerald-400',
+  cyan: 'border-transparent bg-blue-500/14 text-blue-400',
+  amber: 'border-transparent bg-amber-500/14 text-amber-400',
+  rose: 'border-transparent bg-red-500/14 text-red-400',
+  violet: 'border-transparent bg-violet-500/14 text-violet-300',
+  brand: 'border-transparent bg-blue-500/16 text-blue-300',
+  sky: 'border-transparent bg-sky-500/14 text-sky-400',
 };
 
 const dotTones: Record<BadgeTone, string> = {
@@ -181,7 +183,7 @@ export function Badge({
   return (
     <span
       className={classNames(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4',
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-4',
         badgeTones[tone],
         className,
       )}
@@ -304,16 +306,16 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div className="flex min-w-0 items-center gap-3.5">
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
+      <div className="flex min-w-0 items-center gap-3">
         {Icon && (
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.09] to-white/[0.02] text-emerald-300 shadow-inner">
-            <Icon className="size-5" />
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-neutral-300">
+            <Icon className="size-4" />
           </div>
         )}
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">{title}</h1>
-          {description && <p className="mt-1 max-w-2xl text-sm text-zinc-500">{description}</p>}
+          <h1 className="text-lg font-semibold tracking-tight text-[#f1f3f7]">{title}</h1>
+          {description && <p className="mt-0.5 max-w-2xl text-xs text-neutral-400">{description}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -449,8 +451,8 @@ export function Toggle({
         'relative inline-flex shrink-0 items-center rounded-full border transition-colors duration-200 disabled:opacity-40',
         size === 'sm' ? 'h-4.5 w-8' : 'h-5 w-9',
         checked
-          ? 'border-emerald-400/50 bg-emerald-500/80'
-          : 'border-white/12 bg-white/[0.07]',
+          ? 'border-[var(--color-primary)] bg-[var(--color-primary)]'
+          : 'border-white/[0.12] bg-white/[0.07]',
       )}
     >
       <span
@@ -489,7 +491,7 @@ export function Tabs<T extends string>({
   return (
     <div
       className={classNames(
-        'inline-flex max-w-full gap-1 overflow-x-auto rounded-xl border border-white/[0.07] bg-white/[0.025] p-1',
+        'inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-white/[0.025] p-0.5',
         className,
       )}
     >
@@ -502,19 +504,19 @@ export function Tabs<T extends string>({
             type="button"
             onClick={() => onChange(tab.id)}
             className={classNames(
-              'inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+              'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
               isActive
-                ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
-                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200',
+                ? 'bg-[#191a1d] text-[#f1f3f7] ring-1 ring-white/[0.09]'
+                : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-200',
             )}
           >
-            {Icon && <Icon className={classNames('size-3.5', isActive ? 'text-emerald-300' : '')} />}
+            {Icon && <Icon className={classNames('size-3.5', isActive ? 'text-[#f1f3f7]' : 'text-neutral-500')} />}
             {tab.label}
             {tab.count !== undefined && (
               <span
                 className={classNames(
-                  'rounded-full px-1.5 py-px text-[10px] leading-4 tnum',
-                  isActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/[0.07] text-zinc-400',
+                  'rounded px-1.5 py-px text-[10px] leading-4 tnum',
+                  isActive ? 'bg-white/[0.09] text-neutral-200' : 'bg-white/[0.05] text-neutral-500',
                 )}
               >
                 {tab.count}
@@ -588,14 +590,14 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={classNames(
-          'relative z-10 flex max-h-[92vh] w-full animate-slide-up flex-col overflow-hidden rounded-t-2xl border border-white/10 bg-[#0d1016] shadow-2xl shadow-black/60 sm:rounded-2xl',
+          'relative z-10 flex max-h-[92vh] w-full animate-slide-up flex-col overflow-hidden rounded-t-xl border border-white/[0.11] bg-[#0c0c0d] shadow-2xl shadow-black/80 sm:rounded-xl',
           modalSizes[size],
         )}
       >
         <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] px-5 py-4">
           <div className="flex min-w-0 items-start gap-3">
             {Icon && (
-              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-emerald-300">
+              <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-neutral-300">
                 <Icon className="size-4" />
               </div>
             )}
@@ -658,14 +660,14 @@ export function Drawer({
         aria-modal="true"
         aria-label={title}
         className={classNames(
-          'relative z-10 flex h-full w-full animate-slide-in-right flex-col border-l border-white/10 bg-[#0b0e13] shadow-2xl shadow-black/70',
+          'relative z-10 flex h-full w-full animate-slide-in-right flex-col border-l border-white/[0.1] bg-[#0a0a0b] shadow-2xl shadow-black/80',
           width,
         )}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
             {Icon && (
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-emerald-300">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-neutral-300">
                 <Icon className="size-4" />
               </div>
             )}

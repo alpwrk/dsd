@@ -82,9 +82,9 @@ function aggregateNetworks(snapshot: SystemSnapshot): NetAggregate {
 }
 
 const TONE_COLORS: Record<'emerald' | 'amber' | 'rose', string> = {
-  emerald: '#34d399',
-  amber: '#fbbf24',
-  rose: '#fb7185',
+  emerald: '#5b72f5',
+  amber: '#f59e0b',
+  rose: '#f87171',
 };
 
 const TONE_METER: Record<'emerald' | 'amber' | 'rose', 'emerald' | 'amber' | 'rose'> = {
@@ -346,15 +346,13 @@ export function OverviewPage() {
       )}
 
       {/* Live metric cards */}
-      <section aria-label="Live system metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Live system metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {/* CPU */}
-        <Card className="flex flex-col p-5">
+        <Card className="flex flex-col p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
-                <Cpu className="size-4" />
-              </div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">CPU</span>
+            <div className="flex items-center gap-2">
+              <Cpu className="size-3.5 text-neutral-400" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">CPU</span>
             </div>
             {snapshot && (
               <Badge tone="zinc">
@@ -362,130 +360,124 @@ export function OverviewPage() {
               </Badge>
             )}
           </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
+          <div className="mt-3 flex items-baseline gap-1">
             {snapshot ? (
               <>
-                <span className="mono text-3xl font-semibold tracking-tight text-white">{cpuPct.toFixed(1)}</span>
-                <span className="text-lg text-zinc-500">%</span>
+                <span className="mono text-2xl font-semibold tracking-tight text-[#f1f3f7]">{cpuPct.toFixed(1)}</span>
+                <span className="text-sm text-neutral-500">%</span>
               </>
             ) : (
-              <Skeleton className="h-9 w-28" />
+              <Skeleton className="h-8 w-24" />
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-zinc-500" title="1 / 5 / 15 minute load average">
+          <p className="mt-1 truncate font-mono text-[11px] text-neutral-500" title="1 / 5 / 15 minute load average">
             {snapshot ? `Load ${(snapshot.load_avg ?? []).slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}` : '\u00a0'}
           </p>
-          <div className="mt-3">
+          <div className="mt-2.5">
             <Meter value={cpuPct} color={TONE_METER[pctTone(cpuPct)]} />
           </div>
-          <div className="mt-auto pt-3">
-            <Sparkline values={cpuSeries} color={TONE_COLORS[pctTone(cpuPct)]} height={34} />
+          <div className="mt-auto pt-2.5">
+            <Sparkline values={cpuSeries} color={TONE_COLORS[pctTone(cpuPct)]} height={30} />
           </div>
         </Card>
 
         {/* Memory */}
-        <Card className="flex flex-col p-5">
+        <Card className="flex flex-col p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-cyan-500/20 bg-cyan-500/10 text-cyan-300">
-                <MemoryStick className="size-4" />
-              </div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Memory</span>
+            <div className="flex items-center gap-2">
+              <MemoryStick className="size-3.5 text-neutral-400" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Memory</span>
             </div>
             {snapshot && <Badge tone={pctTone(memPct) === 'emerald' ? 'cyan' : pctTone(memPct)}>{formatPct(memPct, 0)}</Badge>}
           </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
+          <div className="mt-3 flex items-baseline gap-1.5">
             {snapshot ? (
               <>
-                <span className="mono text-3xl font-semibold tracking-tight text-white">
+                <span className="mono text-2xl font-semibold tracking-tight text-[#f1f3f7]">
                   {formatBytes(snapshot.mem_used_bytes, 1)}
                 </span>
-                <span className="text-sm text-zinc-500">/ {formatBytes(snapshot.mem_total_bytes, 1)}</span>
+                <span className="text-xs text-neutral-500">/ {formatBytes(snapshot.mem_total_bytes, 1)}</span>
               </>
             ) : (
-              <Skeleton className="h-9 w-36" />
+              <Skeleton className="h-8 w-32" />
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-zinc-500">
+          <p className="mt-1 truncate font-mono text-[11px] text-neutral-500">
             {snapshot
               ? snapshot.swap_total_bytes > 0
                 ? `Swap ${formatBytes(snapshot.swap_used_bytes)} / ${formatBytes(snapshot.swap_total_bytes)} (${swapPct.toFixed(0)}%)`
                 : 'Swap not configured'
               : '\u00a0'}
           </p>
-          <div className="mt-3">
+          <div className="mt-2.5">
             <Meter value={memPct} color={TONE_METER[pctTone(memPct)]} />
           </div>
-          <div className="mt-auto pt-3">
-            <Sparkline values={memSeries} color="#22d3ee" height={34} />
+          <div className="mt-auto pt-2.5">
+            <Sparkline values={memSeries} color="#60a5fa" height={30} />
           </div>
         </Card>
 
         {/* Storage */}
-        <Card className="flex flex-col p-5">
+        <Card className="flex flex-col p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-amber-500/20 bg-amber-500/10 text-amber-300">
-                <HardDrive className="size-4" />
-              </div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Storage</span>
+            <div className="flex items-center gap-2">
+              <HardDrive className="size-3.5 text-neutral-400" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Storage</span>
             </div>
             {primaryDisk && <Badge tone="zinc">{primaryDisk.fs}</Badge>}
           </div>
-          <div className="mt-4 flex items-baseline gap-1.5">
+          <div className="mt-3 flex items-baseline gap-1.5">
             {snapshot ? (
               primaryDisk ? (
                 <>
-                  <span className="mono text-3xl font-semibold tracking-tight text-white">
+                  <span className="mono text-2xl font-semibold tracking-tight text-[#f1f3f7]">
                     {primaryDiskPct.toFixed(0)}
                   </span>
-                  <span className="text-lg text-zinc-500">%</span>
-                  <span className="ml-1 truncate text-xs text-zinc-500">
+                  <span className="text-sm text-neutral-500">%</span>
+                  <span className="ml-1 truncate text-xs text-neutral-500">
                     {formatBytes(primaryDisk.used_bytes)} / {formatBytes(primaryDisk.total_bytes)}
                   </span>
                 </>
               ) : (
-                <span className="text-sm text-zinc-500">No disks reported</span>
+                <span className="text-sm text-neutral-500">No disks reported</span>
               )
             ) : (
-              <Skeleton className="h-9 w-28" />
+              <Skeleton className="h-8 w-24" />
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-zinc-500">
+          <p className="mt-1 truncate font-mono text-[11px] text-neutral-500">
             {primaryDisk ? `${primaryDisk.mount} · ${primaryDisk.name}` : '\u00a0'}
           </p>
-          <div className="mt-3">
+          <div className="mt-2.5">
             <Meter value={primaryDiskPct} color={TONE_METER[pctTone(primaryDiskPct)]} />
           </div>
-          <div className="mt-auto space-y-1.5 pt-3">
+          <div className="mt-auto space-y-1.5 pt-2.5">
             {disks.slice(primaryDisk ? 1 : 0, primaryDisk ? 3 : 2).map((d) => {
               const pct = toPercent(d.used_bytes, d.total_bytes);
               return (
                 <div key={`${d.name}-${d.mount}`} className="flex items-center gap-2 text-[11px]">
-                  <span className="w-12 shrink-0 truncate font-mono text-zinc-400" title={d.mount}>
+                  <span className="w-12 shrink-0 truncate font-mono text-neutral-400" title={d.mount}>
                     {d.mount}
                   </span>
                   <div className="min-w-0 flex-1">
                     <Meter value={pct} color={TONE_METER[pctTone(pct)]} className="h-1" />
                   </div>
-                  <span className="w-9 shrink-0 text-right font-mono text-zinc-500 tnum">{pct.toFixed(0)}%</span>
+                  <span className="w-9 shrink-0 text-right font-mono text-neutral-500 tnum">{pct.toFixed(0)}%</span>
                 </div>
               );
             })}
             {disks.length === 0 && snapshot && (
-              <span className="text-[11px] text-zinc-600">No filesystem data available.</span>
+              <span className="text-[11px] text-neutral-600">No filesystem data available.</span>
             )}
           </div>
         </Card>
 
         {/* Network */}
-        <Card className="flex flex-col p-5">
+        <Card className="flex flex-col p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-violet-500/20 bg-violet-500/10 text-violet-300">
-                <Activity className="size-4" />
-              </div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Network</span>
+            <div className="flex items-center gap-2">
+              <Activity className="size-3.5 text-neutral-400" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Network</span>
             </div>
             {snapshot && (
               <Badge tone="zinc" className="max-w-[120px]">
@@ -495,25 +487,25 @@ export function OverviewPage() {
           </div>
           {snapshot ? (
             <>
-              <div className="mt-4 space-y-2">
+              <div className="mt-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    <ArrowDown className="size-3.5 text-cyan-400" />
+                  <span className="flex items-center gap-1.5 text-xs text-neutral-500">
+                    <ArrowDown className="size-3.5 text-blue-400" />
                     RX
                   </span>
-                  <span className="mono text-lg font-semibold tracking-tight text-cyan-300">{formatRate(net.rx)}</span>
+                  <span className="mono text-base font-semibold tracking-tight text-[#f1f3f7]">{formatRate(net.rx)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    <ArrowUp className="size-3.5 text-amber-400" />
+                  <span className="flex items-center gap-1.5 text-xs text-neutral-500">
+                    <ArrowUp className="size-3.5 text-neutral-400" />
                     TX
                   </span>
-                  <span className="mono text-lg font-semibold tracking-tight text-amber-300">{formatRate(net.tx)}</span>
+                  <span className="mono text-base font-semibold tracking-tight text-neutral-300">{formatRate(net.tx)}</span>
                 </div>
               </div>
-              <div className="mt-auto pt-3">
-                <div className="divider mb-2.5" />
-                <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-zinc-500">
+              <div className="mt-auto pt-2.5">
+                <div className="divider mb-2" />
+                <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-neutral-500">
                   <span className="truncate">↓ {formatBytes(net.rxTotal)}</span>
                   <span className="truncate">↑ {formatBytes(net.txTotal)}</span>
                 </div>
@@ -521,11 +513,11 @@ export function OverviewPage() {
             </>
           ) : (
             <>
-              <div className="mt-4 space-y-3">
+              <div className="mt-3 space-y-2.5">
                 <Skeleton className="h-5 w-full" />
                 <Skeleton className="h-5 w-3/4" />
               </div>
-              <div className="mt-auto pt-3">
+              <div className="mt-auto pt-2.5">
                 <Skeleton className="h-4 w-2/3" />
               </div>
             </>
@@ -897,32 +889,32 @@ function QuickStat({
   highlight?: boolean;
 }) {
   const toneBox = {
-    emerald: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300',
-    amber: 'border-amber-500/20 bg-amber-500/10 text-amber-300',
-    rose: 'border-rose-500/20 bg-rose-500/10 text-rose-300',
-    cyan: 'border-cyan-500/20 bg-cyan-500/10 text-cyan-300',
-    zinc: 'border-white/10 bg-white/[0.04] text-zinc-400',
+    emerald: 'border-white/[0.08] bg-white/[0.03] text-neutral-300',
+    amber: 'border-amber-500/20 bg-amber-500/10 text-amber-400',
+    rose: 'border-red-500/20 bg-red-500/10 text-red-400',
+    cyan: 'border-white/[0.08] bg-white/[0.03] text-blue-400',
+    zinc: 'border-white/[0.08] bg-white/[0.03] text-neutral-400',
   }[tone];
   return (
     <Link
       to={to}
       className={classNames(
-        'card card-hover group flex items-center gap-3.5 px-4 py-3.5',
-        highlight && tone === 'rose' && 'border-rose-500/20',
-        highlight && tone === 'amber' && 'border-amber-500/20',
+        'card card-hover group flex items-center gap-3 px-3.5 py-3',
+        highlight && tone === 'rose' && 'border-red-500/25',
+        highlight && tone === 'amber' && 'border-amber-500/25',
       )}
     >
-      <div className={classNames('flex size-10 shrink-0 items-center justify-center rounded-xl border', toneBox)}>
-        <Icon className="size-[18px]" />
+      <div className={classNames('flex size-8 shrink-0 items-center justify-center rounded-lg border', toneBox)}>
+        <Icon className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">{label}</p>
+        <p className="text-[11px] font-medium text-neutral-400">{label}</p>
         <div className="mt-0.5 flex items-baseline gap-2">
-          <span className="mono text-xl font-semibold leading-none text-white tnum">{value}</span>
-          <span className="truncate text-[11px] text-zinc-500">{hint}</span>
+          <span className="mono text-lg font-semibold leading-none text-[#f1f3f7] tnum">{value}</span>
+          <span className="truncate text-[11px] text-neutral-500">{hint}</span>
         </div>
       </div>
-      <ArrowRight className="size-4 shrink-0 text-zinc-600 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-300" />
+      <ArrowRight className="size-3.5 shrink-0 text-neutral-600 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-300" />
     </Link>
   );
 }

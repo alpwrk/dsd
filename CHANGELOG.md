@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-19
+### Changed
+- Reworked dashboard visual design to match `pingdotgg/t3code` aesthetic: true-black `#000` canvas and sidebar, flat neutral raised surfaces with `1px` hairline borders, T3 indigo-blue (`oklch(0.571 0.21 264)`) primary actions, compact 52px topbar & 240px monochrome sidebar, and refined developer-tool typography and density.
+
 ## [0.1.0] - 2026-12-18
 ### Added
 - Initial architecture, versioning system, and unified API contract for DSD (Dank Server Dashboard).

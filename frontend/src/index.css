@@ -1,20 +1,36 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 
-  --color-canvas: #07090d;
-  --color-panel: #0d1016;
-  --color-panel-2: #12161e;
-  --color-panel-3: #191e28;
-  --color-brand: #dc2626;
-  --color-brand-soft: #ef4444;
+  /* T3 Code true-black & neutral raised surface hierarchy */
+  --color-canvas: #000000;
+  --color-panel: #0b0b0c;
+  --color-panel-2: #111113;
+  --color-panel-3: #191a1d;
+  --color-primary: oklch(0.571 0.21 264);
+  --color-primary-hover: oklch(0.615 0.21 264);
+  --color-brand: oklch(0.571 0.21 264);
+  --color-brand-soft: oklch(0.64 0.19 264);
 
-  --animate-fade-in: fade-in 0.18s ease-out;
-  --animate-slide-up: slide-up 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-slide-in-right: slide-in-right 0.24s cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-shimmer: shimmer 1.8s linear infinite;
+  --animate-fade-in: fade-in 0.14s ease-out;
+  --animate-slide-up: slide-up 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-slide-in-right: slide-in-right 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-shimmer: shimmer 2.2s linear infinite;
+}
+
+:root {
+  --control-radius: 0.5rem;
+  --workspace-topbar-height: 52px;
+  --surface-raised: color-mix(in srgb, #0a0a0a 96%, #ffffff);
+  --surface-elevated: color-mix(in srgb, #0a0a0a 92%, #ffffff);
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-input: rgba(255, 255, 255, 0.12);
+  --accent-row: #191a1d;
+  --fg-primary: #f1f3f7;
+  --fg-muted: #a3a3a3;
+  --fg-subtle: #737373;
 }
 
 @keyframes fade-in {
@@ -29,7 +45,7 @@
 @keyframes slide-up {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(6px) scale(0.99);
   }
   to {
     opacity: 1;
@@ -69,21 +85,23 @@
   body {
     margin: 0;
     background-color: var(--color-canvas);
-    color: #e4e4e7;
+    color: var(--fg-primary);
     font-family: var(--font-sans);
+    font-size: 14px;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overflow: hidden;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+    scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
   }
 
   ::-webkit-scrollbar {
-    width: 9px;
-    height: 9px;
+    width: 6px;
+    height: 6px;
   }
 
   ::-webkit-scrollbar-track {
@@ -91,20 +109,16 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.22);
     border-radius: 9999px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.24);
-    border: 2px solid transparent;
-    background-clip: padding-box;
+    background: rgba(255, 255, 255, 0.36);
   }
 
   ::selection {
-    background: rgba(16, 185, 129, 0.3);
+    background: rgba(91, 114, 245, 0.32);
     color: #fff;
   }
 
@@ -118,45 +132,46 @@
   }
 
   :focus-visible {
-    outline: 2px solid rgba(16, 185, 129, 0.65);
-    outline-offset: 2px;
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
   }
 
   input[type='checkbox'],
   input[type='radio'] {
-    accent-color: #10b981;
+    accent-color: var(--color-primary);
   }
 }
 
 @layer components {
   .input {
     width: 100%;
-    border-radius: 0.5rem;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background-color: rgba(7, 9, 13, 0.7);
-    padding: 0.5rem 0.75rem;
-    font-size: 0.875rem;
-    line-height: 1.35rem;
-    color: #f4f4f5;
+    border-radius: var(--control-radius);
+    border: 1px solid var(--border-input);
+    background-color: rgba(255, 255, 255, 0.03);
+    padding: 0.4375rem 0.6875rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: var(--fg-primary);
     outline: none;
     transition:
-      border-color 0.15s ease,
-      box-shadow 0.15s ease,
-      background-color 0.15s ease;
+      border-color 0.14s ease,
+      box-shadow 0.14s ease,
+      background-color 0.14s ease;
   }
 
   .input::placeholder {
-    color: #71717a;
+    color: var(--fg-subtle);
   }
 
   .input:hover:not(:disabled) {
     border-color: rgba(255, 255, 255, 0.18);
+    background-color: rgba(255, 255, 255, 0.045);
   }
 
   .input:focus {
-    border-color: rgba(16, 185, 129, 0.6);
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
-    background-color: rgba(7, 9, 13, 0.9);
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 24%, transparent);
+    background-color: rgba(255, 255, 255, 0.04);
   }
 
   .input:disabled {
@@ -166,15 +181,15 @@
   select.input {
     appearance: none;
     padding-right: 2rem;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
-    background-position: right 0.65rem center;
-    background-size: 1rem;
+    background-position: right 0.6rem center;
+    background-size: 0.9rem;
   }
 
   select.input option {
-    background-color: #12161e;
-    color: #f4f4f5;
+    background-color: #111113;
+    color: #f1f3f7;
   }
 
   .label {
@@ -182,32 +197,25 @@
     margin-bottom: 0.375rem;
     font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.01em;
-    color: #a1a1aa;
+    color: var(--fg-muted);
   }
 
+  /* Quiet T3 Code raised surface: matte neutral card, crisp hairline border, zero glow */
   .card {
-    border-radius: 0.875rem;
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    background: linear-gradient(180deg, rgba(19, 23, 31, 0.92) 0%, rgba(13, 16, 22, 0.94) 100%);
-    box-shadow:
-      0 1px 0 0 rgba(255, 255, 255, 0.03) inset,
-      0 10px 30px -18px rgba(0, 0, 0, 0.7);
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-hairline);
+    background-color: var(--surface-raised);
   }
 
   .card-hover {
     transition:
-      border-color 0.18s ease,
-      transform 0.18s ease,
-      box-shadow 0.18s ease,
-      background-color 0.18s ease;
+      border-color 0.15s ease,
+      background-color 0.15s ease;
   }
 
   .card-hover:hover {
-    border-color: rgba(255, 255, 255, 0.14);
-    box-shadow:
-      0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
-      0 16px 40px -24px rgba(0, 0, 0, 0.9);
+    border-color: rgba(255, 255, 255, 0.15);
+    background-color: var(--surface-elevated);
   }
 
   .tnum {
@@ -220,43 +228,42 @@
   }
 
   .bg-grid {
+    background-color: #000000;
     background-image:
-      radial-gradient(ellipse 70% 55% at 50% -10%, rgba(220, 38, 38, 0.14), transparent 65%),
-      radial-gradient(ellipse 55% 45% at 85% 15%, rgba(16, 185, 129, 0.08), transparent 60%),
+      radial-gradient(ellipse 60% 45% at 50% 0%, rgba(85, 112, 241, 0.07), transparent 65%),
       linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
       linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
     background-size:
       100% 100%,
-      100% 100%,
-      36px 36px,
-      36px 36px;
+      32px 32px,
+      32px 32px;
   }
 
   .code-panel {
-    border-radius: 0.75rem;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background-color: #07090c;
+    border-radius: 0.625rem;
+    border: 1px solid var(--border-hairline);
+    background-color: #050506;
     font-family: var(--font-mono);
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     line-height: 1.25rem;
     color: #d4d4d8;
   }
 
   .divider {
     height: 1px;
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--border-hairline);
   }
 
   .skeleton {
     border-radius: 0.5rem;
     background: linear-gradient(
       90deg,
-      rgba(255, 255, 255, 0.04) 0%,
-      rgba(255, 255, 255, 0.09) 50%,
-      rgba(255, 255, 255, 0.04) 100%
+      rgba(255, 255, 255, 0.035) 0%,
+      rgba(255, 255, 255, 0.075) 50%,
+      rgba(255, 255, 255, 0.035) 100%
     );
     background-size: 800px 100%;
-    animation: shimmer 1.8s linear infinite;
+    animation: shimmer 2.2s linear infinite;
   }
 }
 

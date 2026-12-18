@@ -226,7 +226,7 @@ mod tests {
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["status"], "ok");
-        assert_eq!(v["version"], "0.1.0");
+        assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert!(v["needs_setup"].as_bool().unwrap());
         assert!(v["hostname"].as_str().unwrap().len() > 0);
     }
