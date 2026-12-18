@@ -1,0 +1,21 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
+# Runtime / Local data
+*.db
+*.db-shm
+*.db-wal
+dsd.toml
+.env
+.env.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
