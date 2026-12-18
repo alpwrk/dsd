@@ -1,0 +1,30 @@
+services:
+  dsd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: dsd:0.1.0
+    container_name: dsd
+    restart: unless-stopped
+    privileged: true
+    pid: host
+    ports:
+      - "8440:8440"
+    environment:
+      - RUST_LOG=info
+      - DSD_TAILSCALE_AUTH=true
+    volumes:
+      # Docker / Podman management
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /run/podman/podman.sock:/run/podman/podman.sock
+      # Persistent DSD state (SQLite + compose stacks)
+      - dsd-data:/data
+      # Host integration (users, systemd linger sockets, rootless podman)
+      - /etc/passwd:/etc/passwd:ro
+      - /etc/group:/etc/group:ro
+      - /run/user:/run/user:ro
+      - /var/lib/systemd/linger:/var/lib/systemd/linger:ro
+    command: ["--host", "0.0.0.0", "--port", "8440", "--db", "/data/dsd.db", "--stacks-dir", "/data/stacks"]
+
+volumes:
+  dsd-data:

@@ -1,0 +1,850 @@
+use crate::auth::{self, ApiErr, ApiResult};
+use crate::collectors::{self, containers as cont, users as hostusers};
+use crate::compose;
+use crate::models::*;
+use crate::state::AppState;
+use crate::util;
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+fn hostname() -> String {
+    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "server".into())
+}
+
+fn ok_json(v: Value) -> Response { Json(v).into_response() }
+
+// ---------------- Health & Auth ----------------
+
+pub async fn health(State(state): State<AppState>) -> Response {
+    ok_json(json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+        "hostname": hostname(),
+        "needs_setup": state.db.needs_setup(),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct Creds { pub username: String, pub password: String }
+
+pub async fn setup(State(state): State<AppState>, Json(b): Json<Creds>) -> ApiResult<Response> {
+    if !state.db.needs_setup() {
+        return Err(ApiErr::bad("setup already completed"));
+    }
+    if b.username.trim().is_empty() || b.password.len() < 6 {
+        return Err(ApiErr::bad("username required and password must be at least 6 characters"));
+    }
+    let hash = auth::hash_password(&b.password)?;
+    let user = state.db.create_user(b.username.trim(), &hash, "admin")
+        .map_err(|e| ApiErr::bad(&e.to_string()))?;
+    let token = auth::new_token();
+    state.db.create_session(&auth::token_hash(&token), user.id);
+    state.db.audit(&user.username, "setup", "");
+    let mut resp = Json(json!({ "user": user })).into_response();
+    resp.headers_mut().insert(axum::http::header::SET_COOKIE,
+        auth::session_cookie(&token).parse().unwrap());
+    Ok(resp)
+}
+
+pub async fn login(State(state): State<AppState>, Json(b): Json<Creds>) -> ApiResult<Response> {
+    let (user, hash) = state.db.get_user_by_name(b.username.trim())
+        .ok_or_else(|| ApiErr::unauth())?;
+    if !auth::verify_password(&b.password, &hash) {
+        return Err(ApiErr("invalid username or password".into(), 401));
+    }
+    let token = auth::new_token();
+    state.db.create_session(&auth::token_hash(&token), user.id);
+    state.db.audit(&user.username, "login", "");
+    let mut resp = Json(json!({ "user": user })).into_response();
+    resp.headers_mut().insert(axum::http::header::SET_COOKIE,
+        auth::session_cookie(&token).parse().unwrap());
+    Ok(resp)
+}
+
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(tok) = auth::parse_cookie(&headers, "dsd_session") {
+        state.db.delete_session(&auth::token_hash(&tok));
+    }
+    let mut resp = Json(json!({ "ok": true })).into_response();
+    resp.headers_mut().insert(axum::http::header::SET_COOKIE, auth::clear_cookie().parse().unwrap());
+    resp
+}
+
+pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let user = state.authenticate(&headers);
+    // tailscale_auth true when the header path is enabled & configured
+    let ts = state.config.tailscale_auth && headers.contains_key("tailscale-user-login");
+    ok_json(json!({
+        "user": user,
+        "needs_setup": state.db.needs_setup(),
+        "tailscale_auth": ts,
+    }))
+}
+
+// ---------------- Metrics ----------------
+
+pub async fn metrics_current(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let snap = {
+        let cur = state.current.lock().unwrap();
+        cur.clone()
+    };
+    let snap = match snap {
+        Some(s) => s,
+        None => {
+            let mut s = state.sampler.lock().unwrap();
+            s.collect()
+        }
+    };
+    Ok(Json(snap).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery { pub range: Option<String> }
+
+pub async fn metrics_history(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HistoryQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let now = now_ts();
+    let secs = match q.range.as_deref() {
+        Some("24h") => 24 * 3600,
+        Some("7d") => 7 * 24 * 3600,
+        _ => 3600,
+    };
+    let points = state.db.metrics_history(now - secs);
+    // Downsample very large ranges so payloads stay sane (7d at 2s = 300k pts)
+    let points = if points.len() > 5000 {
+        let step = (points.len() / 5000).max(1);
+        points.into_iter().step_by(step).collect::<Vec<_>>()
+    } else { points };
+    Ok(ok_json(json!({ "points": points })))
+}
+
+// ---------------- Runtimes & Containers ----------------
+
+pub async fn runtimes(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let rt = cont::discover_runtimes(&state).await;
+    Ok(ok_json(json!({ "runtimes": rt })))
+}
+
+pub async fn containers(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let list = cont::list_containers(&state).await;
+    Ok(ok_json(json!({ "containers": list })))
+}
+
+pub async fn container_action(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id, action)): Path<(String, String, String)>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    cont::container_action(&state, &runtime_id, &id, &action).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, &format!("container-{action}"), &format!("{runtime_id}/{id}")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct TailQuery { pub tail: Option<usize> }
+
+pub async fn container_logs(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+    Query(q): Query<TailQuery>,
+) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let lines = cont::container_logs(&state, &runtime_id, &id, q.tail.unwrap_or(200)).await?;
+    Ok(ok_json(json!({ "lines": lines })))
+}
+
+// ---------------- Stacks ----------------
+
+pub async fn stacks(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let list = compose::list_stacks(&state).await;
+    Ok(ok_json(json!({ "stacks": list })))
+}
+
+#[derive(Deserialize)]
+pub struct StackCreate {
+    pub name: String,
+    pub engine: Option<String>,
+    pub owner: Option<String>,
+    pub compose_yaml: String,
+    pub deploy: Option<bool>,
+}
+
+pub async fn create_stack(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<StackCreate>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let engine = b.engine.clone().unwrap_or_else(|| "docker".into());
+    let owner = b.owner.clone().filter(|s| !s.is_empty())
+        .unwrap_or_else(|| if util::is_root() || util::current_uid() == 0 { "root".into() } else { util::parse_passwd().into_iter().find(|e| e.uid == util::current_uid()).map(|e| e.username).unwrap_or_else(|| "root".into()) });
+    let dir = compose::save_stack(&state, &b.name, &engine, &owner, &b.compose_yaml)?;
+    if b.deploy.unwrap_or(false) {
+        let _out = compose::compose_cmd(&state, &dir, &engine, &owner, &["up", "-d"]).await;
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, "stack-create", &b.name); }
+    let list = compose::list_stacks(&state).await;
+    let created = list.into_iter().find(|s| s.name == b.name);
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "stack": created }))).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct StackUpdate {
+    pub compose_yaml: String,
+    pub engine: Option<String>,
+    pub redeploy: Option<bool>,
+}
+
+pub async fn update_stack(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(name): Path<String>, Json(b): Json<StackUpdate>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let dir = compose::stack_dir(&state, &name);
+    if !dir.exists() { return Err(ApiErr::not_found("stack not found")); }
+    let meta = compose::read_meta(&dir);
+    let engine = b.engine.clone().unwrap_or(meta.engine.clone());
+    compose::save_stack(&state, &name, &engine, &meta.owner, &b.compose_yaml)?;
+    if b.redeploy.unwrap_or(false) {
+        let _ = compose::compose_cmd(&state, &dir, &engine, &meta.owner, &["pull"]).await;
+        let _ = compose::compose_cmd(&state, &dir, &engine, &meta.owner, &["up", "-d"]).await;
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, "stack-update", &name); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct StackDeleteQuery { pub remove_files: Option<bool> }
+
+pub async fn delete_stack(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(name): Path<String>, Query(q): Query<StackDeleteQuery>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let dir = compose::stack_dir(&state, &name);
+    if !dir.exists() { return Err(ApiErr::not_found("stack not found")); }
+    let meta = compose::read_meta(&dir);
+    let _ = compose::compose_cmd(&state, &dir, &meta.engine, &meta.owner, &["down"]).await;
+    if q.remove_files.unwrap_or(false) {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, "stack-delete", &name); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+// ---------------- App Store ----------------
+
+pub async fn appstore_catalog(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "apps": collectors::appstore::catalog() })))
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery { pub q: Option<String>, pub page: Option<u32> }
+
+pub async fn appstore_search(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let query = q.q.unwrap_or_default();
+    let page = q.page.unwrap_or(1).max(1);
+    let url = format!("https://hub.docker.com/v2/search/repositories/?query={}&page={}&page_size=25",
+        urlencode(&query), page);
+    let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub search failed: {e}")))?;
+    let v: Value = resp.json().await.map_err(|e| ApiErr::internal(e.to_string()))?;
+    let mut results = Vec::new();
+    if let Some(arr) = v.get("results").and_then(|x| x.as_array()) {
+        for r in arr {
+            results.push(json!({
+                "name": r.get("repo_name").and_then(|x| x.as_str()).unwrap_or(""),
+                "description": r.get("short_description").and_then(|x| x.as_str()).unwrap_or(""),
+                "star_count": r.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
+                "pull_count": r.get("pull_count").and_then(|x| x.as_u64()).unwrap_or(0),
+                "is_official": r.get("is_official").and_then(|x| x.as_bool()).unwrap_or(false),
+                "is_automated": r.get("is_automated").and_then(|x| x.as_bool()).unwrap_or(false),
+            }));
+        }
+    }
+    Ok(ok_json(json!({ "results": results })))
+}
+
+#[derive(Deserialize)]
+pub struct TagsQuery { pub repo: Option<String> }
+
+pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<TagsQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let repo_raw = q.repo.unwrap_or_default();
+    if repo_raw.is_empty() { return Err(ApiErr::bad("repo parameter required")); }
+    let repo = if repo_raw.contains('/') { repo_raw.clone() } else { format!("library/{repo_raw}") };
+    let url = format!("https://hub.docker.com/v2/repositories/{}/tags/?page_size=50", repo);
+    let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub tags failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Ok(ok_json(json!({ "tags": [] })));
+    }
+    let v: Value = resp.json().await.map_err(|e| ApiErr::internal(e.to_string()))?;
+    let mut tags = Vec::new();
+    if let Some(arr) = v.get("results").and_then(|x| x.as_array()) {
+        for t in arr {
+            tags.push(json!({
+                "name": t.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+                "last_updated": t.get("last_updated"),
+                "full_size": t.get("full_size"),
+            }));
+        }
+    }
+    Ok(ok_json(json!({ "tags": tags })))
+}
+
+#[derive(Deserialize)]
+pub struct AppDeploy {
+    pub name: String,
+    pub image: String,
+    pub tag: Option<String>,
+    pub engine: Option<String>,
+    pub owner: Option<String>,
+    pub ports: Option<Vec<PortMapping>>,
+    pub volumes: Option<Vec<VolumeMapping>>,
+    pub env: Option<Vec<EnvVar>>,
+    pub restart_policy: Option<String>,
+}
+
+pub async fn appstore_deploy(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<AppDeploy>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let tag = b.tag.clone().unwrap_or_else(|| "latest".into());
+    let image = if b.image.contains(':') && !b.image.rsplit('/').next().map(|s| s.contains(':')).unwrap_or(false) {
+        format!("{}:{}", b.image.trim_end_matches(':'), tag)
+    } else if b.image.contains(':') { b.image.clone() } else { format!("{}:{}", b.image, tag) };
+    let engine = b.engine.clone().unwrap_or_else(|| "docker".into());
+    let owner = b.owner.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "root".into());
+    let yaml = compose::generate_compose_yaml(
+        &b.name, &image,
+        b.ports.as_deref().unwrap_or(&[]),
+        b.volumes.as_deref().unwrap_or(&[]),
+        b.env.as_deref().unwrap_or(&[]),
+        b.restart_policy.as_deref().unwrap_or("unless-stopped"),
+    );
+    let dir = compose::save_stack(&state, &b.name, &engine, &owner, &yaml)?;
+    let out = compose::compose_cmd(&state, &dir, &engine, &owner, &["up", "-d"]).await;
+    if let Some(u) = &user { state.db.audit(&u.username, "appstore-deploy", &b.name); }
+    Ok(ok_json(json!({ "ok": true, "compose_yaml": yaml, "output": out })))
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+// ---------------- Updates ----------------
+
+pub async fn updates(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let containers = collectors::updates::build_updates(&state, false).await;
+    let hp = collectors::updates::host_packages(&state).await;
+    Ok(ok_json(json!({ "containers": containers, "host_packages": hp })))
+}
+
+pub async fn updates_check(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let containers = collectors::updates::build_updates(&state, true).await;
+    let hp = collectors::updates::host_packages(&state).await;
+    Ok(ok_json(json!({ "containers": containers, "host_packages": hp })))
+}
+
+#[derive(Deserialize)]
+pub struct ApplyUpdate { pub runtime_id: String, pub container_id: String }
+
+pub async fn updates_apply(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ApplyUpdate>) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let msg = collectors::updates::apply_update(&state, &b.runtime_id, &b.container_id).await?;
+    Ok(ok_json(json!({ "ok": msg.ok })))
+}
+
+// ---------------- Tailscale ----------------
+
+pub async fn tailscale_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let st = collectors::tailscale::status().await;
+    Ok(ok_json(serde_json::to_value(st).unwrap_or(json!({}))))
+}
+
+pub async fn tailscale_install(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let job_id = collectors::tailscale::start_install(&state).await;
+    if let Some(u) = &user { state.db.audit(&u.username, "tailscale-install", ""); }
+    Ok(ok_json(json!({ "job_id": job_id })))
+}
+
+#[derive(Deserialize)]
+pub struct TsLogin {
+    pub auth_key: Option<String>,
+    pub authkey: Option<String>,
+    pub hostname: Option<String>,
+    pub accept_routes: Option<bool>,
+}
+
+pub async fn tailscale_login(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<TsLogin>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let key = b.auth_key.clone().or(b.authkey.clone());
+    let out = collectors::tailscale::login(key.as_deref(), b.hostname.as_deref(), b.accept_routes.unwrap_or(false)).await;
+    if let Some(u) = &user { state.db.audit(&u.username, "tailscale-login", ""); }
+    Ok(ok_json(json!({
+        "auth_url": out.auth_url,
+        "backend_state": out.backend_state,
+        "message": out.message,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct TsServe { pub enable: bool, pub port: Option<u16> }
+
+pub async fn tailscale_serve(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<TsServe>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let port = b.port.unwrap_or(8440);
+    let url = collectors::tailscale::serve(b.enable, port).await.map_err(|e| ApiErr::internal(e.to_string()))?;
+    if let Some(u) = &user { state.db.audit(&u.username, "tailscale-serve", &port.to_string()); }
+    Ok(ok_json(json!({ "ok": true, "serve_url": url })))
+}
+
+// ---------------- Users ----------------
+
+pub async fn host_users_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "users": hostusers::host_users() })))
+}
+
+#[derive(Deserialize)]
+pub struct HostUserCreate {
+    pub username: String,
+    pub shell: Option<String>,
+    pub groups: Option<Vec<String>>,
+    pub enable_linger: Option<bool>,
+}
+
+pub async fn host_user_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<HostUserCreate>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if b.username.trim().is_empty() { return Err(ApiErr::bad("username required")); }
+    let shell = b.shell.clone().unwrap_or_else(|| "/bin/bash".into());
+    let mut args: Vec<String> = vec!["-m".into(), "-s".into(), shell];
+    if let Some(groups) = &b.groups {
+        if !groups.is_empty() { args.push("-G".into()); args.push(groups.join(",")); }
+    }
+    args.push(b.username.clone());
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let mut cmd = util::maybe_sudo("useradd", &arg_refs);
+    let (_o, e, ok) = util::run_capture(&mut cmd, 15).await;
+    if !ok && util::uid_for_user(&b.username).is_none() {
+        return Err(ApiErr::internal(format!("useradd failed: {e}")));
+    }
+    if b.enable_linger.unwrap_or(false) {
+        let mut c = util::maybe_sudo("loginctl", &["enable-linger", &b.username]);
+        let _ = util::run_capture(&mut c, 10).await;
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, "host-user-create", &b.username); }
+    let created = hostusers::host_users().into_iter().find(|u| u.username == b.username);
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "user": created }))).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct LingerBody { pub enabled: bool }
+
+pub async fn host_user_linger(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(username): Path<String>, Json(b): Json<LingerBody>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let action = if b.enabled { "enable-linger" } else { "disable-linger" };
+    let mut c = util::maybe_sudo("loginctl", &[action, &username]);
+    let (_o, e, ok) = util::run_capture(&mut c, 10).await;
+    if !ok {
+        // Fall back to the linger file (works when we have write access to /var/lib/systemd/linger)
+        let path = format!("/var/lib/systemd/linger/{username}");
+        let fb = if b.enabled { std::fs::write(&path, "") } else { std::fs::remove_file(&path) };
+        if fb.is_err() { return Err(ApiErr::internal(format!("loginctl failed: {e}"))); }
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, "host-linger", &username); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+pub async fn host_user_services(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(username): Path<String>,
+) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let all = cont::list_containers(&state).await;
+    let mine: Vec<ContainerInfo> = all.into_iter().filter(|c| c.owner == username).collect();
+    let uid = util::uid_for_user(&username).unwrap_or(0);
+    let units = hostusers::user_systemd_units(&username, uid).await;
+    Ok(ok_json(json!({ "podman_containers": mine, "systemd_user_units": units })))
+}
+
+pub async fn dsd_users(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "admin")?;
+    Ok(ok_json(json!({
+        "users": state.db.list_users(),
+        "audit_log": state.db.audit_log(100),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct DsdUserCreate { pub username: String, pub password: String, pub role: String }
+
+pub async fn dsd_user_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<DsdUserCreate>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if !["admin", "operator", "viewer"].contains(&b.role.as_str()) {
+        return Err(ApiErr::bad("role must be admin, operator or viewer"));
+    }
+    if b.password.len() < 6 { return Err(ApiErr::bad("password must be at least 6 characters")); }
+    let hash = auth::hash_password(&b.password)?;
+    let created = state.db.create_user(b.username.trim(), &hash, &b.role)
+        .map_err(|e| ApiErr::bad(&e.to_string()))?;
+    if let Some(u) = &user { state.db.audit(&u.username, "dsd-user-create", &b.username); }
+    Ok((StatusCode::CREATED, Json(json!({ "user": created }))).into_response())
+}
+
+pub async fn dsd_user_delete(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if let Some(u) = &user {
+        if u.id == id { return Err(ApiErr::bad("cannot delete your own account")); }
+    }
+    let target = state.db.get_user_by_id(id).map(|u| u.username).unwrap_or_default();
+    if !state.db.delete_user(id) { return Err(ApiErr::not_found("user not found")); }
+    if let Some(u) = &user { state.db.audit(&u.username, "dsd-user-delete", &target); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+// ---------------- Bookmarks ----------------
+
+#[derive(Deserialize)]
+pub struct BookmarkInput {
+    #[allow(dead_code)]
+    pub id: Option<i64>,
+    pub name: String,
+    pub url: String,
+    pub category: Option<String>,
+    pub icon: Option<String>,
+    pub check_enabled: Option<bool>,
+}
+
+fn bookmark_from(id: i64, b: &BookmarkInput) -> Bookmark {
+    Bookmark {
+        id, name: b.name.clone(), url: b.url.clone(),
+        category: b.category.clone().unwrap_or_else(|| "General".into()),
+        icon: b.icon.clone().unwrap_or_default(),
+        check_enabled: b.check_enabled.unwrap_or(true),
+        status: "unknown".into(), latency_ms: None, uptime_24h: None,
+    }
+}
+
+pub async fn bookmarks_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "bookmarks": state.db.list_bookmarks() })))
+}
+
+pub async fn bookmark_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<BookmarkInput>) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let created = state.db.create_bookmark(&bookmark_from(0, &b)).map_err(|e| ApiErr::internal(e.to_string()))?;
+    Ok((StatusCode::CREATED, Json(json!({ "bookmark": created }))).into_response())
+}
+
+pub async fn bookmark_update(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(id): Path<i64>, Json(b): Json<BookmarkInput>,
+) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    if !state.db.update_bookmark(&bookmark_from(id, &b)) { return Err(ApiErr::not_found("bookmark not found")); }
+    let updated = state.db.list_bookmarks().into_iter().find(|x| x.id == id);
+    Ok(ok_json(json!({ "bookmark": updated })))
+}
+
+pub async fn bookmark_delete(
+    State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    if !state.db.delete_bookmark(id) { return Err(ApiErr::not_found("bookmark not found")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+/// Background bookmark health prober (HTTP, TCP fallback).
+pub async fn run_bookmark_prober(state: AppState) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        for b in state.db.list_bookmarks().into_iter().filter(|b| b.check_enabled) {
+            let start = std::time::Instant::now();
+            let up = probe(&state, &b.url).await;
+            let latency = start.elapsed().as_millis() as u32;
+            state.db.set_bookmark_status(b.id, if up { "up" } else { "down" }, Some(latency));
+        }
+    }
+}
+
+async fn probe(state: &AppState, url: &str) -> bool {
+    if let Ok(resp) = state.http.get(url).send().await {
+        return resp.status().as_u16() < 400;
+    }
+    // TCP fallback
+    if let Ok(u) = url::Url::parse(url) {
+        let host = u.host_str().unwrap_or("");
+        let port = u.port().unwrap_or(if u.scheme() == "https" { 443 } else { 80 });
+        if !host.is_empty() {
+            let addr = format!("{host}:{port}");
+            if let Ok(addrs) = tokio::net::lookup_host(addr).await {
+                let addrs: Vec<std::net::SocketAddr> = addrs.collect();
+                for a in addrs {
+                    if tokio::time::timeout(std::time::Duration::from_secs(3), tokio::net::TcpStream::connect(a)).await.map(|r| r.is_ok()).unwrap_or(false) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+// ---------------- Systemd ----------------
+
+#[derive(Deserialize)]
+pub struct SystemdQuery { pub scope: Option<String>, #[allow(dead_code)] pub user: Option<String> }
+
+pub async fn systemd_units(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<SystemdQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let scope = q.scope.clone().unwrap_or_else(|| "system".into());
+    let units = hostusers::systemd_units(&scope, q.user.as_deref()).await;
+    Ok(ok_json(json!({ "units": units })))
+}
+
+#[derive(Deserialize, Default)]
+pub struct SystemdActionBody {
+    pub scope: Option<String>,
+    pub user: Option<String>,
+}
+
+pub async fn systemd_action(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((name, action)): Path<(String, String)>,
+    body: Option<Json<SystemdActionBody>>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    if !["start", "stop", "restart", "reload"].contains(&action.as_str()) {
+        return Err(ApiErr::bad("unsupported systemd action"));
+    }
+    let b = body.map(|j| j.0).unwrap_or_default();
+    let scope = b.scope.clone().unwrap_or_else(|| "system".into());
+    let mut cmd = if scope == "user" {
+        let mut c = util::maybe_sudo("systemctl", &["--user", &action, &name]);
+        if let Some(u) = &b.user { c.env("XDG_RUNTIME_DIR", format!("/run/user/{}", util::uid_for_user(u).unwrap_or(1000))); }
+        c
+    } else {
+        util::maybe_sudo("systemctl", &[&action, &name])
+    };
+    let (_o, e, ok) = util::run_capture(&mut cmd, 30).await;
+    if !ok { return Err(ApiErr::internal(format!("systemctl {action} {name} failed: {e}"))); }
+    if let Some(u) = &user { state.db.audit(&u.username, &format!("systemd-{action}"), &name); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct LinesQuery { pub lines: Option<usize>, pub scope: Option<String>, #[allow(dead_code)] pub user: Option<String> }
+
+pub async fn systemd_logs(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(name): Path<String>, Query(q): Query<LinesQuery>,
+) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let n = q.lines.unwrap_or(150).to_string();
+    let mut args: Vec<String> = vec!["-u".into(), name.clone()];
+    if q.scope.as_deref() == Some("user") { args.push("--user".into()); }
+    args.push("-n".into()); args.push(n);
+    args.push("--no-pager".into());
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let (out, err, _ok) = util::run_program("journalctl", &arg_refs, 15).await;
+    let text = if out.is_empty() { err } else { out };
+    let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
+    Ok(ok_json(json!({ "lines": lines })))
+}
+
+// ---------------- Proxmox ----------------
+
+fn proxmox_config(state: &AppState) -> Option<(String, String, String, bool)> {
+    let url = state.db.setting_get("proxmox_url")?;
+    let tid = state.db.setting_get("proxmox_token_id").unwrap_or_default();
+    let secret = state.db.setting_get("proxmox_token_secret").unwrap_or_default();
+    let insecure = state.db.setting_get("proxmox_insecure").map(|v| v == "1").unwrap_or(false);
+    Some((url.trim_end_matches('/').to_string(), tid, secret, insecure))
+}
+
+fn proxmox_client(insecure: bool) -> reqwest::Client {
+    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15));
+    if insecure { b = b.danger_accept_invalid_certs(true); }
+    b.build().unwrap_or_default()
+}
+
+pub async fn proxmox_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let Some((url, tid, secret, insecure)) = proxmox_config(&state) else {
+        return Ok(ok_json(json!({ "configured": false, "connected": false, "nodes": [], "guests": [] })));
+    };
+    let client = proxmox_client(insecure);
+    let auth = format!("PVEAPIToken={tid}={secret}");
+    let nodes_resp = client.get(format!("{url}/api2/json/nodes")).header("Authorization", &auth).send().await;
+    let nodes_val = match nodes_resp {
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or(json!({})),
+        _ => return Ok(ok_json(json!({ "configured": true, "connected": false, "nodes": [], "guests": [] }))),
+    };
+    let nodes = nodes_val.get("data").cloned().unwrap_or(json!([]));
+    let mut guests = Vec::new();
+    if let Some(arr) = nodes.as_array() {
+        for n in arr {
+            let node = n.get("node").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if node.is_empty() { continue; }
+            for kind in ["qemu", "lxc"] {
+                if let Ok(r) = client.get(format!("{url}/api2/json/nodes/{node}/{kind}")).header("Authorization", &auth).send().await {
+                    if r.status().is_success() {
+                        if let Ok(v) = r.json::<Value>().await {
+                            if let Some(garr) = v.get("data").and_then(|x| x.as_array()) {
+                                for g in garr {
+                                    guests.push(json!({
+                                        "vmid": g.get("vmid").and_then(|x| x.as_u64()).unwrap_or(0),
+                                        "name": g.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+                                        "node": node,
+                                        "kind": kind,
+                                        "status": g.get("status").and_then(|x| x.as_str()).unwrap_or(""),
+                                        "cpu": g.get("cpu").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                                        "mem": g.get("mem").and_then(|x| x.as_u64()).unwrap_or(0),
+                                        "maxmem": g.get("maxmem").and_then(|x| x.as_u64()).unwrap_or(0),
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(ok_json(json!({ "configured": true, "connected": true, "nodes": nodes, "guests": guests })))
+}
+
+#[derive(Deserialize)]
+pub struct ProxmoxConfigBody {
+    pub url: String,
+    pub token_id: String,
+    pub token_secret: String,
+    pub insecure_tls: Option<bool>,
+}
+
+pub async fn proxmox_config_post(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ProxmoxConfigBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    state.db.setting_set("proxmox_url", &b.url);
+    state.db.setting_set("proxmox_token_id", &b.token_id);
+    state.db.setting_set("proxmox_token_secret", &b.token_secret);
+    state.db.setting_set("proxmox_insecure", if b.insecure_tls.unwrap_or(false) { "1" } else { "0" });
+    if let Some(u) = &user { state.db.audit(&u.username, "proxmox-config", ""); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+pub async fn proxmox_guest_action(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((node, kind, vmid, action)): Path<(String, String, u32, String)>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    if !["start", "shutdown", "stop", "reboot"].contains(&action.as_str()) {
+        return Err(ApiErr::bad("unsupported proxmox action"));
+    }
+    if !["qemu", "lxc"].contains(&kind.as_str()) { return Err(ApiErr::bad("kind must be qemu or lxc")); }
+    let Some((url, tid, secret, insecure)) = proxmox_config(&state) else {
+        return Err(ApiErr::bad("proxmox is not configured"));
+    };
+    let client = proxmox_client(insecure);
+    let auth = format!("PVEAPIToken={tid}={secret}");
+    let resp = client.post(format!("{url}/api2/json/nodes/{node}/{kind}/{vmid}/status/{action}"))
+        .header("Authorization", &auth).send().await
+        .map_err(|e| ApiErr::internal(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(ApiErr::internal(format!("proxmox HTTP {}", resp.status())));
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, &format!("proxmox-{action}"), &format!("{node}/{kind}/{vmid}")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+// ---------------- Alerts ----------------
+
+pub async fn alerts_get(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({
+        "rules": state.db.list_rules(),
+        "events": state.db.list_events(100),
+        "webhooks": state.db.list_webhooks(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct RuleInput {
+    pub name: String,
+    pub metric: Option<String>,
+    pub field: Option<String>,
+    pub operator: Option<String>,
+    pub comparison: Option<String>,
+    pub op: Option<String>,
+    pub threshold: Option<f64>,
+    pub value: Option<f64>,
+    pub enabled: Option<bool>,
+    pub webhook_id: Option<i64>,
+}
+
+pub async fn alert_rule_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<RuleInput>) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let rule = AlertRule {
+        id: 0,
+        name: b.name.clone(),
+        metric: b.metric.clone().or(b.field.clone()).unwrap_or_else(|| "cpu_pct".into()),
+        operator: b.operator.clone().or(b.comparison.clone()).or(b.op.clone()).unwrap_or_else(|| ">=".into()),
+        threshold: b.threshold.or(b.value).unwrap_or(90.0),
+        enabled: b.enabled.unwrap_or(true),
+        webhook_id: b.webhook_id,
+        created_at: now_rfc3339(),
+    };
+    let created = state.db.create_rule(&rule).map_err(|e| ApiErr::internal(e.to_string()))?;
+    Ok((StatusCode::CREATED, Json(json!({ "rule": created }))).into_response())
+}
+
+pub async fn alert_rule_delete(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    if !state.db.delete_rule(id) { return Err(ApiErr::not_found("rule not found")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct WebhookInput { pub name: String, pub url: String }
+
+pub async fn webhook_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<WebhookInput>) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let created = state.db.create_webhook(&b.name, &b.url);
+    Ok((StatusCode::CREATED, Json(json!({ "webhook": created }))).into_response())
+}
+
+pub async fn webhook_delete(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    if !state.db.delete_webhook(id) { return Err(ApiErr::not_found("webhook not found")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+// Keep HashMap import referenced for potential query helpers.
+#[allow(dead_code)]
+fn _unused(_m: HashMap<String, String>) {}

@@ -1,0 +1,19 @@
+[Unit]
+Description=DSD — Dank Server Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dsd --host 0.0.0.0 --port 8440 --db /var/lib/dsd/dsd.db --stacks-dir /var/lib/dsd/stacks
+WorkingDirectory=/var/lib/dsd
+Restart=on-failure
+RestartSec=3
+# DSD manages Docker/Podman sockets, systemd units and host users:
+User=root
+Environment="RUST_LOG=info"
+# Optional: Environment="DSD_TAILSCALE_AUTH=true"
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target
