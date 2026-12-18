@@ -1,0 +1,375 @@
+export type Role = 'admin' | 'operator' | 'viewer';
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  role: Role;
+  created_at: string;
+}
+
+export interface AuthMe {
+  user: UserInfo | null;
+  needs_setup: boolean;
+  tailscale_auth: boolean;
+}
+
+export interface Health {
+  status: string;
+  version: string;
+  hostname: string;
+  needs_setup: boolean;
+}
+
+export interface DiskInfo {
+  name: string;
+  mount: string;
+  fs: string;
+  used_bytes: number;
+  total_bytes: number;
+}
+
+export interface NetworkInfo {
+  name: string;
+  rx_bytes_sec: number;
+  tx_bytes_sec: number;
+  rx_total: number;
+  tx_total: number;
+}
+
+export interface TempInfo {
+  label: string;
+  celsius: number;
+}
+
+export interface SystemSnapshot {
+  timestamp: number;
+  hostname: string;
+  os: string;
+  kernel: string;
+  uptime_secs: number;
+  cpu_usage_pct: number;
+  cpu_cores: number[];
+  load_avg: [number, number, number] | number[];
+  mem_used_bytes: number;
+  mem_total_bytes: number;
+  swap_used_bytes: number;
+  swap_total_bytes: number;
+  disks: DiskInfo[];
+  networks: NetworkInfo[];
+  temps: TempInfo[];
+}
+
+export interface HistoryPoint {
+  timestamp: number;
+  cpu_pct: number;
+  mem_pct: number;
+  net_rx: number;
+  net_tx: number;
+}
+
+export type HistoryRange = '1h' | '24h' | '7d';
+
+export interface TelemetryEnvelope {
+  type: 'metrics' | 'alert' | string;
+  data: SystemSnapshot | AlertEvent;
+}
+
+export type Engine = 'docker' | 'podman';
+
+export interface RuntimeInfo {
+  id: string;
+  engine: Engine;
+  scope: 'system' | 'rootless';
+  owner: string;
+  uid: number | null;
+  socket: string;
+  available: boolean;
+  version: string | null;
+  error: string | null;
+}
+
+export interface ContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  engine: Engine;
+  runtime_id: string;
+  owner: string;
+  stack: string | null;
+  ports: string[];
+  created: number;
+  update_available: boolean;
+}
+
+export type ContainerAction = 'start' | 'stop' | 'restart' | 'pause' | 'unpause' | 'remove';
+
+export type StackStatus = 'running' | 'partial' | 'stopped';
+
+export interface StackInfo {
+  name: string;
+  path: string;
+  engine: Engine;
+  owner: string;
+  status: StackStatus;
+  compose_yaml: string;
+  services_count: number;
+}
+
+export interface PortMapping {
+  host: number;
+  container: number;
+  proto: string;
+}
+
+export interface VolumeMapping {
+  host: string;
+  container: string;
+}
+
+export interface EnvVar {
+  key: string;
+  value: string;
+  description?: string;
+}
+
+export interface CatalogApp {
+  id: string;
+  name: string;
+  tagline: string;
+  category: string;
+  image: string;
+  tag: string;
+  icon: string;
+  ports: PortMapping[];
+  volumes: VolumeMapping[];
+  env: EnvVar[];
+  recommended_engine: Engine;
+}
+
+export interface HubSearchResult {
+  name: string;
+  description: string;
+  star_count: number;
+  pull_count: number;
+  is_official: boolean;
+  is_automated: boolean;
+}
+
+export interface HubTag {
+  name: string;
+  last_updated: string | null;
+  full_size: number | null;
+}
+
+export interface DeployPayload {
+  name: string;
+  image: string;
+  tag: string;
+  engine: Engine;
+  owner: string | null;
+  ports: PortMapping[];
+  volumes: VolumeMapping[];
+  env: { key: string; value: string }[];
+  restart_policy: string;
+}
+
+export interface ContainerUpdate {
+  runtime_id: string;
+  container_id: string;
+  name: string;
+  image: string;
+  engine: string;
+  local_digest: string | null;
+  remote_digest: string | null;
+  update_available: boolean;
+  checked_at: string | null;
+}
+
+export interface HostPackages {
+  manager: string | null;
+  pending_count: number;
+  checked_at: string | null;
+}
+
+export interface UpdatesResponse {
+  containers: ContainerUpdate[];
+  host_packages: HostPackages;
+}
+
+export interface TailscaleNode {
+  hostname: string;
+  dns_name: string;
+  ips: string[];
+  os: string;
+  online: boolean;
+}
+
+export interface TailscalePeer {
+  id: string;
+  hostname: string;
+  dns_name: string;
+  ips: string[];
+  os: string;
+  online: boolean;
+  direct: boolean;
+  relay: string | null;
+  last_seen: string | null;
+  exit_node: boolean;
+}
+
+export interface TailscaleStatus {
+  installed: boolean;
+  daemon_running: boolean;
+  backend_state: 'Running' | 'NeedsLogin' | 'Stopped' | 'NotInstalled' | string;
+  self_node: TailscaleNode | null;
+  auth_url: string | null;
+  serve_enabled: boolean;
+  serve_url: string | null;
+  peers: TailscalePeer[];
+}
+
+export interface TailscaleLoginResponse {
+  auth_url: string | null;
+  backend_state: string;
+  message: string;
+}
+
+export interface HostUser {
+  username: string;
+  uid: number;
+  gid: number;
+  home: string;
+  shell: string;
+  groups: string[];
+  linger: boolean;
+  has_podman_socket: boolean;
+  ssh_keys_count: number;
+}
+
+export interface SystemdUnit {
+  name: string;
+  load: string;
+  active: string;
+  sub: string;
+  description: string;
+}
+
+export interface HostUserServices {
+  podman_containers: ContainerInfo[];
+  systemd_user_units: SystemdUnit[];
+}
+
+export interface AuditEntry {
+  id: number;
+  username: string;
+  action: string;
+  target: string;
+  created_at: string;
+}
+
+export interface DsdUsersResponse {
+  users: UserInfo[];
+  audit_log: AuditEntry[];
+}
+
+export interface Bookmark {
+  id: number;
+  name: string;
+  url: string;
+  category: string;
+  icon: string;
+  check_enabled: boolean;
+  status: 'up' | 'down' | 'unknown';
+  latency_ms: number | null;
+  uptime_24h: number | null;
+}
+
+export interface BookmarkPayload {
+  name: string;
+  url: string;
+  category: string;
+  icon: string;
+  check_enabled: boolean;
+}
+
+export interface ProxmoxNode {
+  node?: string;
+  name?: string;
+  status?: string;
+  cpu?: number;
+  mem?: number;
+  maxmem?: number;
+  uptime?: number;
+  [key: string]: unknown;
+}
+
+export interface ProxmoxGuest {
+  vmid: number;
+  name: string;
+  node: string;
+  kind: 'qemu' | 'lxc' | string;
+  status: string;
+  cpu: number;
+  mem: number;
+  maxmem: number;
+}
+
+export interface ProxmoxStatus {
+  configured: boolean;
+  connected: boolean;
+  nodes: ProxmoxNode[];
+  guests: ProxmoxGuest[];
+}
+
+export interface AlertRule {
+  id: number;
+  name?: string;
+  metric?: string;
+  operator?: string;
+  threshold?: number;
+  duration_secs?: number;
+  severity?: string;
+  enabled?: boolean;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+export interface AlertEvent {
+  id?: number;
+  rule_id?: number;
+  rule_name?: string;
+  name?: string;
+  metric?: string;
+  severity?: string;
+  status?: string;
+  message?: string;
+  value?: number;
+  threshold?: number;
+  triggered_at?: string;
+  created_at?: string;
+  resolved?: boolean;
+  resolved_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface WebhookConfig {
+  id: number;
+  name?: string;
+  kind?: string;
+  type?: string;
+  channel_type?: string;
+  url?: string;
+  target_url?: string;
+  webhook_url?: string;
+  enabled?: boolean;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+export interface AlertsResponse {
+  rules: AlertRule[];
+  events: AlertEvent[];
+  webhooks: WebhookConfig[];
+}
