@@ -895,7 +895,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     try {
       if (creating) {
         const owner = draftEngine === 'podman' ? draftOwner.trim() || 'root' : null;
-        await api('/api/stacks', {
+        const res = await api<{ deployed?: boolean; output?: string }>('/api/stacks', {
           method: 'POST',
           body: {
             name,
@@ -905,24 +905,42 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
             deploy,
           },
         });
-        toast.success(
-          deploy ? `Stack "${name}" deployed` : `Stack "${name}" saved`,
-          deploy
-            ? `Compose up started on ${draftEngine}${owner ? ` as ${owner}` : ''}.`
-            : 'Saved to the stacks directory. Deploy it whenever you are ready.',
-        );
+        if (deploy && res.deployed === false) {
+          const detail = (res.output || '').trim();
+          const msg = detail
+            ? `Stack saved, but ${draftEngine} could not start it. ${detail}`
+            : `Stack saved, but ${draftEngine} could not start it.`;
+          setSaveError(msg);
+          toast.error('Saved but not started', msg);
+        } else {
+          toast.success(
+            deploy ? `Stack "${name}" deployed` : `Stack "${name}" saved`,
+            deploy
+              ? `Compose up started on ${draftEngine}${owner ? ` as ${owner}` : ''}.`
+              : 'Saved to the stacks directory. Deploy it whenever you are ready.',
+          );
+        }
         const list = await loadStacks(true);
         setCreating(false);
         setSelectedName(list?.some((s) => s.name === name) ? name : null);
       } else {
-        await api(`/api/stacks/${encodeURIComponent(name)}`, {
+        const res = await api<{ deployed?: boolean; output?: string }>(`/api/stacks/${encodeURIComponent(name)}`, {
           method: 'PUT',
           body: { compose_yaml: composeText, engine: draftEngine, redeploy: deploy },
         });
-        toast.success(
-          deploy ? `Stack "${name}" redeployed` : `Stack "${name}" saved`,
-          deploy ? 'Containers recreated with the updated compose.yaml.' : 'Changes saved without redeploying.',
-        );
+        if (deploy && res.deployed === false) {
+          const detail = (res.output || '').trim();
+          const msg = detail
+            ? `Changes saved, but ${draftEngine} could not redeploy. ${detail}`
+            : `Changes saved, but ${draftEngine} could not redeploy.`;
+          setSaveError(msg);
+          toast.error('Saved but not redeployed', msg);
+        } else {
+          toast.success(
+            deploy ? `Stack "${name}" redeployed` : `Stack "${name}" saved`,
+            deploy ? 'Containers recreated with the updated compose.yaml.' : 'Changes saved without redeploying.',
+          );
+        }
         await loadStacks(true);
       }
     } catch (err) {

@@ -1,5 +1,6 @@
 import {
   type ButtonHTMLAttributes,
+  type ComponentType,
   type HTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
@@ -20,8 +21,7 @@ import {
 } from 'lucide-react';
 import { classNames } from '../lib/format';
 
-/* ------------------------------------------------------------------ */
-/* Buttons                                                             */
+export type IconComponent = LucideIcon | ComponentType<{ className?: string }>;
 /* ------------------------------------------------------------------ */
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline' | 'cyan';
@@ -302,7 +302,7 @@ export function PageHeader({
 }: {
   title: string;
   description?: string;
-  icon?: LucideIcon;
+  icon?: IconComponent;
   actions?: ReactNode;
 }) {
   return (
@@ -334,7 +334,7 @@ export function EmptyState({
   action,
   className,
 }: {
-  icon?: LucideIcon;
+  icon?: IconComponent;
   title: string;
   description?: string;
   action?: ReactNode;

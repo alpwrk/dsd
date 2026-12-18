@@ -40,7 +40,8 @@ fn count_ssh_keys(home: &str) -> usize {
 
 pub async fn user_systemd_units(username: &str, uid: u32) -> Vec<SystemdUnit> {
     // Try `sudo -u <user> env XDG_RUNTIME_DIR=... systemctl --user ...`
-    let args = ["list-units", "--type=service", "--no-legend", "--plain", "--no-pager"];
+    // The `--user` flag is essential: without it this lists *system* units.
+    let args = ["--user", "list-units", "--type=service", "--no-legend", "--plain", "--no-pager"];
     let (out, _err, ok) = run_as_user(username, uid, "systemctl", &args).await;
     if !ok && out.is_empty() { return vec![]; }
     parse_systemctl_table(&out)

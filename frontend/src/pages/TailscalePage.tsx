@@ -9,7 +9,6 @@ import {
   Globe,
   KeyRound,
   Link2,
-  Network,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -37,6 +36,7 @@ import {
   Spinner,
   Toggle,
 } from '../components/ui';
+import { TailscaleIcon } from '../components/BrandIcons';
 import { useToast } from '../components/Toast';
 
 type InstallStatus = 'idle' | 'starting' | 'installing' | 'done-success' | 'done-failure';
@@ -361,7 +361,7 @@ export function TailscalePage() {
       <PageHeader
         title="Tailscale Tunnel"
         description="Connect this server to your private mesh VPN, sign in with your browser, and expose DSD over HTTPS — no port forwarding."
-        icon={Network}
+        icon={TailscaleIcon}
         actions={
           <>
             {tailscale && (
@@ -404,7 +404,7 @@ export function TailscalePage() {
         </div>
       ) : !tailscale ? (
         <EmptyState
-          icon={Network}
+          icon={TailscaleIcon}
           title="Tailscale status unavailable"
           description="DSD could not query the Tailscale daemon on this host."
           action={
@@ -678,7 +678,7 @@ export function TailscalePage() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
                         <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
-                          <Network className="size-5" />
+                          <TailscaleIcon className="size-5" />
                         </div>
                         <div>
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">This node</p>
@@ -878,7 +878,7 @@ export function TailscalePage() {
                 {peers.length === 0 ? (
                   <EmptyState
                     className="mt-4"
-                    icon={Network}
+                    icon={TailscaleIcon}
                     title="No other devices in your tailnet yet"
                     description="Install Tailscale on your laptop, phone or other servers and sign in with the same account — they will show up here automatically."
                   />

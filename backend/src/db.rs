@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS alert_rules(
   metric TEXT NOT NULL DEFAULT 'cpu_pct',
   operator TEXT NOT NULL DEFAULT '>=',
   threshold REAL NOT NULL DEFAULT 90,
+  duration_secs INTEGER NOT NULL DEFAULT 60,
+  severity TEXT NOT NULL DEFAULT 'warning',
   enabled INTEGER NOT NULL DEFAULT 1,
   webhook_id INTEGER,
   created_at TEXT NOT NULL
@@ -69,6 +71,8 @@ CREATE TABLE IF NOT EXISTS webhooks(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   url TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'generic',
+  enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings(
@@ -87,6 +91,20 @@ CREATE TABLE IF NOT EXISTS update_cache(
 );
 "#;
 
+/// Additive migrations for databases created before a column existed.
+/// Each ALTER is ignored when the column is already present (fresh DBs
+/// already get the column from SCHEMA above).
+fn migrate(conn: &Connection) {
+    let _ = conn.execute("ALTER TABLE alert_rules ADD COLUMN duration_secs INTEGER NOT NULL DEFAULT 60", []);
+    let _ = conn.execute("ALTER TABLE alert_rules ADD COLUMN severity TEXT NOT NULL DEFAULT 'warning'", []);
+    let _ = conn.execute("ALTER TABLE webhooks ADD COLUMN kind TEXT NOT NULL DEFAULT 'generic'", []);
+    let _ = conn.execute("ALTER TABLE webhooks ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1", []);
+    // Backfill webhook kinds for rows saved before `kind` was persisted.
+    let _ = conn.execute("UPDATE webhooks SET kind='discord' WHERE kind='generic' AND url LIKE '%discord.com/api/webhooks%'", []);
+    let _ = conn.execute("UPDATE webhooks SET kind='telegram' WHERE kind='generic' AND url LIKE '%api.telegram.org/bot%'", []);
+    let _ = conn.execute("UPDATE webhooks SET kind='gotify' WHERE kind='generic' AND url LIKE '%/message?token=%'", []);
+}
+
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent() {
@@ -99,12 +117,14 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn);
         Ok(Self { conn: Mutex::new(conn) })
     }
 
     pub fn open_in_memory() -> anyhow::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn);
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -258,14 +278,14 @@ impl Db {
     // alerts
     pub fn list_rules(&self) -> Vec<AlertRule> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,name,metric,operator,threshold,enabled,webhook_id,created_at FROM alert_rules ORDER BY id").unwrap();
-        let rows = stmt.query_map([], |r| Ok(AlertRule { id: r.get(0)?, name: r.get(1)?, metric: r.get(2)?, operator: r.get(3)?, threshold: r.get(4)?, enabled: r.get::<_, i64>(5)? != 0, webhook_id: r.get(6)?, created_at: r.get(7)? })).unwrap();
+        let mut stmt = c.prepare("SELECT id,name,metric,operator,threshold,duration_secs,severity,enabled,webhook_id,created_at FROM alert_rules ORDER BY id").unwrap();
+        let rows = stmt.query_map([], |r| Ok(AlertRule { id: r.get(0)?, name: r.get(1)?, metric: r.get(2)?, operator: r.get(3)?, threshold: r.get(4)?, duration_secs: r.get(5)?, severity: r.get(6)?, enabled: r.get::<_, i64>(7)? != 0, webhook_id: r.get(8)?, created_at: r.get(9)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
     pub fn create_rule(&self, r: &AlertRule) -> anyhow::Result<AlertRule> {
         let c = self.lock()?;
-        c.execute("INSERT INTO alert_rules(name,metric,operator,threshold,enabled,webhook_id,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![r.name, r.metric, r.operator, r.threshold, r.enabled as i64, r.webhook_id, r.created_at])?;
+        c.execute("INSERT INTO alert_rules(name,metric,operator,threshold,duration_secs,severity,enabled,webhook_id,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![r.name, r.metric, r.operator, r.threshold, r.duration_secs, r.severity, r.enabled as i64, r.webhook_id, r.created_at])?;
         let mut o = r.clone(); o.id = c.last_insert_rowid(); Ok(o)
     }
     pub fn delete_rule(&self, id: i64) -> bool {
@@ -286,15 +306,15 @@ impl Db {
     }
     pub fn list_webhooks(&self) -> Vec<WebhookConfig> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,name,url,created_at FROM webhooks ORDER BY id").unwrap();
-        let rows = stmt.query_map([], |r| Ok(WebhookConfig { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, created_at: r.get(3)? })).unwrap();
+        let mut stmt = c.prepare("SELECT id,name,url,kind,enabled,created_at FROM webhooks ORDER BY id").unwrap();
+        let rows = stmt.query_map([], |r| Ok(WebhookConfig { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, kind: r.get(3)?, enabled: r.get::<_, i64>(4)? != 0, created_at: r.get(5)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
-    pub fn create_webhook(&self, name: &str, url: &str) -> WebhookConfig {
+    pub fn create_webhook(&self, name: &str, url: &str, kind: &str, enabled: bool) -> WebhookConfig {
         let created = now_rfc3339();
         let c = self.lock().unwrap();
-        let _ = c.execute("INSERT INTO webhooks(name,url,created_at) VALUES(?1,?2,?3)", params![name, url, created]);
-        WebhookConfig { id: c.last_insert_rowid(), name: name.into(), url: url.into(), created_at: created }
+        let _ = c.execute("INSERT INTO webhooks(name,url,kind,enabled,created_at) VALUES(?1,?2,?3,?4,?5)", params![name, url, kind, enabled as i64, created]);
+        WebhookConfig { id: c.last_insert_rowid(), name: name.into(), url: url.into(), kind: kind.into(), enabled, created_at: created }
     }
     pub fn delete_webhook(&self, id: i64) -> bool {
         if let Ok(c) = self.lock() { return c.execute("DELETE FROM webhooks WHERE id=?1", params![id]).unwrap_or(0) > 0; } false
@@ -347,8 +367,18 @@ mod tests {
         let b = db.create_bookmark(&b).unwrap();
         assert!(b.id > 0);
         assert_eq!(db.list_bookmarks().len(), 1);
-        let r = AlertRule { id: 0, name: "cpu".into(), metric: "cpu_pct".into(), operator: ">=".into(), threshold: 90.0, enabled: true, webhook_id: None, created_at: now_rfc3339() };
-        assert!(db.create_rule(&r).unwrap().id > 0);
+        let r = AlertRule { id: 0, name: "cpu".into(), metric: "cpu_pct".into(), operator: ">=".into(), threshold: 90.0, duration_secs: 60, severity: "warning".into(), enabled: true, webhook_id: None, created_at: now_rfc3339() };
+        let created_r = db.create_rule(&r).unwrap();
+        assert!(created_r.id > 0);
         assert_eq!(db.list_rules().len(), 1);
+        let stored = &db.list_rules()[0];
+        assert_eq!(stored.duration_secs, 60);
+        assert_eq!(stored.severity, "warning");
+        let w = db.create_webhook("wh", "https://discord.com/api/webhooks/1/x", "discord", true);
+        assert_eq!(w.kind, "discord");
+        assert!(w.enabled);
+        let stored_w = &db.list_webhooks()[0];
+        assert_eq!(stored_w.kind, "discord");
+        assert!(stored_w.enabled);
     }
 }

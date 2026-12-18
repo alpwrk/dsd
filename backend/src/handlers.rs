@@ -188,13 +188,16 @@ pub async fn create_stack(State(state): State<AppState>, headers: HeaderMap, Jso
     let owner = b.owner.clone().filter(|s| !s.is_empty())
         .unwrap_or_else(|| if util::is_root() || util::current_uid() == 0 { "root".into() } else { util::parse_passwd().into_iter().find(|e| e.uid == util::current_uid()).map(|e| e.username).unwrap_or_else(|| "root".into()) });
     let dir = compose::save_stack(&state, &b.name, &engine, &owner, &b.compose_yaml)?;
-    if b.deploy.unwrap_or(false) {
-        let _out = compose::compose_cmd(&state, &dir, &engine, &owner, &["up", "-d"]).await;
-    }
+    let (out, deployed) = if b.deploy.unwrap_or(false) {
+        let (o, ok) = compose::compose_cmd_status(&state, &dir, &engine, &owner, &["up", "-d"]).await;
+        (o, ok)
+    } else {
+        (String::new(), false)
+    };
     if let Some(u) = &user { state.db.audit(&u.username, "stack-create", &b.name); }
     let list = compose::list_stacks(&state).await;
     let created = list.into_iter().find(|s| s.name == b.name);
-    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "stack": created }))).into_response())
+    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "deployed": deployed, "output": out, "stack": created }))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -214,12 +217,14 @@ pub async fn update_stack(
     let meta = compose::read_meta(&dir);
     let engine = b.engine.clone().unwrap_or(meta.engine.clone());
     compose::save_stack(&state, &name, &engine, &meta.owner, &b.compose_yaml)?;
-    if b.redeploy.unwrap_or(false) {
+    let (out, deployed) = if b.redeploy.unwrap_or(false) {
         let _ = compose::compose_cmd(&state, &dir, &engine, &meta.owner, &["pull"]).await;
-        let _ = compose::compose_cmd(&state, &dir, &engine, &meta.owner, &["up", "-d"]).await;
-    }
+        compose::compose_cmd_status(&state, &dir, &engine, &meta.owner, &["up", "-d"]).await
+    } else {
+        (String::new(), false)
+    };
     if let Some(u) = &user { state.db.audit(&u.username, "stack-update", &name); }
-    Ok(ok_json(json!({ "ok": true })))
+    Ok(ok_json(json!({ "ok": true, "deployed": deployed, "output": out })))
 }
 
 #[derive(Deserialize)]
@@ -361,7 +366,7 @@ pub async fn appstore_repo(State(state): State<AppState>, headers: HeaderMap, Qu
     let url = format!("https://hub.docker.com/v2/repositories/{ns}/{name}/");
     let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub repo fetch failed: {e}")))?;
     if !resp.status().is_success() {
-        return Err(ApiErr::not_found("repository not found on Docker Hub"));
+        return Err(ApiErr::not_found("No README/details available for this repository on Docker Hub (some namespaces, e.g. dhi/*, are not exposed by the Hub repository API)"));
     }
     let v: Value = resp.json().await.map_err(|e| ApiErr::internal(e.to_string()))?;
     let hub_url = if ns == "library" {
@@ -405,6 +410,25 @@ pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Qu
             }));
         }
     }
+    // The first page is ordered by last_updated, so `latest` is frequently
+    // buried hundreds of tags deep (e.g. library/nginx has 1400+ tags).
+    // Fetch it directly and pin it to the top so pickers always offer it.
+    if !tags.iter().any(|t| t.get("name").and_then(|n| n.as_str()) == Some("latest")) {
+        let latest_url = format!("https://hub.docker.com/v2/repositories/{}/tags/?name=latest&page_size=1", repo);
+        if let Ok(latest_resp) = state.http.get(&latest_url).send().await {
+            if latest_resp.status().is_success() {
+                if let Ok(lv) = latest_resp.json::<Value>().await {
+                    if let Some(first) = lv.get("results").and_then(|x| x.as_array()).and_then(|a| a.first()) {
+                        tags.insert(0, json!({
+                            "name": first.get("name").and_then(|x| x.as_str()).unwrap_or("latest"),
+                            "last_updated": first.get("last_updated"),
+                            "full_size": first.get("full_size"),
+                        }));
+                    }
+                }
+            }
+        }
+    }
     Ok(ok_json(json!({ "tags": tags })))
 }
 
@@ -437,9 +461,9 @@ pub async fn appstore_deploy(State(state): State<AppState>, headers: HeaderMap, 
         b.restart_policy.as_deref().unwrap_or("unless-stopped"),
     );
     let dir = compose::save_stack(&state, &b.name, &engine, &owner, &yaml)?;
-    let out = compose::compose_cmd(&state, &dir, &engine, &owner, &["up", "-d"]).await;
+    let (out, deployed) = compose::compose_cmd_status(&state, &dir, &engine, &owner, &["up", "-d"]).await;
     if let Some(u) = &user { state.db.audit(&u.username, "appstore-deploy", &b.name); }
-    Ok(ok_json(json!({ "ok": true, "compose_yaml": yaml, "output": out })))
+    Ok(ok_json(json!({ "ok": deployed, "deployed": deployed, "saved": true, "compose_yaml": yaml, "output": out })))
 }
 
 fn urlencode(s: &str) -> String {
@@ -745,17 +769,20 @@ pub struct SystemdActionBody {
 pub async fn systemd_action(
     State(state): State<AppState>, headers: HeaderMap,
     Path((name, action)): Path<(String, String)>,
+    Query(q): Query<SystemdQuery>,
     body: Option<Json<SystemdActionBody>>,
 ) -> ApiResult<Response> {
     let user = state.require(&headers, "operator")?;
     if !["start", "stop", "restart", "reload"].contains(&action.as_str()) {
         return Err(ApiErr::bad("unsupported systemd action"));
     }
+    // The web UI passes scope/user as query params; a JSON body, when sent, wins.
     let b = body.map(|j| j.0).unwrap_or_default();
-    let scope = b.scope.clone().unwrap_or_else(|| "system".into());
+    let scope = b.scope.clone().or(q.scope.clone()).unwrap_or_else(|| "system".into());
+    let target_user = b.user.clone().or(q.user.clone());
     let mut cmd = if scope == "user" {
         let mut c = util::maybe_sudo("systemctl", &["--user", &action, &name]);
-        if let Some(u) = &b.user { c.env("XDG_RUNTIME_DIR", format!("/run/user/{}", util::uid_for_user(u).unwrap_or(1000))); }
+        if let Some(u) = &target_user { c.env("XDG_RUNTIME_DIR", format!("/run/user/{}", util::uid_for_user(u).unwrap_or(1000))); }
         c
     } else {
         util::maybe_sudo("systemctl", &[&action, &name])
@@ -910,18 +937,25 @@ pub struct RuleInput {
     pub op: Option<String>,
     pub threshold: Option<f64>,
     pub value: Option<f64>,
+    pub duration_secs: Option<i64>,
+    pub severity: Option<String>,
     pub enabled: Option<bool>,
     pub webhook_id: Option<i64>,
 }
 
 pub async fn alert_rule_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<RuleInput>) -> ApiResult<Response> {
     state.require(&headers, "operator")?;
+    let severity = b.severity.clone().map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| ["info", "warning", "critical"].contains(&s.as_str()))
+        .unwrap_or_else(|| "warning".into());
     let rule = AlertRule {
         id: 0,
         name: b.name.clone(),
         metric: b.metric.clone().or(b.field.clone()).unwrap_or_else(|| "cpu_pct".into()),
         operator: b.operator.clone().or(b.comparison.clone()).or(b.op.clone()).unwrap_or_else(|| ">=".into()),
         threshold: b.threshold.or(b.value).unwrap_or(90.0),
+        duration_secs: b.duration_secs.unwrap_or(60).max(0),
+        severity,
         enabled: b.enabled.unwrap_or(true),
         webhook_id: b.webhook_id,
         created_at: now_rfc3339(),
@@ -937,11 +971,18 @@ pub async fn alert_rule_delete(State(state): State<AppState>, headers: HeaderMap
 }
 
 #[derive(Deserialize)]
-pub struct WebhookInput { pub name: String, pub url: String }
+pub struct WebhookInput {
+    pub name: String,
+    pub url: String,
+    pub kind: Option<String>,
+    pub enabled: Option<bool>,
+}
 
 pub async fn webhook_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<WebhookInput>) -> ApiResult<Response> {
     state.require(&headers, "operator")?;
-    let created = state.db.create_webhook(&b.name, &b.url);
+    let kind = b.kind.clone().map(|k| k.trim().to_ascii_lowercase()).unwrap_or_default();
+    let kind = if ["discord", "telegram", "ntfy", "gotify", "generic"].contains(&kind.as_str()) { kind } else { "generic".to_string() };
+    let created = state.db.create_webhook(&b.name, &b.url, &kind, b.enabled.unwrap_or(true));
     Ok((StatusCode::CREATED, Json(json!({ "webhook": created }))).into_response())
 }
 

@@ -13,7 +13,6 @@ import {
   Globe,
   HardDrive,
   MemoryStick,
-  Network,
   Pencil,
   Plus,
   RefreshCw,
@@ -57,6 +56,7 @@ import {
   Skeleton,
   StatusDot,
 } from '../components/ui';
+import { TailscaleIcon } from '../components/BrandIcons';
 import { BookmarkModal } from '../components/BookmarkModal';
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
@@ -304,7 +304,7 @@ export function OverviewPage() {
           <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-start gap-4">
               <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300">
-                <Network className="size-6" />
+                <TailscaleIcon className="size-6" />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

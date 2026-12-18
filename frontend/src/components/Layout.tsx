@@ -8,35 +8,33 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Network,
   RefreshCw,
   Server,
   Settings2,
   SquareTerminal,
-  Store,
   Users,
   X,
-  type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useStatus } from '../contexts/StatusContext';
 import { APP_VERSION, classNames, formatUptime } from '../lib/format';
-import { Badge, IconButton, RoleBadge } from './ui';
+import { DockerIcon, TailscaleIcon } from './BrandIcons';
+import { Badge, IconButton, RoleBadge, type IconComponent } from './ui';
 import { Logo } from './Logo';
 
 interface NavItem {
   to: string;
   label: string;
-  icon: LucideIcon;
+  icon: IconComponent;
 }
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/containers', label: 'Containers & Stacks', icon: Boxes },
-  { to: '/appstore', label: 'Docker Hub', icon: Store },
+  { to: '/appstore', label: 'Docker Hub', icon: DockerIcon },
   { to: '/updates', label: 'Updates', icon: RefreshCw },
-  { to: '/tailscale', label: 'Tailscale Tunnel', icon: Network },
+  { to: '/tailscale', label: 'Tailscale Tunnel', icon: TailscaleIcon },
   { to: '/users', label: 'Users & Services', icon: Users },
   { to: '/infrastructure', label: 'Infrastructure', icon: Server },
   { to: '/terminal', label: 'Terminal', icon: SquareTerminal },
@@ -193,7 +191,7 @@ export function Layout() {
           )}
         >
           <span className="relative flex size-4 shrink-0 items-center justify-center">
-            <Network className={classNames('size-3.5', ts.tone)} />
+            <TailscaleIcon className={classNames('size-3.5', ts.tone)} />
             <span className={classNames('absolute -right-0.5 -top-0.5 size-1.5 rounded-full ring-2 ring-black', ts.dot)}>
               {ts.pulse && (
                 <span className={classNames('absolute inline-flex size-full animate-ping rounded-full opacity-60', ts.dot)} />

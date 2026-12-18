@@ -245,6 +245,8 @@ pub struct AlertRule {
     pub metric: String,
     pub operator: String,
     pub threshold: f64,
+    pub duration_secs: i64,
+    pub severity: String,
     pub enabled: bool,
     pub webhook_id: Option<i64>,
     pub created_at: String,
@@ -265,6 +267,8 @@ pub struct WebhookConfig {
     pub id: i64,
     pub name: String,
     pub url: String,
+    pub kind: String,
+    pub enabled: bool,
     pub created_at: String,
 }
 

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-19
+### Added
+- Official Docker and Tailscale SVG brand marks (`BrandIcons.tsx`) across sidebar, Overview, Docker Hub, and Tailscale Tunnel pages.
+
+### Fixed
+- Persisted `severity` and `duration_secs` on alert rules and `kind`/`enabled` on webhooks with additive SQLite migrations.
+- Fixed alert evaluator `!=` operator and added `disk_pct`, `swap_pct`, `load_5`, `load_15`, and `temp_max` metric evaluation.
+- Fixed systemd user-scope unit listing (`--user`) and query-param scope/user forwarding on systemd actions.
+- Pinned `latest` tag first in Docker Hub `TagPicker` for large repositories and fixed `DeployWizard` explicit `:tag` parsing.
+- Fixed Compose visual editor flattening of long-syntax ports/volumes and honest `deployed: false` reporting when container engine is unavailable.
+
 ## [0.1.2] - 2026-12-19
 ### Changed
 - Removed sidebar `WORKSPACE` heading and unified chart/meter colors into a clean monochrome + T3 indigo-blue (`#5b72f5`) palette with flat subtle fills (no rainbow gradients).

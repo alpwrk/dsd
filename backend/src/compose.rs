@@ -101,6 +101,13 @@ pub fn read_meta(dir: &Path) -> StackMeta {
 /// Run `<engine> compose` for a stack directory, hopping to the owning user
 /// for rootless Podman stacks when needed.
 pub async fn compose_cmd(state: &AppState, dir: &Path, engine: &str, owner: &str, args: &[&str]) -> String {
+    compose_cmd_status(state, dir, engine, owner, args).await.0
+}
+
+/// Same as [`compose_cmd`], but also reports whether the command succeeded,
+/// so callers can avoid claiming a deploy worked when the engine is absent
+/// or `compose up` failed.
+pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owner: &str, args: &[&str]) -> (String, bool) {
     let file = compose_file(dir).unwrap_or_else(|| dir.join("compose.yaml"));
     let bin = engine.to_string(); // docker | podman
     let mut full_args: Vec<String> = vec!["compose".into(), "-f".into(), file.to_string_lossy().into()];
@@ -137,7 +144,7 @@ pub async fn compose_cmd(state: &AppState, dir: &Path, engine: &str, owner: &str
         run_direct(&bin, &arg_refs).await
     };
     let _ = state;
-    if ok { out } else { format!("{out}{err}") }
+    if ok { (out, true) } else { (format!("{out}{err}"), false) }
 }
 
 async fn run_direct(bin: &str, args: &[&str]) -> (String, String, bool) {

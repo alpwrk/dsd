@@ -59,7 +59,8 @@ function splitImageTag(image: string, fallbackTag: string): { repo: string; tag:
   const lastSlash = image.lastIndexOf('/');
   const lastColon = image.lastIndexOf(':');
   if (lastColon > lastSlash) {
-    return { repo: image.slice(0, lastColon), tag: fallbackTag || image.slice(lastColon + 1) };
+    // An explicit :tag in the image wins over the generic fallback.
+    return { repo: image.slice(0, lastColon), tag: image.slice(lastColon + 1) || fallbackTag || 'latest' };
   }
   return { repo: image, tag: fallbackTag || 'latest' };
 }
@@ -225,7 +226,20 @@ export function DeployWizard({
     setError(null);
     setDeploying(true);
     try {
-      await api('/api/appstore/deploy', { method: 'POST', body: payload });
+      const res = await api<{ deployed?: boolean; saved?: boolean; output?: string }>('/api/appstore/deploy', {
+        method: 'POST',
+        body: payload,
+      });
+      if (res.deployed === false) {
+        // The stack was saved, but `compose up` failed (e.g. engine not installed).
+        const detail = (res.output || '').trim();
+        const msg = detail
+          ? `Stack saved, but ${payload.engine} could not start it. ${detail}`
+          : `Stack saved, but ${payload.engine} could not start it. Check that the engine is installed and running.`;
+        setError(msg);
+        toast.error('Saved but not started', msg);
+        return;
+      }
       toast.success(`Deployed ${payload.name}`, `${payload.image}:${payload.tag} on ${payload.engine}`);
       onDeployed?.(payload);
       onClose();

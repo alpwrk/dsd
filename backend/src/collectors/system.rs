@@ -146,17 +146,28 @@ pub async fn run_sampler(state: crate::state::AppState) {
             let value: f64 = match rule.metric.as_str() {
                 "cpu_pct" | "cpu" | "cpu_usage_pct" => snap.cpu_usage_pct as f64,
                 "mem_pct" | "memory_pct" | "mem" => mem_pct(&snap) as f64,
+                "disk_pct" | "disk" => snap.disks.iter()
+                    .filter(|d| d.total_bytes > 0)
+                    .map(|d| d.used_bytes as f64 * 100.0 / d.total_bytes as f64)
+                    .fold(0.0f64, f64::max),
+                "swap_pct" | "swap" => if snap.swap_total_bytes > 0 {
+                    snap.swap_used_bytes as f64 * 100.0 / snap.swap_total_bytes as f64
+                } else { 0.0 },
+                "temp_max" | "temp" => snap.temps.iter().map(|t| t.celsius as f64).fold(0.0f64, f64::max),
                 "net_rx" => total_rx(&snap) as f64,
                 "net_tx" => total_tx(&snap) as f64,
-                "load1" | "load_avg" => snap.load_avg[0],
+                "load1" | "load_1" | "load_avg" => snap.load_avg[0],
+                "load5" | "load_5" => snap.load_avg[1],
+                "load15" | "load_15" => snap.load_avg[2],
                 _ => continue,
             };
             let fired = match rule.operator.as_str() {
-                ">=" | "gte" | ">" if rule.operator == ">=" => value >= rule.threshold,
+                ">=" | "gte" => value >= rule.threshold,
                 ">" | "gt" => value > rule.threshold,
                 "<=" | "lte" => value <= rule.threshold,
                 "<" | "lt" => value < rule.threshold,
                 "==" | "=" | "eq" => (value - rule.threshold).abs() < f64::EPSILON,
+                "!=" | "ne" => (value - rule.threshold).abs() >= f64::EPSILON,
                 _ => value >= rule.threshold,
             };
             if fired {
@@ -187,6 +198,7 @@ fn within_last_minute(created_at: &str) -> bool {
 
 pub async fn dispatch_webhooks(state: &crate::state::AppState, only_id: Option<i64>, payload: &str) {
     let hooks: Vec<_> = state.db.list_webhooks().into_iter()
+        .filter(|w| w.enabled)
         .filter(|w| only_id.map(|id| w.id == id).unwrap_or(true))
         .collect();
     for h in hooks {

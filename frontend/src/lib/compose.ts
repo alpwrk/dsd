@@ -64,7 +64,26 @@ function parseEnvironment(raw: unknown): ComposeEnvRow[] {
 
 function stringList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((item) => (typeof item === 'string' ? item : String(item ?? '')));
+  return raw.map((item) => {
+    if (typeof item === 'string') return item;
+    if (isRecord(item)) {
+      // Long syntax, e.g. ports: {published, target, protocol} or
+      // volumes: {type, source, target, read_only}. Flatten to short syntax
+      // instead of corrupting it as "[object Object]".
+      const published = item.published ?? item.host_port;
+      const source = item.source ?? item.src;
+      const target = item.target ?? item.dst ?? item.container_port;
+      const left = published ?? source;
+      const right = target;
+      if (left !== undefined && right !== undefined) {
+        const suffix = item.read_only ? ':ro' : item.protocol ? `/${String(item.protocol)}` : '';
+        return `${left}:${right}${suffix}`;
+      }
+      if (right !== undefined) return String(right);
+      return '';
+    }
+    return String(item ?? '');
+  }).filter(Boolean);
 }
 
 export function parseCompose(text: string, makeId: () => string = nextServiceId): ComposeModel {

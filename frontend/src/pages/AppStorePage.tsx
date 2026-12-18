@@ -28,6 +28,7 @@ import {
   PageHeader,
   Skeleton,
 } from '../components/ui';
+import { DockerIcon } from '../components/BrandIcons';
 import { DeployWizard, type DeploySeed } from '../components/DeployWizard';
 
 const HUB_CATEGORIES = [
@@ -179,6 +180,7 @@ export function AppStorePage() {
     <div className="space-y-5">
       <PageHeader
         title="Docker Hub"
+        icon={DockerIcon}
         description="Search and browse live images directly from Docker Hub — fetch icons, tags, and README docs, then deploy to Docker or Podman."
         actions={
           <Button variant="secondary" size="sm" icon={RefreshCw} loading={loading} onClick={() => void fetchHub()}>
