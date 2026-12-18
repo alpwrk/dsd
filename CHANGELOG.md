@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-19
+### Changed
+- Removed sidebar `WORKSPACE` heading and unified chart/meter colors into a clean monochrome + T3 indigo-blue (`#5b72f5`) palette with flat subtle fills (no rainbow gradients).
+- Renamed App Store to **Docker Hub** with full live Docker Hub v3 catalog browsing & search, real repository icons (`logo_url`), category/Official/Verified filters, pagination, live README/details drawer (`/api/appstore/repo`), and guided Docker/Podman install wizard.
+
 ## [0.1.1] - 2026-12-19
 ### Changed
 - Reworked dashboard visual design to match `pingdotgg/t3code` aesthetic: true-black `#000` canvas and sidebar, flat neutral raised surfaces with `1px` hairline borders, T3 indigo-blue (`oklch(0.571 0.21 264)`) primary actions, compact 52px topbar & 240px monochrome sidebar, and refined developer-tool typography and density.

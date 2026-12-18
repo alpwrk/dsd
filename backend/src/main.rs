@@ -134,9 +134,10 @@ fn build_router(state: AppState) -> Router {
         // Stacks
         .route("/api/stacks", get(handlers::stacks).post(handlers::create_stack))
         .route("/api/stacks/{name}", put(handlers::update_stack).delete(handlers::delete_stack))
-        // App store & updates
+        // Docker Hub & updates
         .route("/api/appstore/catalog", get(handlers::appstore_catalog))
         .route("/api/appstore/search", get(handlers::appstore_search))
+        .route("/api/appstore/repo", get(handlers::appstore_repo))
         .route("/api/appstore/tags", get(handlers::appstore_tags))
         .route("/api/appstore/deploy", post(handlers::appstore_deploy))
         .route("/api/updates", get(handlers::updates))

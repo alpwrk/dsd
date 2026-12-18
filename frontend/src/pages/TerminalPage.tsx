@@ -672,7 +672,7 @@ function ContainerShellPicker({
           <EmptyState
             icon={Container}
             title="No containers found"
-            description="Deploy a container from the App Store or a Compose stack first, then open a shell here."
+            description="Deploy a container from Docker Hub or a Compose stack first, then open a shell here."
           />
         ) : filtered.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-xs text-zinc-500">

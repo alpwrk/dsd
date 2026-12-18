@@ -255,7 +255,7 @@ export function LineChart({
               })}
 
               {areaPaths.map((d, idx) => (
-                <path key={`area-${idx}`} d={d} fill={`url(#${gradientId}-${idx})`} />
+                <path key={`area-${idx}`} d={d} fill={series[idx].color} fillOpacity={0.055} />
               ))}
               {paths.map((d, idx) => (
                 <path
@@ -324,7 +324,7 @@ export function LineChart({
 
 export function Sparkline({
   values,
-  color = '#34d399',
+  color = '#5b72f5',
   height = 34,
   className,
 }: {
@@ -333,12 +333,11 @@ export function Sparkline({
   height?: number;
   className?: string;
 }) {
-  const gradientId = useId();
   const clean = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
   if (clean.length < 2) {
     return (
       <div
-        className={classNames('flex items-center justify-center text-[10px] text-zinc-600', className)}
+        className={classNames('flex items-center justify-center text-[10px] text-neutral-600', className)}
         style={{ height }}
       >
         collecting…
@@ -365,18 +364,12 @@ export function Sparkline({
       className={classNames('w-full overflow-visible', className)}
       aria-hidden
     >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity={0.28} />
-          <stop offset="100%" stopColor={color} stopOpacity={0} />
-        </linearGradient>
-      </defs>
-      <path d={area} fill={`url(#${gradientId})`} />
+      <path d={area} fill={color} fillOpacity={0.07} />
       <path
         d={line}
         fill="none"
         stroke={color}
-        strokeWidth={1.6}
+        strokeWidth={1.5}
         vectorEffect="non-scaling-stroke"
         strokeLinejoin="round"
         strokeLinecap="round"
@@ -398,15 +391,15 @@ export function Meter({
 }) {
   const pct = Math.max(0, Math.min(100, max > 0 ? (value / max) * 100 : 0));
   const colors: Record<string, string> = {
-    emerald: 'bg-emerald-400',
-    cyan: 'bg-cyan-400',
-    amber: 'bg-amber-400',
-    rose: 'bg-rose-400',
-    violet: 'bg-violet-400',
-    sky: 'bg-sky-400',
+    emerald: 'bg-[#5b72f5]',
+    cyan: 'bg-[#5b72f5]',
+    sky: 'bg-[#5b72f5]',
+    violet: 'bg-[#5b72f5]',
+    amber: 'bg-amber-500/85',
+    rose: 'bg-red-500/85',
   };
   return (
-    <div className={classNames('h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]', className)}>
+    <div className={classNames('h-1 w-full overflow-hidden rounded-full bg-white/[0.08]', className)}>
       <div
         className={classNames('h-full rounded-full transition-[width] duration-500 ease-out', colors[color])}
         style={{ width: `${pct}%` }}

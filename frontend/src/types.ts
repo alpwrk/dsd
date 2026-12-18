@@ -150,11 +150,30 @@ export interface CatalogApp {
 
 export interface HubSearchResult {
   name: string;
+  publisher?: string;
   description: string;
+  logo_url?: string | null;
   star_count: number;
   pull_count: number;
+  pull_count_label?: string | null;
   is_official: boolean;
+  is_verified?: boolean;
+  is_open_source?: boolean;
   is_automated: boolean;
+  categories?: string[];
+  architectures?: string[];
+  updated_at?: string | null;
+}
+
+export interface HubRepoDetail {
+  name: string;
+  namespace: string;
+  description: string;
+  full_description: string;
+  star_count: number;
+  pull_count: number;
+  last_updated: string | null;
+  hub_url: string;
 }
 
 export interface HubTag {

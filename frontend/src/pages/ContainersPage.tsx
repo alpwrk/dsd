@@ -124,7 +124,7 @@ export function ContainersPage() {
           <>
             <Link to="/appstore" className={buttonClasses('secondary', 'md')}>
               <Store className="size-4" />
-              App Store
+              Docker Hub
             </Link>
             <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={refresh}>
               Refresh
@@ -386,12 +386,12 @@ function ContainersTab({
         <EmptyState
           icon={Container}
           title="No containers found"
-          description="No containers were reported by Docker or Podman. Deploy something from the App Store or create a Compose stack to get started."
+          description="No containers were reported by Docker or Podman. Deploy something from Docker Hub or create a Compose stack to get started."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Link to="/appstore" className={buttonClasses('primary', 'sm')}>
                 <Store className="size-4" />
-                Browse App Store
+                Browse Docker Hub
               </Link>
             </div>
           }

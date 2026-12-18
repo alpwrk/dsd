@@ -230,13 +230,9 @@
   .bg-grid {
     background-color: #000000;
     background-image:
-      radial-gradient(ellipse 60% 45% at 50% 0%, rgba(85, 112, 241, 0.07), transparent 65%),
       linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
       linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-    background-size:
-      100% 100%,
-      32px 32px,
-      32px 32px;
+    background-size: 32px 32px;
   }
 
   .code-panel {

@@ -34,7 +34,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/containers', label: 'Containers & Stacks', icon: Boxes },
-  { to: '/appstore', label: 'App Store', icon: Store },
+  { to: '/appstore', label: 'Docker Hub', icon: Store },
   { to: '/updates', label: 'Updates', icon: RefreshCw },
   { to: '/tailscale', label: 'Tailscale Tunnel', icon: Network },
   { to: '/users', label: 'Users & Services', icon: Users },
@@ -138,14 +138,6 @@ export function Layout() {
 
       {/* Navigation — quiet monochrome T3 rows */}
       <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2.5">
-        <p
-          className={classNames(
-            'mb-1.5 px-2.5 text-[10px] font-medium uppercase tracking-[0.1em] text-neutral-500',
-            collapsed && 'lg:hidden',
-          )}
-        >
-          Workspace
-        </p>
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           return (

@@ -301,8 +301,6 @@ export function OverviewPage() {
       {/* Tailscale onboarding banner */}
       {showTailscaleBanner && tailscale && (
         <section className="card relative overflow-hidden p-5 sm:p-6">
-          <div className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-cyan-500/10 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-24 left-1/3 size-64 rounded-full bg-emerald-500/[0.07] blur-3xl" />
           <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-start gap-4">
               <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300">
@@ -413,7 +411,7 @@ export function OverviewPage() {
             <Meter value={memPct} color={TONE_METER[pctTone(memPct)]} />
           </div>
           <div className="mt-auto pt-2.5">
-            <Sparkline values={memSeries} color="#60a5fa" height={30} />
+            <Sparkline values={memSeries} color="#8b95a5" height={30} />
           </div>
         </Card>
 
@@ -631,8 +629,8 @@ export function OverviewPage() {
             ) : (
               <LineChart
                 series={[
-                  { name: 'CPU %', color: '#34d399', values: cpuSeries },
-                  { name: 'Memory %', color: '#22d3ee', values: memSeries },
+                  { name: 'CPU %', color: '#5b72f5', values: cpuSeries },
+                  { name: 'Memory %', color: '#8b95a5', values: memSeries },
                 ]}
                 timestamps={timestamps}
                 yMin={0}
@@ -657,8 +655,8 @@ export function OverviewPage() {
             ) : (
               <LineChart
                 series={[
-                  { name: 'RX', color: '#22d3ee', values: rxSeries },
-                  { name: 'TX', color: '#f59e0b', values: txSeries },
+                  { name: 'RX', color: '#5b72f5', values: rxSeries },
+                  { name: 'TX', color: '#8b95a5', values: txSeries },
                 ]}
                 timestamps={timestamps}
                 yMin={0}
@@ -707,7 +705,7 @@ export function OverviewPage() {
                   className={classNames(
                     'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                     activeCategory === cat
-                      ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-200'
+                      ? 'border-white/[0.15] bg-[#191a1d] text-[#f1f3f7]'
                       : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200',
                   )}
                 >

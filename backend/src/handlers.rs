@@ -249,30 +249,136 @@ pub async fn appstore_catalog(State(state): State<AppState>, headers: HeaderMap)
 }
 
 #[derive(Deserialize)]
-pub struct SearchQuery { pub q: Option<String>, pub page: Option<u32> }
+pub struct SearchQuery {
+    pub q: Option<String>,
+    pub page: Option<u32>,
+    pub size: Option<u32>,
+    pub category: Option<String>,
+    pub official: Option<bool>,
+    pub verified: Option<bool>,
+}
+
+fn parse_pull_label(s: &str) -> u64 {
+    let trimmed = s.trim().trim_end_matches('+').to_uppercase();
+    if let Some(n) = trimmed.strip_suffix('B') {
+        (n.parse::<f64>().unwrap_or(0.0) * 1_000_000_000.0) as u64
+    } else if let Some(n) = trimmed.strip_suffix('M') {
+        (n.parse::<f64>().unwrap_or(0.0) * 1_000_000.0) as u64
+    } else if let Some(n) = trimmed.strip_suffix('K') {
+        (n.parse::<f64>().unwrap_or(0.0) * 1_000.0) as u64
+    } else {
+        trimmed.parse::<u64>().unwrap_or(0)
+    }
+}
 
 pub async fn appstore_search(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> ApiResult<Response> {
     state.require(&headers, "viewer")?;
-    let query = q.q.unwrap_or_default();
+    let query = q.q.unwrap_or_default().trim().to_string();
     let page = q.page.unwrap_or(1).max(1);
-    let url = format!("https://hub.docker.com/v2/search/repositories/?query={}&page={}&page_size=25",
-        urlencode(&query), page);
+    let page_size = q.size.unwrap_or(24).clamp(1, 50);
+    let from = (page - 1) * page_size;
+
+    let mut params = vec![
+        format!("from={from}"),
+        format!("size={page_size}"),
+        "operating_systems=linux".to_string(),
+    ];
+    if !query.is_empty() {
+        params.push(format!("query={}", urlencode(&query)));
+    }
+    if let Some(cat) = q.category.as_deref().map(str::trim).filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("all")) {
+        params.push(format!("categories={}", urlencode(cat)));
+    }
+    let mut badges = Vec::new();
+    if q.official.unwrap_or(false) { badges.push("official"); }
+    if q.verified.unwrap_or(false) { badges.push("verified_publisher"); }
+    if !badges.is_empty() {
+        params.push(format!("badges={}", urlencode(&badges.join(","))));
+    }
+
+    let url = format!("https://hub.docker.com/api/search/v3/catalog/search?{}", params.join("&"));
     let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub search failed: {e}")))?;
     let v: Value = resp.json().await.map_err(|e| ApiErr::internal(e.to_string()))?;
+    let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
     let mut results = Vec::new();
     if let Some(arr) = v.get("results").and_then(|x| x.as_array()) {
         for r in arr {
+            let slug = r.get("slug").and_then(|x| x.as_str())
+                .or_else(|| r.get("name").and_then(|x| x.as_str()))
+                .unwrap_or("");
+            let source = r.get("source").and_then(|x| x.as_str()).unwrap_or("");
+            let rate_plan = r.get("rate_plans").and_then(|x| x.as_array()).and_then(|a| a.first());
+            let repo0 = rate_plan.and_then(|rp| rp.get("repositories")).and_then(|x| x.as_array()).and_then(|a| a.first());
+            let pull_label = repo0.and_then(|x| x.get("pull_count")).and_then(|x| x.as_str()).unwrap_or("");
+            let pull_num = if !pull_label.is_empty() {
+                parse_pull_label(pull_label)
+            } else {
+                repo0.and_then(|x| x.get("pull_count")).and_then(|x| x.as_u64()).unwrap_or(0)
+            };
+            let logo_url = r.get("logo_url")
+                .and_then(|l| l.get("large").or_else(|| l.get("small")))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let categories: Vec<String> = r.get("categories")
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let architectures: Vec<String> = rate_plan
+                .and_then(|rp| rp.get("architectures"))
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(|s| s.to_string())).filter(|s| s != "unknown").collect())
+                .unwrap_or_default();
+            let is_official = source == "official" || repo0.and_then(|x| x.get("is_official")).and_then(|x| x.as_bool()).unwrap_or(false);
+            let is_verified = source == "verified_publisher";
+            let is_open_source = source == "open_source";
             results.push(json!({
-                "name": r.get("repo_name").and_then(|x| x.as_str()).unwrap_or(""),
-                "description": r.get("short_description").and_then(|x| x.as_str()).unwrap_or(""),
+                "name": slug,
+                "publisher": r.get("publisher").and_then(|p| p.get("name")).and_then(|x| x.as_str()).unwrap_or(""),
+                "description": r.get("short_description").and_then(|x| x.as_str()).unwrap_or("").trim(),
+                "logo_url": logo_url,
                 "star_count": r.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
-                "pull_count": r.get("pull_count").and_then(|x| x.as_u64()).unwrap_or(0),
-                "is_official": r.get("is_official").and_then(|x| x.as_bool()).unwrap_or(false),
-                "is_automated": r.get("is_automated").and_then(|x| x.as_bool()).unwrap_or(false),
+                "pull_count": pull_num,
+                "pull_count_label": if pull_label.is_empty() { Value::Null } else { json!(pull_label) },
+                "is_official": is_official,
+                "is_verified": is_verified,
+                "is_open_source": is_open_source,
+                "is_automated": repo0.and_then(|x| x.get("is_automated")).and_then(|x| x.as_bool()).unwrap_or(false),
+                "categories": categories,
+                "architectures": architectures,
+                "updated_at": r.get("updated_at"),
             }));
         }
     }
-    Ok(ok_json(json!({ "results": results })))
+    Ok(ok_json(json!({ "total": total, "page": page, "page_size": page_size, "results": results })))
+}
+
+pub async fn appstore_repo(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<TagsQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let repo_raw = q.repo.unwrap_or_default().trim().to_string();
+    if repo_raw.is_empty() { return Err(ApiErr::bad("repo parameter required")); }
+    let (ns, name) = if let Some((n, r)) = repo_raw.split_once('/') { (n, r) } else { ("library", repo_raw.as_str()) };
+    let url = format!("https://hub.docker.com/v2/repositories/{ns}/{name}/");
+    let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub repo fetch failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiErr::not_found("repository not found on Docker Hub"));
+    }
+    let v: Value = resp.json().await.map_err(|e| ApiErr::internal(e.to_string()))?;
+    let hub_url = if ns == "library" {
+        format!("https://hub.docker.com/_/{name}")
+    } else {
+        format!("https://hub.docker.com/r/{ns}/{name}")
+    };
+    Ok(ok_json(json!({
+        "name": repo_raw,
+        "namespace": ns,
+        "description": v.get("description").and_then(|x| x.as_str()).unwrap_or(""),
+        "full_description": v.get("full_description").and_then(|x| x.as_str()).unwrap_or(""),
+        "star_count": v.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
+        "pull_count": v.get("pull_count").and_then(|x| x.as_u64()).unwrap_or(0),
+        "last_updated": v.get("last_updated"),
+        "hub_url": hub_url,
+    })))
 }
 
 #[derive(Deserialize)]
