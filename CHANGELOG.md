@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.13] - 2026-12-20
+## [0.1.20] - 2026-12-20
+(Includes the changes developed as 0.1.13.)
 ### Added
 - **Browser notifications** (`lib/notifications.ts`, `NotificationControl.tsx`, `Toast.tsx`, `Layout.tsx`, `SettingsPage.tsx`): header bell + **Settings → System notifications** request notification access and send system notifications for alerts, warnings and errors while the tab is in the background (requires https/localhost).
 - **Delete Linux users** (`POST /api/users/host/{username}/delete`, `UsersPage.tsx`): admin-only, type-to-confirm dialog with optional home removal; asks for the sudo password when the account has sudo rights (or DSD is unprivileged). Refuses root, system accounts (uid < 1000) and the account DSD runs as.
