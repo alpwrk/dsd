@@ -103,10 +103,10 @@ export function LineChart({
     );
   }, [timestamps, series]);
 
-  const padLeft = 48;
-  const padRight = 12;
-  const padTop = 10;
-  const padBottom = 22;
+  const padLeft = formatTick ? 60 : 52;
+  const padRight = 16;
+  const padTop = 12;
+  const padBottom = 24;
   const innerW = Math.max(10, width - padLeft - padRight);
   const innerH = Math.max(10, height - padTop - padBottom);
 
@@ -147,11 +147,12 @@ export function LineChart({
     const n = agg.ts.length;
     if (n === 0) return [];
     if (n === 1) return [0];
-    const count = Math.min(5, n);
+    const maxTicks = Math.max(2, Math.min(5, Math.floor(innerW / 92)));
+    const count = Math.min(maxTicks, n);
     const out: number[] = [];
     for (let i = 0; i < count; i++) out.push(Math.round((i / (count - 1)) * (n - 1)));
     return Array.from(new Set(out));
-  }, [agg.ts.length]);
+  }, [agg.ts.length, innerW]);
 
   const handleMove = (clientX: number) => {
     const el = containerRef.current;
@@ -166,10 +167,10 @@ export function LineChart({
   return (
     <div>
       {showLegend && (
-        <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
           {series.map((s) => (
-            <div key={s.name} className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-              <span className="size-2 rounded-full" style={{ backgroundColor: s.color }} />
+            <div key={s.name} className="flex items-center gap-2 text-xs text-[#b3b3b3]">
+              <span className="size-1.5 rounded-full" style={{ backgroundColor: s.color }} />
               {s.name}
             </div>
           ))}
@@ -178,7 +179,7 @@ export function LineChart({
       <div ref={containerRef} className="relative w-full select-none" style={{ height }}>
         {!hasData ? (
           <div className="absolute inset-0 flex items-center justify-center rounded-lg border border-dashed border-white/[0.07] bg-white/[0.01] px-4 text-center">
-            <p className="text-xs font-medium text-zinc-400">{emptyTitle}</p>
+            <p className="text-xs font-medium text-[#b3b3b3]">{emptyTitle}</p>
           </div>
         ) : (
           <>
@@ -206,16 +207,16 @@ export function LineChart({
                       x2={width - padRight}
                       y1={y}
                       y2={y}
-                      stroke="rgba(255,255,255,0.06)"
-                      strokeDasharray={i === 0 ? undefined : '3 4'}
+                      stroke="rgba(237,237,237,0.06)"
+                      strokeDasharray={i === 0 ? undefined : '2 4'}
                     />
                     <text
                       x={padLeft - 8}
-                      y={y + 3.5}
+                      y={y + 4}
                       textAnchor="end"
-                      fontSize={10}
-                      fill="#71717a"
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fontSize={11}
+                      fill="#8c8c8c"
+                      fontFamily='"SF Mono", SFMono-Regular, ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace'
                     >
                       {(formatTick ?? formatValue)(tick)}
                     </text>
@@ -226,23 +227,29 @@ export function LineChart({
               {xTickIdx.map((idx, i) => {
                 const x = xAt(idx);
                 const anchor = i === 0 ? 'start' : i === xTickIdx.length - 1 ? 'end' : 'middle';
+                const label = Number.isFinite(agg.ts[idx]) ? formatTime(agg.ts[idx]) : '';
                 return (
                   <text
                     key={idx}
                     x={x}
-                    y={height - 5}
+                    y={height - 4}
                     textAnchor={anchor}
-                    fontSize={10}
-                    fill="#71717a"
-                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fontSize={11}
+                    fill="#8c8c8c"
+                    fontFamily='"SF Mono", SFMono-Regular, ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace'
                   >
-                    {formatTime(agg.ts[idx])}
+                    {label === 'Invalid Date' ? '' : label}
                   </text>
                 );
               })}
 
               {areaPaths.map((d, idx) => (
-                <path key={`area-${idx}`} d={d} fill={series[idx].color} fillOpacity={0.055} />
+                <path
+                  key={`area-${idx}`}
+                  d={d}
+                  fill={series[idx].color}
+                  fillOpacity={idx === 0 ? 0.08 : 0.03}
+                />
               ))}
               {paths.map((d, idx) => (
                 <path
@@ -250,7 +257,7 @@ export function LineChart({
                   d={d}
                   fill="none"
                   stroke={series[idx].color}
-                  strokeWidth={1.8}
+                  strokeWidth={idx === 0 ? 1.75 : 1.5}
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
@@ -263,7 +270,7 @@ export function LineChart({
                     x2={xAt(hoverIdx)}
                     y1={padTop}
                     y2={padTop + innerH}
-                    stroke="rgba(255,255,255,0.25)"
+                    stroke="rgba(237,237,237,0.2)"
                     strokeDasharray="3 3"
                   />
                   {agg.series.map((vals, idx) => (
@@ -272,7 +279,7 @@ export function LineChart({
                       cx={xAt(hoverIdx)}
                       cy={yAt(vals[hoverIdx] ?? 0)}
                       r={3.5}
-                      fill="#0d1016"
+                      fill="#111111"
                       stroke={series[idx].color}
                       strokeWidth={2}
                     />
@@ -283,19 +290,19 @@ export function LineChart({
 
             {hoverIdx !== null && hoverIdx >= 0 && hoverIdx < agg.ts.length && (
               <div
-                className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg border border-white/10 bg-[#111113] px-2.5 py-2 text-[11px]"
+                className="pointer-events-none absolute top-2 z-10 min-w-40 rounded-lg border border-white/[0.12] bg-[#1a1a1a] px-3 py-2 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
                 style={{
-                  left: Math.min(Math.max(8, xAt(hoverIdx) - 70), Math.max(8, width - 150)),
+                  left: Math.min(Math.max(8, xAt(hoverIdx) - 80), Math.max(8, width - 168)),
                 }}
               >
-                <div className="mb-1 font-mono text-[10px] text-zinc-500">{toDate(agg.ts[hoverIdx]).toLocaleString()}</div>
+                <div className="mono mb-1 text-[11px] text-[#8c8c8c]">{toDate(agg.ts[hoverIdx]).toLocaleString()}</div>
                 {series.map((s, idx) => (
                   <div key={s.name} className="flex items-center justify-between gap-4 py-0.5">
-                    <span className="flex items-center gap-1.5 text-zinc-400">
+                    <span className="flex items-center gap-2 text-[#b3b3b3]">
                       <span className="size-1.5 rounded-full" style={{ backgroundColor: s.color }} />
                       {s.name}
                     </span>
-                    <span className="font-mono tabular-nums text-zinc-100">
+                    <span className="mono text-[#ffffff]">
                       {formatValue(agg.series[idx][hoverIdx] ?? 0)}
                     </span>
                   </div>
@@ -322,12 +329,12 @@ export function Meter({
 }) {
   const pct = Math.max(0, Math.min(100, max > 0 ? (value / max) * 100 : 0));
   const colors: Record<string, string> = {
-    emerald: 'bg-[#5b72f5]',
-    cyan: 'bg-[#5b72f5]',
-    sky: 'bg-[#5b72f5]',
-    violet: 'bg-[#5b72f5]',
-    amber: 'bg-amber-500/85',
-    rose: 'bg-red-500/85',
+    emerald: 'bg-[#2563eb]',
+    cyan: 'bg-[#2563eb]',
+    sky: 'bg-[#2563eb]',
+    violet: 'bg-[#2563eb]',
+    amber: 'bg-[#e0a542]',
+    rose: 'bg-[#e5484d]',
   };
   return (
     <div className={classNames('h-1 w-full overflow-hidden rounded-full bg-white/[0.08]', className)}>

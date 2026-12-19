@@ -22,10 +22,10 @@ interface ToastApi {
 const ToastContext = createContext<ToastApi | null>(null);
 
 const styles: Record<ToastKind, { border: string; icon: typeof Info; iconColor: string }> = {
-  success: { border: 'border-white/10', icon: CheckCircle2, iconColor: 'text-emerald-400' },
-  error: { border: 'border-white/10', icon: XCircle, iconColor: 'text-rose-400' },
-  info: { border: 'border-white/10', icon: Info, iconColor: 'text-[#8b9bff]' },
-  warning: { border: 'border-white/10', icon: TriangleAlert, iconColor: 'text-amber-400' },
+  success: { border: 'border-white/[0.12]', icon: CheckCircle2, iconColor: 'text-[#4cc38a]' },
+  error: { border: 'border-white/[0.12]', icon: XCircle, iconColor: 'text-[#e5484d]' },
+  info: { border: 'border-white/[0.12]', icon: Info, iconColor: 'text-[#2563eb]' },
+  warning: { border: 'border-white/[0.12]', icon: TriangleAlert, iconColor: 'text-[#e0a542]' },
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -68,21 +68,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 key={t.id}
                 role="status"
                 className={classNames(
-                  'pointer-events-auto flex animate-slide-up items-start gap-3 rounded-xl border bg-[#111113] px-4 py-3 shadow-lg shadow-black/50',
+                  'pointer-events-auto flex animate-slide-up items-start gap-3 rounded-xl border bg-[#1a1a1a] px-4 py-3 shadow-[0_12px_32px_rgba(0,0,0,0.45)]',
                   s.border,
                 )}
               >
                 <Icon className={classNames('mt-0.5 size-4 shrink-0', s.iconColor)} />
                 <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-medium text-zinc-100">{t.message}</p>
+                  <p className="break-words text-sm font-medium text-[#ffffff]">{t.message}</p>
                   {t.description && (
-                    <p className="mt-0.5 break-words text-xs leading-relaxed text-zinc-400">{t.description}</p>
+                    <p className="mt-0.5 break-words text-xs leading-relaxed text-[#b3b3b3]">{t.description}</p>
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={() => remove(t.id)}
-                  className="rounded-md p-0.5 text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/10 hover:text-zinc-200"
+                  className="rounded-md p-0.5 text-[#8c8c8c] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/10 hover:text-[#ffffff]"
                   aria-label="Dismiss notification"
                 >
                   <X className="size-3.5" />

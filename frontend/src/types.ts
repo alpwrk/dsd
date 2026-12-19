@@ -331,9 +331,10 @@ export type PodAction = 'start' | 'stop' | 'restart' | 'remove';
 
 export interface TerminalSessionInfo {
   id: string;
-  mode: 'host' | 'container';
+  mode: 'host' | 'container' | 'user';
   runtime_id: string | null;
   container_id: string | null;
+  user?: string | null;
   label: string;
   sublabel: string;
   created_at: number;

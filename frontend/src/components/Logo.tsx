@@ -4,17 +4,17 @@ export function Logo({ className }: { className?: string }) {
   return (
     <span
       className={classNames(
-        'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[7px] border border-white/[0.14] bg-[#111113] text-[#f1f3f7]',
+        'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-none border border-white/[0.16] bg-[#000000] text-[#ffffff]',
         className ?? 'size-7',
       )}
     >
       <svg viewBox="0 0 32 32" className="size-full" role="img" aria-label="DSD logo">
-        <rect width="32" height="32" fill="#111113" />
+        <rect width="32" height="32" fill="#000000" />
         <path
-          d="M9.5 9.5h5.8c3.9 0 6.7 2.5 6.7 6.5s-2.8 6.5-6.7 6.5H9.5V9.5Zm3 2.7v7.6h2.7c2.3 0 3.7-1.4 3.7-3.8s-1.4-3.8-3.7-3.8h-2.7Z"
-          fill="#f1f3f7"
+          d="M9 9h5.8c4 0 6.7 2.6 6.7 7s-2.7 7-6.7 7H9V9Zm3 2.8v8.4h2.6c2.4 0 3.9-1.5 3.9-4.2s-1.5-4.2-3.9-4.2H12Z"
+          fill="#ffffff"
         />
-        <circle cx="24.2" cy="22.2" r="2.1" fill="#5b72f5" />
+        <rect x="21.5" y="19.5" width="4" height="4" fill="#2563eb" />
       </svg>
     </span>
   );

@@ -140,7 +140,7 @@ export function BookmarkModal({
           />
         </Field>
 
-        <Field label="Icon (optional)" htmlFor="bm-icon" hint="Emoji or image URL">
+        <Field label="Icon (optional)" htmlFor="bm-icon" hint="Image URL">
           <input
             id="bm-icon"
             className="input"
@@ -152,7 +152,7 @@ export function BookmarkModal({
         </Field>
 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
-          <p className="text-sm font-medium text-zinc-200">Health checks</p>
+          <p className="text-sm font-medium text-[#ffffff]">Health checks</p>
           <Toggle checked={checkEnabled} onChange={setCheckEnabled} label="Enable health checks" disabled={saving} />
         </div>
 

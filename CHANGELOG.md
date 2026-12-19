@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-19
+### Added
+- **Multi-account & container persistent terminals** (`backend/src/terminal.rs`, `backend/src/ws.rs`, `TerminalContext.tsx`, `TerminalPage.tsx`): added `mode=user` support validated against `/etc/passwd` (`su - <user>` / `sudo -n -u <user> -i`), dynamic detection of the account DSD runs under, a unified **New** modal (**Containers** / **Accounts** / **DSD account shell**), and a **Clear** action that terminates and restarts a fresh PTY session. Sessions stay alive until manually closed or idle timeout expires.
+- **Custom squared scrollbar** (`frontend/src/index.css`): monochrome 6px track (`#000000` with hairline rule) and flat `#262626` thumb that highlights blue (`#2563eb` / `#3b82f6`) on hover and active drag.
+- **Collapsible Hardware section** (`OverviewPage.tsx`): expands/collapses smoothly with an inline spec summary when collapsed, persisted in `localStorage`.
+
+### Changed
+- **Monochrome B&W + blue squared redesign** (following `heydamir/unslop`): pure `#000000` / `#0a0a0a` / `#111111` / `#1a1a1a` surfaces, crisp white/gray text hierarchy, `#2563eb` / `#60a5fa` blue accent, `0px` corners throughout, unified square graphite/blue DSD logo & favicon, and `SF Mono` font stack falling back cleanly to bundled `JetBrains Mono` Semibold. (Proprietary Apple `SFMono-*.otf` files are not redistributed in the repo.)
+- **Minimal chrome & navigation:** removed sidebar brand header and all avatar/pfp boxes, moved sidebar `Collapse` toggle to the top bar, replaced sliding nav/tab pills with minimal color/border transitions, switched status pills to glyph-only square LED indicators with hover tooltips, and kept only the hostname in the top header.
+- **Official Tailscale dot-matrix icon** (`BrandIcons.tsx`): replaced thin outlined dots with Tailscale's 3×3 active-`T` mark (`opacity: 1` / `0.3`).
+- **Docker Hub & footer cleanup:** removed the Quick search row from Docker Hub and simplified the footer to `DSD, v0.1.9`.
+- **Reworked Terminal UI:** removed verbose host/scrollback footer text, secondary PTY toolbar, and floating badges in favor of a full-bleed terminal canvas with a single minimal tab bar.
+
+### Fixed
+- Guarded `OverviewPage` CPU readout against `NaN` when telemetry fields are absent, prevented `LineChart` X-axis tick overlap on narrow widths and `Invalid Date` ticks, aligned the `Containers` table `Actions` header, and fixed unescaped quotes in `backend/src/main.rs` fallback HTML.
+
 ## [0.1.8] - 2026-12-19
 ### Added
 - **Host OS updates without terminal** (`POST /api/updates/host/apply`, `GET /api/updates/host/status`, `SudoPasswordModal.tsx`, `UpdatesPage.tsx`): run `dnf`/`apt`/`pacman`/`apk`/`zypper` upgrades directly from the Updates page with sudo password verification (`unix_chkpwd` when root, `sudo -S -k` when non-root), 409 concurrency guard, and live streamed log output.

@@ -78,7 +78,9 @@ export function UsersPage() {
         }
       />
 
-      {tab === 'host' ? <HostUsersTab /> : <DsdUsersTab currentUserId={me?.id ?? null} currentRole={me?.role ?? 'viewer'} />}
+      <div key={tab} className="animate-panel-in">
+        {tab === 'host' ? <HostUsersTab /> : <DsdUsersTab currentUserId={me?.id ?? null} currentRole={me?.role ?? 'viewer'} />}
+      </div>
     </div>
   );
 }
@@ -176,16 +178,16 @@ function HostUsersTab() {
       <Card className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-1 flex-wrap items-center gap-3">
           <div className="relative min-w-[200px] flex-1 lg:max-w-xs">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
             <input
-              className="input h-9 pl-8 text-xs"
+              className="input h-8 pl-8 text-xs"
               placeholder="Filter"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Filter host users"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#8c8c8c]">
             <Badge tone="zinc">{stats.total} users</Badge>
             <Badge tone="cyan">{stats.linger} linger</Badge>
             <Badge tone="violet">{stats.sockets} Podman sockets</Badge>
@@ -245,7 +247,7 @@ function HostUsersTab() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1000px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                     <th className="px-4 py-2.5 font-semibold">User</th>
                     <th className="px-3 py-2.5 font-semibold">UID / GID</th>
                     <th className="px-3 py-2.5 font-semibold">Groups</th>
@@ -259,21 +261,16 @@ function HostUsersTab() {
                   {filtered.map((u) => (
                     <tr key={u.username} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                       <td className="max-w-[240px] px-4 py-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-xs font-medium text-neutral-200">
-                            {u.username.slice(0, 1).toUpperCase()}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-zinc-100">{u.username}</p>
-                            <p className="truncate font-mono text-[10px] text-zinc-500" title={u.home}>
-                              {u.home}
-                            </p>
-                          </div>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-[#ffffff]">{u.username}</p>
+                          <p className="truncate font-mono text-[11px] text-[#8c8c8c]" title={u.home}>
+                            {u.home}
+                          </p>
                         </div>
                       </td>
-                      <td className="px-3 py-3 align-top font-mono text-xs text-zinc-300">
+                      <td className="px-3 py-3 align-top font-mono text-xs text-[#d4d4d4]">
                         {u.uid} / {u.gid}
-                        <p className="mt-0.5 truncate text-[10px] text-zinc-600" title={u.shell}>
+                        <p className="mt-0.5 truncate text-[11px] text-[#8c8c8c]" title={u.shell}>
                           {u.shell}
                         </p>
                       </td>
@@ -287,7 +284,7 @@ function HostUsersTab() {
                         </Badge>
                       </td>
                       <td className="px-3 py-3 align-top">
-                        <Badge tone={u.has_podman_socket ? 'violet' : 'zinc'} dot={u.has_podman_socket}>
+                        <Badge tone={u.has_podman_socket ? 'violet' : 'zinc'}>
                           {u.has_podman_socket ? 'Socket ready' : 'None'}
                         </Badge>
                       </td>
@@ -300,7 +297,7 @@ function HostUsersTab() {
                             disabled={!isAdmin || Boolean(lingerBusy[u.username])}
                             label={`Toggle linger for ${u.username}`}
                           />
-                          <span className={classNames('text-[11px]', u.linger ? 'text-emerald-300' : 'text-zinc-500')}>
+                          <span className={classNames('text-[11px]', u.linger ? 'text-emerald-300' : 'text-[#8c8c8c]')}>
                             {lingerBusy[u.username] ? '…' : u.linger ? 'Enabled' : 'Disabled'}
                           </span>
                         </div>
@@ -322,28 +319,23 @@ function HostUsersTab() {
             {filtered.map((u) => (
               <Card key={u.username} className="p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-sm font-medium text-neutral-200">
-                      {u.username.slice(0, 1).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-zinc-100">{u.username}</p>
-                      <p className="truncate font-mono text-[10px] text-zinc-500">
-                        uid {u.uid} · gid {u.gid}
-                      </p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#ffffff]">{u.username}</p>
+                    <p className="truncate font-mono text-[11px] text-[#8c8c8c]">
+                      uid {u.uid} · gid {u.gid}
+                    </p>
                   </div>
                   <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
                     Inspect
                   </Button>
                 </div>
-                <p className="mt-2 truncate font-mono text-[11px] text-zinc-500">{u.home}</p>
+                <p className="mt-2 truncate font-mono text-[11px] text-[#8c8c8c]">{u.home}</p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <Badge tone={u.ssh_keys_count > 0 ? 'cyan' : 'zinc'}>
                     <KeyRound className="size-3" />
                     {u.ssh_keys_count} SSH keys
                   </Badge>
-                  <Badge tone={u.has_podman_socket ? 'violet' : 'zinc'} dot={u.has_podman_socket}>
+                  <Badge tone={u.has_podman_socket ? 'violet' : 'zinc'}>
                     {u.has_podman_socket ? 'Podman socket' : 'No socket'}
                   </Badge>
                   <Badge tone={u.linger ? 'emerald' : 'zinc'}>{u.linger ? 'Linger on' : 'Linger off'}</Badge>
@@ -352,7 +344,7 @@ function HostUsersTab() {
                   <GroupChips groups={u.groups ?? []} />
                 </div>
                 <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                  <span className="text-[11px] text-zinc-500">Enable linger (boot-time user services)</span>
+                  <span className="text-[11px] text-[#8c8c8c]">Enable linger (boot-time user services)</span>
                   <Toggle
                     size="sm"
                     checked={u.linger}
@@ -384,20 +376,20 @@ function HostUsersTab() {
 }
 
 function GroupChips({ groups }: { groups: string[] }) {
-  if (!groups || groups.length === 0) return <span className="text-xs text-zinc-600">—</span>;
+  if (!groups || groups.length === 0) return <span className="text-xs text-[#8c8c8c]">—</span>;
   const shown = groups.slice(0, 3);
   return (
     <div className="flex flex-wrap gap-1" title={groups.join(', ')}>
       {shown.map((g) => (
         <span
           key={g}
-          className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+          className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]"
         >
           {g}
         </span>
       ))}
       {groups.length > shown.length && (
-        <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+        <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#8c8c8c]">
           +{groups.length - shown.length}
         </span>
       )}
@@ -519,8 +511,8 @@ function AddHostUserModal({
 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
           <div>
-            <p className="text-sm font-medium text-zinc-200">Enable linger</p>
-            <p className="mt-0.5 text-xs text-zinc-500">
+            <p className="text-sm font-semibold text-[#ffffff]">Enable linger</p>
+            <p className="mt-0.5 text-xs text-[#8c8c8c]">
               Keep this user's rootless services running without an active login session.
             </p>
           </div>
@@ -529,7 +521,7 @@ function AddHostUserModal({
 
         <Notice tone="zinc" icon={KeyRound}>
           The account is created without a password. Add SSH keys or set one on the host with{' '}
-          <span className="font-mono text-zinc-300">passwd {username.trim() || '<user>'}</span>.
+          <span className="font-mono text-[#d4d4d4]">passwd {username.trim() || '<user>'}</span>.
         </Notice>
 
         {error && <Notice tone="rose">{error}</Notice>}
@@ -582,7 +574,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
       <div className="space-y-6 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
-            <Badge tone={user.has_podman_socket ? 'violet' : 'zinc'} dot={user.has_podman_socket}>
+            <Badge tone={user.has_podman_socket ? 'violet' : 'zinc'}>
               {user.has_podman_socket ? 'Podman socket active' : 'No Podman socket'}
             </Badge>
             <Badge tone={user.linger ? 'emerald' : 'zinc'}>{user.linger ? 'Linger enabled' : 'Linger disabled'}</Badge>
@@ -602,8 +594,8 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
         {error && <Notice tone="rose">Could not load user services: {error}</Notice>}
 
         <section>
-          <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <Container className="size-4 text-neutral-400" />
+          <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-[#ffffff]">
+            <Container className="size-4 text-[#b3b3b3]" />
             Rootless Podman containers
             <Badge tone="zinc">{data?.podman_containers.length ?? 0}</Badge>
           </h3>
@@ -613,7 +605,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
               <Skeleton className="h-28 rounded-xl" />
             </div>
           ) : !data || data.podman_containers.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-5 text-xs leading-relaxed text-zinc-500">
+            <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-5 text-xs leading-relaxed text-[#8c8c8c]">
               {user.has_podman_socket
                 ? 'No rootless containers for this user'
                 : 'No active rootless Podman socket for this user'}
@@ -622,11 +614,11 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
             <div className="grid gap-3 sm:grid-cols-2">
               {data.podman_containers.map((c) => {
                 return (
-                  <div key={`${c.runtime_id}:${c.id}`} className="rounded-xl border border-white/[0.07] bg-black/20 p-3.5">
+                  <div key={`${c.runtime_id}:${c.id}`} className="rounded-xl border border-white/[0.07] bg-[#0a0a0a] p-3.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-zinc-100">{c.name}</p>
-                        <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-500" title={c.image}>
+                        <p className="truncate text-sm font-semibold text-[#ffffff]">{c.name}</p>
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]" title={c.image}>
                           {c.image}
                         </p>
                       </div>
@@ -634,7 +626,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
                         <span className="capitalize">{c.state}</span>
                       </Badge>
                     </div>
-                    <p className="mt-2 truncate text-[11px] text-zinc-500" title={c.status}>
+                    <p className="mt-2 truncate text-[11px] text-[#8c8c8c]" title={c.status}>
                       {c.status || '—'}
                     </p>
                     {(c.ports ?? []).length > 0 && (
@@ -642,7 +634,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
                         {c.ports.slice(0, 3).map((p) => (
                           <span
                             key={p}
-                            className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+                            className="rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]"
                           >
                             {p}
                           </span>
@@ -650,7 +642,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
                       </div>
                     )}
                     <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
-                      <span className="font-mono text-[10px] text-zinc-600" title={c.id}>
+                      <span className="font-mono text-[11px] text-[#8c8c8c]" title={c.id}>
                         {shortId(c.id, 12)} · {c.runtime_id}
                       </span>
                       <Button size="xs" variant="secondary" icon={Terminal} onClick={() => openShell(c)}>
@@ -665,15 +657,15 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
         </section>
 
         <section>
-          <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <Server className="size-4 text-neutral-400" />
+          <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-[#ffffff]">
+            <Server className="size-4 text-[#b3b3b3]" />
             systemd --user units
             <Badge tone="zinc">{data?.systemd_user_units.length ?? 0}</Badge>
           </h3>
           {loading && !data ? (
             <Skeleton className="h-32 w-full rounded-xl" />
           ) : !data || data.systemd_user_units.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-5 text-xs leading-relaxed text-zinc-500">
+            <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-5 text-xs leading-relaxed text-[#8c8c8c]">
               No user systemd units for this account
             </div>
           ) : (
@@ -704,8 +696,8 @@ function UserUnitRow({ unit }: { unit: SystemdUnit }) {
         status={unit.active === 'active' ? 'up' : unit.active === 'failed' ? 'down' : 'unknown'}
       />
       <div className="min-w-0 flex-1">
-        <p className="truncate font-mono text-xs text-zinc-200">{unit.name}</p>
-        <p className="truncate text-[11px] text-zinc-500">{unit.description || unit.load}</p>
+        <p className="truncate font-mono text-xs text-[#ffffff]">{unit.name}</p>
+        <p className="truncate text-[11px] text-[#8c8c8c]">{unit.description || unit.load}</p>
       </div>
       <Badge tone={unitTone(unit.active)}>
         {unit.active} · {unit.sub}
@@ -848,7 +840,7 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
             <div className="overflow-x-auto rounded-xl border border-white/[0.07]">
               <table className="w-full min-w-[620px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                     <th className="px-4 py-2.5 font-semibold">Username</th>
                     <th className="px-3 py-2.5 font-semibold">Role</th>
                     <th className="px-3 py-2.5 font-semibold">Created</th>
@@ -861,23 +853,18 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
                     return (
                       <tr key={u.id} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="px-4 py-3">
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-xs font-medium text-neutral-200">
-                              {u.username.slice(0, 1).toUpperCase()}
-                            </div>
-                            <div>
-                              <p className="font-medium text-zinc-100">
-                                {u.username}
-                                {isSelf && <span className="ml-1.5 text-[11px] font-normal text-zinc-500">(you)</span>}
-                              </p>
-                              <p className="font-mono text-[10px] text-zinc-600">ID {u.id}</p>
-                            </div>
+                          <div>
+                            <p className="font-semibold text-[#ffffff]">
+                              {u.username}
+                              {isSelf && <span className="ml-1.5 text-[11px] font-normal text-[#8c8c8c]">(you)</span>}
+                            </p>
+                            <p className="font-mono text-[11px] text-[#8c8c8c]">ID {u.id}</p>
                           </div>
                         </td>
                         <td className="px-3 py-3">
                           <RoleBadge role={u.role} />
                         </td>
-                        <td className="px-3 py-3 text-xs text-zinc-500" title={formatDateTime(u.created_at)}>
+                        <td className="px-3 py-3 text-xs text-[#8c8c8c]" title={formatDateTime(u.created_at)}>
                           {formatRelative(u.created_at)}
                         </td>
                         <td className="px-3 py-3 text-right">
@@ -906,9 +893,9 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
           title="Audit log"
           actions={
             <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
               <input
-                className="input h-9 pl-8 text-xs"
+                className="input h-8 pl-8 text-xs"
                 placeholder="Filter"
                 value={auditQuery}
                 onChange={(e) => setAuditQuery(e.target.value)}
@@ -927,7 +914,7 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
               title="No audit events yet"
             />
           ) : filteredAudit.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-zinc-500">
+            <p className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-[#8c8c8c]">
               No audit entries match “{auditQuery}”.
             </p>
           ) : (
@@ -935,7 +922,7 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
               <div className="hidden overflow-x-auto rounded-xl border border-white/[0.07] md:block">
                 <table className="w-full min-w-[680px] text-left text-sm">
                   <thead>
-                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                       <th className="px-4 py-2.5 font-semibold">Time</th>
                       <th className="px-3 py-2.5 font-semibold">User</th>
                       <th className="px-3 py-2.5 font-semibold">Action</th>
@@ -956,17 +943,17 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
                       <Badge tone="cyan" className="font-mono">
                         {entry.action}
                       </Badge>
-                      <span className="text-[11px] text-zinc-500" title={formatDateTime(entry.created_at)}>
+                      <span className="text-[11px] text-[#8c8c8c]" title={formatDateTime(entry.created_at)}>
                         {formatRelative(entry.created_at)}
                       </span>
                     </div>
-                    <p className="mt-2 break-all font-mono text-[11px] text-zinc-300">{entry.target || '—'}</p>
-                    <p className="mt-1 text-[11px] text-zinc-500">by {entry.username}</p>
+                    <p className="mt-2 break-all font-mono text-[11px] text-[#d4d4d4]">{entry.target || '—'}</p>
+                    <p className="mt-1 text-[11px] text-[#8c8c8c]">by {entry.username}</p>
                   </div>
                 ))}
               </div>
               {filteredAudit.length > 200 && (
-                <p className="mt-2 text-center text-[11px] text-zinc-600">
+                <p className="mt-2 text-center text-[11px] text-[#8c8c8c]">
                   Showing the 200 most recent of {filteredAudit.length} entries.
                 </p>
               )}
@@ -990,13 +977,13 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
 function AuditRow({ entry }: { entry: AuditEntry }) {
   return (
     <tr className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
-      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-zinc-500" title={formatDateTime(entry.created_at)}>
+      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-[#8c8c8c]" title={formatDateTime(entry.created_at)}>
         <span className="inline-flex items-center gap-1.5">
-          <Clock className="size-3.5 text-zinc-600" />
+          <Clock className="size-3.5 text-[#8c8c8c]" />
           {formatRelative(entry.created_at)}
         </span>
       </td>
-      <td className="px-3 py-2.5 text-xs font-medium text-zinc-200">
+      <td className="px-3 py-2.5 text-xs font-medium text-[#ffffff]">
         <Link to="/users" className="hover:text-emerald-300">
           {entry.username}
         </Link>
@@ -1007,7 +994,7 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
         </Badge>
       </td>
       <td className="max-w-[360px] px-3 py-2.5">
-        <p className="truncate font-mono text-[11px] text-zinc-400" title={entry.target}>
+        <p className="truncate font-mono text-[11px] text-[#b3b3b3]" title={entry.target}>
           {entry.target || '—'}
         </p>
       </td>
@@ -1117,8 +1104,8 @@ function AddDsdUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
             <option value="viewer">Viewer</option>
           </select>
         </Field>
-        <p className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 text-xs leading-relaxed text-zinc-400">
-          <span className="font-medium capitalize text-zinc-200">{role}:</span> {roleInfo[role]}
+        <p className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 text-xs leading-relaxed text-[#b3b3b3]">
+          <span className="font-medium capitalize text-[#ffffff]">{role}:</span> {roleInfo[role]}
         </p>
 
         {error && <Notice tone="rose">{error}</Notice>}

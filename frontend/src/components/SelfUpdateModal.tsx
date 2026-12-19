@@ -158,7 +158,7 @@ export function SelfUpdateModal({ isAdmin }: { isAdmin: boolean }) {
       title="Update Available for DSD"
       footer={
         showProgress ? (
-          <span className="inline-flex items-center gap-2 text-xs text-zinc-400">
+          <span className="inline-flex items-center gap-2 text-xs text-[#b3b3b3]">
             <Spinner className="size-3.5" />
             Downloading &amp; restarting DSD…
           </span>
@@ -198,15 +198,15 @@ export function SelfUpdateModal({ isAdmin }: { isAdmin: boolean }) {
 
         {showProgress ? (
           <div className="flex items-start gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3.5">
-            <Spinner className="mt-0.5 size-4 shrink-0 text-neutral-300" />
+            <Spinner className="mt-0.5 size-4 shrink-0 text-[#d4d4d4]" />
             <div>
-              <p className="text-sm font-medium text-zinc-100">Downloading &amp; restarting DSD…</p>
+              <p className="text-sm font-medium text-[#ffffff]">Downloading &amp; restarting DSD…</p>
             </div>
           </div>
         ) : (
           <>
             <div>
-              <p className="mb-1.5 text-xs font-medium tracking-normal text-zinc-500">
+              <p className="mb-1.5 text-xs font-medium text-[#8c8c8c]">
                 Release notes
               </p>
               <div className="code-panel max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3">
@@ -214,7 +214,7 @@ export function SelfUpdateModal({ isAdmin }: { isAdmin: boolean }) {
               </div>
             </div>
 
-            {!isAdmin && <p className="text-xs text-zinc-500">Only an administrator can apply this update</p>}
+            {!isAdmin && <p className="text-xs text-[#8c8c8c]">Only an administrator can apply this update</p>}
           </>
         )}
 

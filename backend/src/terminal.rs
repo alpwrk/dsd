@@ -18,6 +18,7 @@ pub struct TerminalSessionInfo {
     pub mode: String,
     pub runtime_id: Option<String>,
     pub container_id: Option<String>,
+    pub user: Option<String>,
     pub label: String,
     pub sublabel: String,
     pub created_at: i64,
@@ -31,6 +32,7 @@ pub struct TerminalSession {
     pub mode: String,
     pub runtime_id: Option<String>,
     pub container_id: Option<String>,
+    pub user: Option<String>,
     pub label: String,
     pub sublabel: String,
     pub created_at: i64,
@@ -109,6 +111,7 @@ impl TerminalSession {
             mode: self.mode.clone(),
             runtime_id: self.runtime_id.clone(),
             container_id: self.container_id.clone(),
+            user: self.user.clone(),
             label: self.label.clone(),
             sublabel: self.sublabel.clone(),
             created_at: self.created_at,
@@ -162,6 +165,7 @@ impl TerminalManager {
         mode: &str,
         runtime_id: Option<&str>,
         container_id: Option<&str>,
+        target_user: Option<&str>,
         label: Option<&str>,
         cols: u16,
         rows: u16,
@@ -181,19 +185,35 @@ impl TerminalManager {
             .map(|s| s.to_string())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-        let (resolved_label, resolved_sublabel) = if mode == "container" {
+        let (resolved_user, resolved_label, resolved_sublabel) = if mode == "container" {
             let cid = container_id.unwrap_or("");
             let rid = runtime_id.unwrap_or("");
             let short: String = cid.chars().take(10).collect();
             (
+                None,
                 label.filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| format!("container {short}")),
                 format!("{rid} · {short}"),
             )
-        } else {
+        } else if mode == "user" {
+            let uname = target_user.map(str::trim).filter(|s| !s.is_empty())
+                .ok_or_else(|| "missing username".to_string())?;
+            let entry = util::parse_passwd()
+                .into_iter()
+                .find(|e| e.username == uname)
+                .ok_or_else(|| format!("Linux user '{uname}' not found"))?;
             let host = gethostname_short();
             (
-                label.filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| "Host Shell".into()),
-                format!("{}@{host}", if util::is_root() { "root" } else { "user" }),
+                Some(entry.username.clone()),
+                label.filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| entry.username.clone()),
+                format!("{}@{host}", entry.username),
+            )
+        } else {
+            let host = gethostname_short();
+            let current = current_username();
+            (
+                Some(current.clone()),
+                label.filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| current.clone()),
+                format!("{current}@{host}"),
             )
         };
 
@@ -202,7 +222,7 @@ impl TerminalManager {
             .openpty(PtySize { rows: rows.max(10), cols: cols.max(20), pixel_width: 0, pixel_height: 0 })
             .map_err(|e| format!("failed to open pty: {e}"))?;
 
-        let cmd = build_command(state, mode, runtime_id, container_id).await;
+        let cmd = build_command(state, mode, runtime_id, container_id, resolved_user.as_deref()).await?;
         let child = pair.slave.spawn_command(cmd).map_err(|e| format!("failed to spawn shell: {e}"))?;
         drop(pair.slave);
 
@@ -216,6 +236,7 @@ impl TerminalManager {
             mode: mode.to_string(),
             runtime_id: runtime_id.map(|s| s.to_string()),
             container_id: container_id.map(|s| s.to_string()),
+            user: resolved_user,
             label: resolved_label,
             sublabel: resolved_sublabel,
             created_at: now,
@@ -286,12 +307,23 @@ fn gethostname_short() -> String {
         .unwrap_or_else(|| "host".into())
 }
 
+fn current_username() -> String {
+    let uid = util::current_uid();
+    util::parse_passwd()
+        .into_iter()
+        .find(|e| e.uid == uid)
+        .map(|e| e.username)
+        .or_else(|| std::env::var("USER").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| if uid == 0 { "root".into() } else { "user".into() })
+}
+
 async fn build_command(
     state: &AppState,
     mode: &str,
     runtime_id: Option<&str>,
     container_id: Option<&str>,
-) -> CommandBuilder {
+    target_user: Option<&str>,
+) -> Result<CommandBuilder, String> {
     let mut cmd = if mode == "container" {
         let cid = container_id.unwrap_or("");
         let rt_opt = if let Some(rid) = runtime_id {
@@ -332,6 +364,40 @@ async fn build_command(
             c.args(["exec", "-it", cid, "sh", "-c", exec_sh]);
             c
         }
+    } else if mode == "user" {
+        let uname = target_user.ok_or_else(|| "missing username".to_string())?;
+        let entry = util::parse_passwd()
+            .into_iter()
+            .find(|e| e.username == uname)
+            .ok_or_else(|| format!("Linux user '{uname}' not found"))?;
+        if entry.uid == util::current_uid() {
+            let shell = if !entry.shell.is_empty() && std::path::Path::new(&entry.shell).exists() {
+                entry.shell.clone()
+            } else {
+                "/bin/sh".into()
+            };
+            let mut c = CommandBuilder::new(shell);
+            c.arg("-i");
+            c
+        } else if util::is_root() {
+            if let Some(su) = util::which("su") {
+                let mut c = CommandBuilder::new(su);
+                c.args(["-", &entry.username]);
+                c
+            } else if let Some(sudo) = util::which("sudo") {
+                let mut c = CommandBuilder::new(sudo);
+                c.args(["-u", &entry.username, "-i"]);
+                c
+            } else {
+                return Err("neither su nor sudo is available to switch users".into());
+            }
+        } else if let Some(sudo) = util::which("sudo") {
+            let mut c = CommandBuilder::new(sudo);
+            c.args(["-n", "-u", &entry.username, "-i"]);
+            c
+        } else {
+            return Err(format!("cannot switch to user '{uname}' without sudo or root"));
+        }
     } else {
         let shell = std::env::var("SHELL")
             .ok()
@@ -348,7 +414,7 @@ async fn build_command(
         c
     };
     cmd.env("TERM", "xterm-256color");
-    cmd
+    Ok(cmd)
 }
 
 pub fn terminal_timeout_minutes(state: &AppState) -> u64 {

@@ -145,6 +145,7 @@ pub struct TerminalQuery {
     pub mode: Option<String>,
     pub runtime_id: Option<String>,
     pub container_id: Option<String>,
+    pub user: Option<String>,
     pub label: Option<String>,
     pub cols: Option<u16>,
     pub rows: Option<u16>,
@@ -163,6 +164,7 @@ pub async fn ws_terminal(
     let mode = q.mode.clone().unwrap_or_else(|| "host".into());
     let runtime_id = q.runtime_id.clone();
     let container_id = q.container_id.clone();
+    let target_user = q.user.clone();
     let label = q.label.clone();
     let cols = q.cols.unwrap_or(120);
     let rows = q.rows.unwrap_or(32);
@@ -174,6 +176,7 @@ pub async fn ws_terminal(
             &mode,
             runtime_id.as_deref(),
             container_id.as_deref(),
+            target_user.as_deref(),
             label.as_deref(),
             cols,
             rows,
@@ -189,6 +192,7 @@ async fn handle_terminal(
     mode: &str,
     runtime_id: Option<&str>,
     container_id: Option<&str>,
+    target_user: Option<&str>,
     label: Option<&str>,
     cols: u16,
     rows: u16,
@@ -197,7 +201,7 @@ async fn handle_terminal(
 
     let (sess, reattached) = match state
         .terminals
-        .get_or_create(state, session_id, mode, runtime_id, container_id, label, cols, rows)
+        .get_or_create(state, session_id, mode, runtime_id, container_id, target_user, label, cols, rows)
         .await
     {
         Ok(res) => res,

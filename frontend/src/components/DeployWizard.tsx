@@ -277,7 +277,7 @@ export function DeployWizard({
     >
       <div className="space-y-5">
         {seed.description && (
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5 font-mono text-xs text-zinc-400">
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5 font-mono text-xs text-[#b3b3b3]">
             {composeImage}
           </div>
         )}
@@ -314,21 +314,21 @@ export function DeployWizard({
                   className={classNames(
                     'flex items-start gap-3 rounded-xl border p-3 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     active
-                      ? 'border-[#5b72f5]/45 bg-[#5b72f5]/[0.09] ring-1 ring-[#5b72f5]/20'
+                      ? 'border-[#2563eb]/45 bg-[#2563eb]/10 ring-1 ring-[#2563eb]/20'
                       : 'border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.04]',
                   )}
                 >
                   {eng === 'podman' ? (
-                    <Container className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                    <Container className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                   ) : (
-                    <Server className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                    <Server className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium capitalize text-zinc-100">{eng}</span>
-                      {active && <Check className="size-4 text-[#8b9bff]" />}
+                      <span className="text-sm font-medium capitalize text-[#ffffff]">{eng}</span>
+                      {active && <Check className="size-4 text-[#60a5fa]" />}
                     </div>
-                    <p className="mt-0.5 text-xs text-zinc-500">
+                    <p className="mt-0.5 text-xs text-[#8c8c8c]">
                       {eng === 'podman' ? 'Rootful or rootless, per Linux user' : 'Docker Engine socket'}
                     </p>
                   </div>
@@ -361,8 +361,8 @@ export function DeployWizard({
             </datalist>
           </Field>
         ) : (
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 text-xs text-zinc-500">
-            Docker deploys always run through the system Docker socket as <span className="font-mono text-zinc-300">root</span>.
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 text-xs text-[#8c8c8c]">
+            Docker deploys always run through the system Docker socket as <span className="font-mono text-[#d4d4d4]">root</span>.
           </div>
         )}
 
@@ -370,7 +370,7 @@ export function DeployWizard({
         <div>
           <div className="mb-2 flex items-center justify-between">
             <div>
-              <span className="text-xs font-medium text-zinc-300">Ports</span>
+              <span className="text-xs font-medium text-[#d4d4d4]">Ports</span>
             </div>
             <Button
               size="xs"
@@ -385,7 +385,7 @@ export function DeployWizard({
             </Button>
           </div>
           {portRows.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-zinc-600">
+            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-[#8c8c8c]">
               No published ports.
             </p>
           ) : (
@@ -404,7 +404,7 @@ export function DeployWizard({
                     }
                     aria-label="Host port"
                   />
-                  <span className="shrink-0 text-zinc-600">→</span>
+                  <span className="shrink-0 text-[#8c8c8c]">→</span>
                   <input
                     className="input mono h-8 min-w-0 flex-1 px-2 text-xs"
                     placeholder="Container port"
@@ -451,7 +451,7 @@ export function DeployWizard({
         <div>
           <div className="mb-2 flex items-center justify-between">
             <div>
-              <span className="text-xs font-medium text-zinc-300">Volumes</span>
+              <span className="text-xs font-medium text-[#d4d4d4]">Volumes</span>
             </div>
             <Button
               size="xs"
@@ -464,7 +464,7 @@ export function DeployWizard({
             </Button>
           </div>
           {volumeRows.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-zinc-600">
+            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-[#8c8c8c]">
               No mounted volumes.
             </p>
           ) : (
@@ -480,7 +480,7 @@ export function DeployWizard({
                     }
                     aria-label="Host path"
                   />
-                  <span className="shrink-0 text-zinc-600">→</span>
+                  <span className="shrink-0 text-[#8c8c8c]">→</span>
                   <input
                     className="input mono h-8 min-w-0 flex-1 px-2 text-xs"
                     placeholder="/container/path"
@@ -509,7 +509,7 @@ export function DeployWizard({
         <div>
           <div className="mb-2 flex items-center justify-between">
             <div>
-              <span className="text-xs font-medium text-zinc-300">Environment variables</span>
+              <span className="text-xs font-medium text-[#d4d4d4]">Environment variables</span>
             </div>
             <Button
               size="xs"
@@ -522,7 +522,7 @@ export function DeployWizard({
             </Button>
           </div>
           {envRows.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-zinc-600">
+            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-[#8c8c8c]">
               No environment variables.
             </p>
           ) : (
@@ -539,7 +539,7 @@ export function DeployWizard({
                       }
                       aria-label="Environment key"
                     />
-                    <span className="shrink-0 text-zinc-600">=</span>
+                    <span className="shrink-0 text-[#8c8c8c]">=</span>
                     <input
                       className="input mono h-8 min-w-0 flex-[1.6] px-2 text-xs"
                       placeholder="value"
@@ -558,7 +558,7 @@ export function DeployWizard({
                     />
                   </div>
                   {row.description && (
-                    <p className="mt-0.5 pl-1 text-[11px] text-zinc-500">{row.description}</p>
+                    <p className="mt-0.5 pl-1 text-[11px] text-[#8c8c8c]">{row.description}</p>
                   )}
                 </div>
               ))}
@@ -585,7 +585,7 @@ export function DeployWizard({
         {/* Compose preview */}
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-300">Live compose.yaml preview</span>
+            <span className="text-xs font-medium text-[#d4d4d4]">Live compose.yaml preview</span>
             <CopyButton text={preview} label="Copy" size="xs" variant="secondary" />
           </div>
           <pre className="code-panel max-h-64 overflow-auto p-3.5">{preview}</pre>

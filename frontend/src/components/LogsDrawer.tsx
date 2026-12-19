@@ -29,7 +29,7 @@ function splitLogText(text: string): string[] {
 function lineTone(line: string): string {
   if (/\b(error|fatal|panic|exception|failed|failure)\b/i.test(line)) return 'text-rose-300/90';
   if (/\b(warn|warning)\b/i.test(line)) return 'text-amber-200/90';
-  return 'text-zinc-300';
+  return 'text-[#d4d4d4]';
 }
 
 function Highlight({ text, query }: { text: string; query: string }) {
@@ -178,7 +178,7 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
         {/* Toolbar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.07] bg-white/[0.015] px-4 py-2.5">
           <div className="relative min-w-[180px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
             <input
               className="input h-8 py-1 pl-8 pr-8 text-xs"
               placeholder="Filter"
@@ -189,7 +189,7 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:text-zinc-200"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#8c8c8c] hover:text-[#ffffff]"
                 aria-label="Clear filter"
               >
                 <X className="size-3.5" />
@@ -216,13 +216,13 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
         )}
 
         {/* Log viewport */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto bg-[#05070a] px-4 py-3 font-mono text-[11.5px] leading-[1.55]">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto bg-[#000000] px-4 py-3 font-mono text-xs leading-relaxed">
           {loading && lines.length === 0 ? (
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-500">
+            <div className="flex h-full items-center justify-center gap-2 text-xs text-[#8c8c8c]">
               <Spinner /> Loading recent logs…
             </div>
           ) : filtered.length === 0 ? (
-            <div className="flex h-full items-center justify-center text-xs text-zinc-600">
+            <div className="flex h-full items-center justify-center text-xs text-[#8c8c8c]">
               {lines.length === 0
                 ? 'No log output yet — lines will stream in as the container logs.'
                 : 'No lines match your filter.'}
@@ -242,13 +242,13 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-white/[0.015] px-4 py-2 text-[11px] text-zinc-500">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-white/[0.015] px-4 py-2 text-[11px] text-[#8c8c8c]">
           <div className="flex items-center gap-3">
             <span className="font-mono tnum">
               {search.trim() ? `${filtered.length} of ${lines.length} lines` : `${lines.length} lines`}
             </span>
             {paused && (
-              <span className="text-[#8b9bff]">
+              <span className="text-[#60a5fa]">
                 Paused{bufferedCount > 0 ? ` · ${bufferedCount} lines buffered` : ''}
               </span>
             )}

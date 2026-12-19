@@ -45,19 +45,19 @@ export function SetupPage() {
       <div className="w-full max-w-md animate-slide-up">
         <div className="mb-6 flex flex-col items-center text-center">
           <Logo className="size-14" />
-          <h1 className="mt-4 text-2xl font-medium text-white">Create admin account</h1>
+          <h1 className="mt-4 text-2xl font-semibold text-white">Create admin account</h1>
         </div>
 
         <div className="card p-6 sm:p-7">
-          <div className="mb-5 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-xs text-zinc-300">
-            <ShieldCheck className="size-4 shrink-0 text-neutral-400" />
+          <div className="mb-5 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-xs text-[#d4d4d4]">
+            <ShieldCheck className="size-4 shrink-0 text-[#b3b3b3]" />
             First-run setup — this account gets full admin access
           </div>
 
           <form onSubmit={onSubmit} className="space-y-4">
             <Field label="Admin username" htmlFor="setup-username">
               <div className="relative">
-                <User className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+                <User className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8c8c8c]" />
                 <input
                   id="setup-username"
                   className="input pl-9"
@@ -73,7 +73,7 @@ export function SetupPage() {
 
             <Field label="Password" htmlFor="setup-password">
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+                <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8c8c8c]" />
                 <input
                   id="setup-password"
                   type={showPassword ? 'text' : 'password'}
@@ -87,7 +87,7 @@ export function SetupPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:text-zinc-200"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#8c8c8c] hover:text-[#ffffff]"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -97,7 +97,7 @@ export function SetupPage() {
 
             <Field label="Confirm password" htmlFor="setup-confirm">
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+                <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8c8c8c]" />
                 <input
                   id="setup-confirm"
                   type={showPassword ? 'text' : 'password'}
@@ -123,8 +123,8 @@ export function SetupPage() {
           </form>
         </div>
 
-        <p className="mt-5 text-center text-[11px] text-zinc-600">
-          DSD — Dank Server Dashboard <span className="font-mono">v{APP_VERSION}</span>
+        <p className="mt-5 text-center text-[11px] text-[#8c8c8c]">
+          DSD, v{APP_VERSION}
         </p>
       </div>
     </div>

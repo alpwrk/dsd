@@ -47,7 +47,7 @@ fn mime_for(path: &str) -> &'static str {
 const FALLBACK_HTML: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
 <title>DSD — Dank Server Dashboard</title>\
-<style>body{font-family:system-ui,sans-serif;background:#0f1115;color:#e6e6e6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}main{max-width:560px;text-align:center;padding:2rem}code{background:#1c1f26;padding:.15em .4em;border-radius:4px}</style>\
+<style>body{font-family:'SF Mono',SFMono-Regular,ui-monospace,'JetBrains Mono',Menlo,Consolas,monospace;background:#0a0a0a;color:#ffffff;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}main{max-width:560px;text-align:center;padding:2rem}code{background:#111111;border:1px solid rgba(255,255,255,0.12);padding:.15em .4em;border-radius:0}</style>\
 </head><body><main><h1>DSD</h1><p>Backend is running, but the frontend bundle was not found in <code>frontend/dist</code>.</p>\
 <p>Build the frontend (<code>npm run build</code> in <code>frontend/</code>) or use <code>--dev</code> mode, then restart DSD. The API is live at <code>/api/health</code>.</p></main></body></html>";
 

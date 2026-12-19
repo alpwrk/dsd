@@ -42,21 +42,6 @@ const HUB_CATEGORIES = [
   { id: 'Analytics', label: 'Analytics' },
 ];
 
-const QUICK_SEARCHES = [
-  'jellyfin',
-  'postgres',
-  'nginx',
-  'redis',
-  'vaultwarden',
-  'pihole',
-  'grafana',
-  'nextcloud',
-  'caddy',
-  'portainer',
-  'syncthing',
-  'uptime-kuma',
-];
-
 function RepoLogo({ logoUrl, name }: { logoUrl?: string | null; name: string }) {
   const [broken, setBroken] = useState(false);
   const short = name.split('/').pop() ?? name;
@@ -77,7 +62,7 @@ function RepoLogo({ logoUrl, name }: { logoUrl?: string | null; name: string }) 
   }
 
   return (
-    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#141416] font-mono text-xs font-semibold text-neutral-300">
+    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#1a1a1a] font-mono text-xs font-medium text-[#b3b3b3]">
       {initials}
     </div>
   );
@@ -190,7 +175,7 @@ export function AppStorePage() {
       <Card className="space-y-3 p-4">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8c8c8c]" />
             <input
               type="text"
               value={queryInput}
@@ -212,7 +197,7 @@ export function AppStorePage() {
                   setActiveQuery('');
                   setPage(1);
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-neutral-500 hover:text-neutral-200"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#8c8c8c] hover:text-[#ffffff]"
                 aria-label="Clear search"
               >
                 <X className="size-3.5" />
@@ -228,13 +213,13 @@ export function AppStorePage() {
                 setPage(1);
               }}
               className={classNames(
-                'inline-flex h-8 items-center gap-1.5 rounded-[var(--control-radius)] border px-2.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 officialOnly
-                  ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                  : 'border-white/[0.08] bg-white/[0.02] text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200',
+                  ? 'border-[#2563eb]/40 bg-[#2563eb]/12 text-[#60a5fa]'
+                  : 'border-white/[0.08] bg-[#0a0a0a] text-[#b3b3b3] hover:bg-white/[0.05] hover:text-[#ffffff]',
               )}
             >
-              <ShieldCheck className="size-3.5" />
+              <ShieldCheck className="size-4" />
               Official
             </button>
             <button
@@ -244,13 +229,13 @@ export function AppStorePage() {
                 setPage(1);
               }}
               className={classNames(
-                'inline-flex h-8 items-center gap-1.5 rounded-[var(--control-radius)] border px-2.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 verifiedOnly
-                  ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                  : 'border-white/[0.08] bg-white/[0.02] text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200',
+                  ? 'border-[#2563eb]/40 bg-[#2563eb]/12 text-[#60a5fa]'
+                  : 'border-white/[0.08] bg-[#0a0a0a] text-[#b3b3b3] hover:bg-white/[0.05] hover:text-[#ffffff]',
               )}
             >
-              <BadgeCheck className="size-3.5" />
+              <BadgeCheck className="size-4" />
               Verified
             </button>
           </div>
@@ -269,36 +254,11 @@ export function AppStorePage() {
               className={classNames(
                 'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 category === cat.id
-                  ? 'border-white/[0.16] bg-[#191a1d] text-[#f1f3f7]'
-                  : 'border-transparent bg-white/[0.025] text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200',
+                  ? 'border-white/[0.14] bg-[#1a1a1a] text-[#ffffff]'
+                  : 'border-transparent bg-transparent text-[#8c8c8c] hover:bg-white/[0.04] hover:text-[#ffffff]',
               )}
             >
               {cat.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Quick popular searches */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
-          <span className="text-[11px] text-neutral-500">Quick search:</span>
-          {QUICK_SEARCHES.map((term) => (
-            <button
-              key={term}
-              type="button"
-              onClick={() => {
-                setQueryInput(term);
-                setActiveQuery(term);
-                setCategory('All');
-                setPage(1);
-              }}
-              className={classNames(
-                'rounded px-2 py-0.5 font-mono text-[11px] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                activeQuery === term
-                  ? 'bg-[#5b72f5]/20 text-[#c3ccff]'
-                  : 'bg-white/[0.03] text-neutral-400 hover:bg-white/[0.07] hover:text-neutral-200',
-              )}
-            >
-              {term}
             </button>
           ))}
         </div>
@@ -311,10 +271,10 @@ export function AppStorePage() {
       )}
 
       {/* Results meta bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#b3b3b3]">
         <span>
           {loading
-            ? 'Querying Docker Hub...'
+            ? 'Searching Docker Hub…'
             : activeQuery
               ? `${total.toLocaleString()} results for "${activeQuery}"`
               : `${total.toLocaleString()} Linux images on Docker Hub`}
@@ -330,7 +290,7 @@ export function AppStorePage() {
             >
               Prev
             </Button>
-            <span className="mono px-2 text-[11px] text-neutral-400">
+            <span className="mono px-2 text-[11px] text-[#b3b3b3]">
               Page {page} / {Math.min(totalPages, 100)}
             </span>
             <Button
@@ -395,7 +355,7 @@ export function AppStorePage() {
                 <RepoLogo logoUrl={item.logo_url} name={item.name} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <h3 className="truncate font-mono text-[13px] font-semibold text-[#f1f3f7]" title={item.name}>
+                    <h3 className="truncate font-mono text-[13px] font-medium text-[#ffffff]" title={item.name}>
                       {item.name}
                     </h3>
                   </div>
@@ -406,18 +366,18 @@ export function AppStorePage() {
                       <Badge tone="zinc">Open Source</Badge>
                     )}
                     {item.categories?.[0] && (
-                      <span className="truncate text-[11px] text-neutral-500">{item.categories[0]}</span>
+                      <span className="truncate text-[11px] text-[#8c8c8c]">{item.categories[0]}</span>
                     )}
                   </div>
                 </div>
               </div>
 
-              <p className="mt-3 line-clamp-2 min-h-[2.25rem] text-xs leading-relaxed text-neutral-400">
+              <p className="mt-3 line-clamp-2 min-h-[2.25rem] text-xs leading-relaxed text-[#b3b3b3]">
                 {item.description || 'No description provided'}
               </p>
 
               {/* Metadata */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-neutral-500">
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#8c8c8c]">
                 <span className="inline-flex items-center gap-1">
                   <Download className="size-3" />
                   {item.pull_count_label || formatCompact(item.pull_count)}
@@ -427,13 +387,13 @@ export function AppStorePage() {
                   {formatCompact(item.star_count)}
                 </span>
                 {item.architectures && item.architectures.length > 0 && (
-                  <span className="truncate text-neutral-500">
+                  <span className="truncate text-[#8c8c8c]">
                     {item.architectures.slice(0, 3).join(', ')}
                   </span>
                 )}
               </div>
 
-              <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3 mt-3">
+              <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3">
                 <Button variant="ghost" size="xs" icon={BookOpen} onClick={() => void openDetails(item)}>
                   Details
                 </Button>
@@ -475,10 +435,10 @@ export function AppStorePage() {
             <div className="flex items-start gap-3">
               <RepoLogo logoUrl={inspectRepo.logo_url} name={inspectRepo.name} />
               <div className="min-w-0 flex-1">
-                <p className="text-xs leading-relaxed text-neutral-300">
+                <p className="text-xs leading-relaxed text-[#d4d4d4]">
                   {repoDetail?.description || inspectRepo.description || 'No summary available'}
                 </p>
-                <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-neutral-400">
+                <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#b3b3b3]">
                   <span>Pulls: {inspectRepo.pull_count_label || formatCompact(repoDetail?.pull_count ?? inspectRepo.pull_count)}</span>
                   <span>Stars: {formatCompact(repoDetail?.star_count ?? inspectRepo.star_count)}</span>
                   {repoDetail?.last_updated && <span>Updated {formatRelative(repoDetail.last_updated)}</span>}
@@ -491,7 +451,7 @@ export function AppStorePage() {
                 href={repoDetail.hub_url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-[#8b9bff] hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs text-[#60a5fa] hover:underline"
               >
                 Open on Docker Hub
                 <ExternalLink className="size-3" />
@@ -501,7 +461,7 @@ export function AppStorePage() {
             <div className="divider" />
 
             <div>
-              <h3 className="mb-2 text-xs font-medium tracking-normal text-neutral-400">
+              <h3 className="mb-2 text-xs font-medium text-[#b3b3b3]">
                 Docker Hub README
               </h3>
               {repoLoading ? (
@@ -513,11 +473,11 @@ export function AppStorePage() {
               ) : repoError ? (
                 <Notice tone="amber">{repoError}</Notice>
               ) : repoDetail?.full_description ? (
-                <pre className="code-panel max-h-[60vh] overflow-auto whitespace-pre-wrap p-3.5 text-[11px] leading-relaxed text-neutral-300">
+                <pre className="code-panel max-h-[60vh] overflow-auto whitespace-pre-wrap p-3.5 text-[11px] leading-relaxed text-[#d4d4d4]">
                   {repoDetail.full_description}
                 </pre>
               ) : (
-                <p className="text-xs text-neutral-500">No README available</p>
+                <p className="text-xs text-[#8c8c8c]">No README available</p>
               )}
             </div>
           </div>

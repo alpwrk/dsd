@@ -81,7 +81,7 @@ export function SudoPasswordModal({
       }
     >
       <form id="sudo-password-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        {description && <p className="text-xs text-zinc-400">{description}</p>}
+        {description && <p className="text-xs text-[#b3b3b3]">{description}</p>}
         <Field label="Sudo password" htmlFor="sudo-password">
           <div className="relative">
             <input
@@ -101,7 +101,7 @@ export function SudoPasswordModal({
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-zinc-200"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#8c8c8c] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[#ffffff]"
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}

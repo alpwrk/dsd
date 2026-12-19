@@ -26,7 +26,7 @@ function BootScreen() {
   return (
     <div className="flex h-screen w-full flex-col items-center justify-center gap-4 px-4">
       <Logo className="size-14" />
-      <div className="flex items-center gap-2 text-sm text-zinc-400">
+      <div className="flex items-center gap-2 text-sm text-[#b3b3b3]">
         <Spinner className="size-4" />
         Loading DSD…
       </div>
@@ -40,7 +40,7 @@ function BootError({ message, onRetry }: { message: string; onRetry: () => Promi
       <div className="card w-full max-w-md p-6 text-center">
         <Logo className="mx-auto size-12" />
         <h1 className="mt-4 text-lg font-medium text-white">Cannot reach the DSD backend</h1>
-        <p className="mt-2 break-words text-sm leading-relaxed text-zinc-400">{message}</p>
+        <p className="mt-2 break-words text-sm leading-relaxed text-[#b3b3b3]">{message}</p>
         <Button
           variant="primary"
           icon={RefreshCw}

@@ -1,21 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Activity,
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
-  BellRing,
-  Boxes,
-  Cpu,
+  ChevronDown,
   ExternalLink,
   Globe,
-  HardDrive,
-  MemoryStick,
   Pencil,
   Plus,
   RefreshCw,
-  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
@@ -54,6 +46,7 @@ import {
   SectionTitle,
   Skeleton,
   StatusDot,
+  Tabs,
 } from '../components/ui';
 import { TailscaleIcon } from '../components/BrandIcons';
 import { BookmarkModal } from '../components/BookmarkModal';
@@ -163,6 +156,21 @@ export function OverviewPage() {
   /* ----------------------------- hardware ---------------------------- */
   const [hardware, setHardware] = useState<HardwareSpecs | null>(null);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
+  const [hardwareOpen, setHardwareOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('dsd.overview.hardware.collapsed') !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('dsd.overview.hardware.collapsed', hardwareOpen ? '0' : '1');
+    } catch {
+      // ignore
+    }
+  }, [hardwareOpen]);
 
   const loadHardware = useCallback(async () => {
     try {
@@ -243,9 +251,12 @@ export function OverviewPage() {
     return aggregateNetworks(snapshot);
   }, [snapshot]);
 
-  const cpuPct = snapshot ? Math.max(0, Math.min(100, snapshot.cpu_usage_pct)) : 0;
+  const cpuPct =
+    snapshot && Number.isFinite(snapshot.cpu_usage_pct)
+      ? Math.max(0, Math.min(100, snapshot.cpu_usage_pct))
+      : 0;
+  const hasCpu = Boolean(snapshot && Number.isFinite(snapshot.cpu_usage_pct));
   const memPct = snapshot ? toPercent(snapshot.mem_used_bytes, snapshot.mem_total_bytes) : 0;
-  const swapPct = snapshot ? toPercent(snapshot.swap_used_bytes, snapshot.swap_total_bytes) : 0;
   const disks = snapshot?.disks ?? [];
   const primaryDisk = disks.find((d) => d.mount === '/') ?? disks[0];
   const primaryDiskPct = primaryDisk ? toPercent(primaryDisk.used_bytes, primaryDisk.total_bytes) : 0;
@@ -309,8 +320,8 @@ export function OverviewPage() {
         <section className="card p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <TailscaleIcon className="size-6 shrink-0 text-neutral-300" />
-              <h2 className="text-base font-medium text-white">
+              <TailscaleIcon className="size-6 shrink-0 text-[#d4d4d4]" />
+              <h2 className="text-base font-semibold text-white">
                 {notInstalled
                   ? 'Tailscale not installed'
                   : tailscale.backend_state === 'NeedsLogin'
@@ -330,328 +341,306 @@ export function OverviewPage() {
       )}
 
       {/* Live metric cards */}
-      <section aria-label="Live system metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Live system metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {/* CPU */}
-        <Card className="flex flex-col p-4">
+        <Card className="flex flex-col p-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Cpu className="size-3.5 text-neutral-400" />
-              <span className="text-xs font-medium tracking-normal text-neutral-400">CPU</span>
-            </div>
+            <span className="text-xs font-medium text-[#8c8c8c]">CPU</span>
             {snapshot && (
-              <Badge tone="zinc">
+              <span className="mono text-xs text-[#8c8c8c]">
                 {snapshot.cpu_cores?.length ?? 0} cores
-              </Badge>
+              </span>
             )}
           </div>
           <div className="mt-3 flex items-baseline gap-1">
-            {snapshot ? (
+            {hasCpu ? (
               <>
-                <span className="mono text-2xl font-semibold text-[#f1f3f7]">{cpuPct.toFixed(1)}</span>
-                <span className="text-sm text-neutral-500">%</span>
+                <span className="mono text-[28px] font-semibold leading-none text-[#ffffff]">{cpuPct.toFixed(1)}</span>
+                <span className="text-sm text-[#8c8c8c]">%</span>
               </>
             ) : (
-              <Skeleton className="h-8 w-24" />
+              <Skeleton className="h-7 w-20" />
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-neutral-500" title="1 / 5 / 15 minute load average">
-            {snapshot ? `Load ${(snapshot.load_avg ?? []).slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}` : '\u00a0'}
+          <p className="mt-2 truncate font-mono text-xs text-[#8c8c8c]" title="1 / 5 / 15 minute load average">
+            {snapshot && snapshot.load_avg?.length
+              ? `Load ${snapshot.load_avg.slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}`
+              : 'Load —'}
           </p>
-          <div className="mt-2.5">
+          <div className="mt-auto pt-4">
             <Meter value={cpuPct} color={TONE_METER[pctTone(cpuPct)]} />
           </div>
         </Card>
 
         {/* Memory */}
-        <Card className="flex flex-col p-4">
+        <Card className="flex flex-col p-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <MemoryStick className="size-3.5 text-neutral-400" />
-              <span className="text-xs font-medium tracking-normal text-neutral-400">Memory</span>
-            </div>
-            {snapshot && <Badge tone={pctTone(memPct) === 'emerald' ? 'cyan' : pctTone(memPct)}>{formatPct(memPct, 0)}</Badge>}
-          </div>
-          <div className="mt-3 flex items-baseline gap-1.5">
-            {snapshot ? (
-              <>
-                <span className="mono text-2xl font-semibold text-[#f1f3f7]">
-                  {formatBytes(snapshot.mem_used_bytes, 1)}
-                </span>
-                <span className="text-xs text-neutral-500">/ {formatBytes(snapshot.mem_total_bytes, 1)}</span>
-              </>
-            ) : (
-              <Skeleton className="h-8 w-32" />
+            <span className="text-xs font-medium text-[#8c8c8c]">Memory</span>
+            {snapshot && (
+              <span className="mono text-xs text-[#8c8c8c]">{formatPct(memPct, 0)}</span>
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-neutral-500">
+          <div className="mt-3 flex items-baseline gap-1.5">
+            {snapshot && snapshot.mem_total_bytes > 0 ? (
+              <>
+                <span className="mono text-[28px] font-semibold leading-none text-[#ffffff]">
+                  {formatBytes(snapshot.mem_used_bytes, 1)}
+                </span>
+                <span className="text-xs text-[#8c8c8c]">/ {formatBytes(snapshot.mem_total_bytes, 1)}</span>
+              </>
+            ) : (
+              <Skeleton className="h-7 w-28" />
+            )}
+          </div>
+          <p className="mt-2 truncate font-mono text-xs text-[#8c8c8c]">
             {snapshot
               ? snapshot.swap_total_bytes > 0
-                ? `Swap ${formatBytes(snapshot.swap_used_bytes)} / ${formatBytes(snapshot.swap_total_bytes)} (${swapPct.toFixed(0)}%)`
-                : 'Swap not configured'
-              : '\u00a0'}
+                ? `Swap ${formatBytes(snapshot.swap_used_bytes)} / ${formatBytes(snapshot.swap_total_bytes)}`
+                : 'No swap configured'
+              : '—'}
           </p>
-          <div className="mt-2.5">
+          <div className="mt-auto pt-4">
             <Meter value={memPct} color={TONE_METER[pctTone(memPct)]} />
           </div>
         </Card>
 
         {/* Storage */}
-        <Card className="flex flex-col p-4">
+        <Card className="flex flex-col p-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <HardDrive className="size-3.5 text-neutral-400" />
-              <span className="text-xs font-medium tracking-normal text-neutral-400">Storage</span>
-            </div>
-            {primaryDisk && <Badge tone="zinc">{primaryDisk.fs}</Badge>}
+            <span className="text-xs font-medium text-[#8c8c8c]">Storage</span>
+            {primaryDisk && <span className="mono text-xs text-[#8c8c8c]">{primaryDisk.fs}</span>}
           </div>
           <div className="mt-3 flex items-baseline gap-1.5">
             {snapshot ? (
               primaryDisk ? (
                 <>
-                  <span className="mono text-2xl font-semibold text-[#f1f3f7]">
+                  <span className="mono text-[28px] font-semibold leading-none text-[#ffffff]">
                     {primaryDiskPct.toFixed(0)}
                   </span>
-                  <span className="text-sm text-neutral-500">%</span>
-                  <span className="ml-1 truncate text-xs text-neutral-500">
+                  <span className="text-sm text-[#8c8c8c]">%</span>
+                  <span className="ml-1 truncate font-mono text-xs text-[#8c8c8c]">
                     {formatBytes(primaryDisk.used_bytes)} / {formatBytes(primaryDisk.total_bytes)}
                   </span>
                 </>
               ) : (
-                <span className="text-sm text-neutral-500">No disks reported</span>
+                <span className="text-sm text-[#8c8c8c]">No disks reported</span>
               )
             ) : (
-              <Skeleton className="h-8 w-24" />
+              <Skeleton className="h-7 w-24" />
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[11px] text-neutral-500">
-            {primaryDisk ? `${primaryDisk.mount} · ${primaryDisk.name}` : '\u00a0'}
+          <p className="mt-2 truncate font-mono text-xs text-[#8c8c8c]">
+            {primaryDisk ? `${primaryDisk.mount} · ${primaryDisk.name}` : '—'}
           </p>
-          <div className="mt-2.5">
+          <div className="mt-auto pt-4">
             <Meter value={primaryDiskPct} color={TONE_METER[pctTone(primaryDiskPct)]} />
-          </div>
-          <div className="mt-auto space-y-1.5 pt-2.5">
-            {disks.slice(primaryDisk ? 1 : 0, primaryDisk ? 3 : 2).map((d) => {
-              const pct = toPercent(d.used_bytes, d.total_bytes);
-              return (
-                <div key={`${d.name}-${d.mount}`} className="flex items-center gap-2 text-[11px]">
-                  <span className="w-12 shrink-0 truncate font-mono text-neutral-400" title={d.mount}>
-                    {d.mount}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <Meter value={pct} color={TONE_METER[pctTone(pct)]} className="h-1" />
-                  </div>
-                  <span className="w-9 shrink-0 text-right font-mono text-neutral-500 tnum">{pct.toFixed(0)}%</span>
-                </div>
-              );
-            })}
-            {disks.length === 0 && snapshot && (
-              <span className="text-[11px] text-neutral-600">No filesystem data</span>
-            )}
           </div>
         </Card>
 
         {/* Network */}
-        <Card className="flex flex-col p-4">
+        <Card className="flex flex-col p-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Activity className="size-3.5 text-neutral-400" />
-              <span className="text-xs font-medium tracking-normal text-neutral-400">Network</span>
-            </div>
+            <span className="text-xs font-medium text-[#8c8c8c]">Network</span>
             {snapshot && (
-              <Badge tone="zinc" className="max-w-[120px]">
-                <span className="truncate font-mono">{net.names.join(', ') || 'no iface'}</span>
-              </Badge>
+              <span className="mono max-w-[120px] truncate text-xs text-[#8c8c8c]">
+                {net.names.join(', ') || 'no iface'}
+              </span>
             )}
           </div>
           {snapshot ? (
             <>
-              <div className="mt-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-neutral-500">
-                    <ArrowDown className="size-3.5 text-[#8b9bff]" />
-                    RX
-                  </span>
-                  <span className="mono text-base font-semibold text-[#f1f3f7]">{formatRate(net.rx)}</span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-neutral-500">
-                    <ArrowUp className="size-3.5 text-neutral-400" />
-                    TX
-                  </span>
-                  <span className="mono text-base font-semibold text-neutral-300">{formatRate(net.tx)}</span>
-                </div>
+              <div className="mt-3 flex items-baseline justify-between gap-2">
+                <span className="mono whitespace-nowrap text-2xl font-semibold leading-none text-[#ffffff]">
+                  {formatRate(net.rx)}
+                </span>
+                <span className="text-xs text-[#8c8c8c]">RX</span>
               </div>
-              <div className="mt-auto pt-2.5">
-                <div className="divider mb-2" />
-                <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-neutral-500">
-                  <span className="truncate">↓ {formatBytes(net.rxTotal)}</span>
-                  <span className="truncate">↑ {formatBytes(net.txTotal)}</span>
-                </div>
+              <p className="mt-2 truncate font-mono text-xs text-[#8c8c8c]">
+                TX {formatRate(net.tx)}
+              </p>
+              <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3 font-mono text-xs text-[#8c8c8c]">
+                <span className="truncate">↓ {formatBytes(net.rxTotal)}</span>
+                <span className="truncate">↑ {formatBytes(net.txTotal)}</span>
               </div>
             </>
           ) : (
-            <>
-              <div className="mt-3 space-y-2.5">
-                <Skeleton className="h-5 w-full" />
-                <Skeleton className="h-5 w-3/4" />
-              </div>
-              <div className="mt-auto pt-2.5">
-                <Skeleton className="h-4 w-2/3" />
-              </div>
-            </>
+            <div className="mt-3 space-y-2">
+              <Skeleton className="h-7 w-28" />
+              <Skeleton className="h-4 w-20" />
+            </div>
           )}
         </Card>
       </section>
 
-      {/* Hardware */}
+      {/* Hardware (collapsible) */}
       <Card className="p-5">
-        <SectionTitle title="Hardware" />
-        {!hardware && !hardwareError ? (
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-14 w-full" />
-            ))}
+        <button
+          type="button"
+          onClick={() => setHardwareOpen((v) => !v)}
+          aria-expanded={hardwareOpen}
+          className="flex w-full items-center justify-between gap-3 text-left"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-sm font-semibold text-[#ffffff]">Hardware</h2>
+            {!hardwareOpen && hardware && (
+              <span className="truncate font-mono text-xs text-[#8c8c8c]">
+                {[
+                  hardware.cpu_model,
+                  formatBytes(hardware.memory_total_bytes),
+                  hardware.os_name,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
           </div>
-        ) : hardwareError && !hardware ? (
-          <Notice tone="rose" className="mt-4">
-            Could not load hardware details: {hardwareError}
-          </Notice>
-        ) : hardware ? (
-          <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2">
-            <HardwareRow label="Processor">
-              <p className="text-sm font-medium text-zinc-100">{hardware.cpu_model || '—'}</p>
-              <p className="mt-0.5 text-xs text-zinc-500 tnum">
-                {[
-                  hardware.cpu_arch || null,
-                  `${hardware.physical_cores} core${hardware.physical_cores === 1 ? '' : 's'}`,
-                  `${hardware.logical_cores} thread${hardware.logical_cores === 1 ? '' : 's'}`,
-                  formatClock(hardware.cpu_mhz),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            </HardwareRow>
+          <ChevronDown
+            className={classNames(
+              'size-4 shrink-0 text-[#8c8c8c] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              hardwareOpen && 'rotate-180',
+            )}
+          />
+        </button>
 
-            <HardwareRow label="Memory">
-              <p className="text-sm font-medium text-zinc-100 tnum">{formatBytes(hardware.memory_total_bytes)}</p>
-              <p className="mt-0.5 text-xs text-zinc-500 tnum">
-                {[
-                  hardware.memory_type || null,
-                  hardware.memory_speed_mts ? `${hardware.memory_speed_mts} MT/s` : null,
-                  hardware.swap_total_bytes > 0 ? `Swap ${formatBytes(hardware.swap_total_bytes)}` : 'No swap',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            </HardwareRow>
-
-            <HardwareRow label="System">
-              <p className="text-sm font-medium text-zinc-100">
-                {[hardware.board_vendor, hardware.board_name].filter(Boolean).join(' ') || '—'}
-              </p>
-              {hardware.bios_version && (
-                <p className="mt-0.5 text-xs text-zinc-500">BIOS {hardware.bios_version}</p>
-              )}
-            </HardwareRow>
-
-            <HardwareRow label="Operating system">
-              <p className="text-sm font-medium text-zinc-100">{hardware.os_name || '—'}</p>
-              {hardware.kernel && <p className="mt-0.5 font-mono text-xs text-zinc-500">{hardware.kernel}</p>}
-            </HardwareRow>
-
-            <HardwareRow label="Graphics">
-              {hardware.gpus?.length ? (
-                <ul className="space-y-1">
-                  {hardware.gpus.map((gpu) => (
-                    <li key={gpu} className="text-sm text-zinc-200">
-                      {gpu}
-                    </li>
+        <div className="collapsible-grid" data-open={hardwareOpen ? 'true' : 'false'}>
+          <div className="collapsible-inner">
+            <div className="pt-4">
+              {!hardware && !hardwareError ? (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <Skeleton key={i} className="h-12 w-full" />
                   ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-zinc-500">None reported</p>
-              )}
-            </HardwareRow>
+                </div>
+              ) : hardwareError && !hardware ? (
+                <Notice tone="rose">
+                  Could not load hardware details: {hardwareError}
+                </Notice>
+              ) : hardware ? (
+                <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <HardwareRow label="Processor">
+                    <p className="text-sm font-semibold text-[#ffffff]">
+                      {hardware.cpu_model || '—'}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#8c8c8c] tnum">
+                      {[
+                        hardware.cpu_arch || null,
+                        `${hardware.physical_cores}c / ${hardware.logical_cores}t`,
+                        formatClock(hardware.cpu_mhz),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </HardwareRow>
 
-            <HardwareRow label="Storage">
-              {hardware.disks?.length ? (
-                <ul className="space-y-1.5">
-                  {hardware.disks.map((disk) => (
-                    <li key={`${disk.name}-${disk.model ?? ''}`} className="text-sm text-zinc-200">
-                      <span className="font-medium">{disk.model || disk.name}</span>
-                      <span className="mt-0.5 block text-xs text-zinc-500 tnum">
-                        {[
-                          formatBytes(disk.size_bytes),
-                          disk.kind || null,
-                          disk.transport && disk.transport.toLowerCase() !== (disk.kind ?? '').toLowerCase()
-                            ? disk.transport.toUpperCase()
-                            : null,
-                          disk.model && disk.name ? disk.name : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-zinc-500">None reported</p>
-              )}
-            </HardwareRow>
+                  <HardwareRow label="Memory">
+                    <p className="mono text-sm font-semibold text-[#ffffff]">{formatBytes(hardware.memory_total_bytes)}</p>
+                    <p className="mt-0.5 text-xs text-[#8c8c8c] tnum">
+                      {[
+                        hardware.memory_type || null,
+                        hardware.memory_speed_mts ? `${hardware.memory_speed_mts} MT/s` : null,
+                        hardware.swap_total_bytes > 0 ? `Swap ${formatBytes(hardware.swap_total_bytes)}` : 'No swap',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </HardwareRow>
 
-            <HardwareRow label="Network adapters">
-              {hardware.nics?.length ? (
-                <ul className="space-y-1.5">
-                  {hardware.nics.map((nic) => (
-                    <li key={nic.name} className="text-sm text-zinc-200">
-                      <span className="font-medium">{nic.name}</span>
-                      <span className="mt-0.5 block font-mono text-xs text-zinc-500 tnum">
-                        {[
-                          formatLinkSpeed(nic.speed_mbps),
-                          nic.mac || null,
-                          nic.state || null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-zinc-500">None reported</p>
-              )}
-            </HardwareRow>
-          </dl>
-        ) : null}
+                  <HardwareRow label="System">
+                    <p className="text-sm font-semibold text-[#ffffff]">
+                      {[hardware.board_vendor, hardware.board_name].filter(Boolean).join(' ') || '—'}
+                    </p>
+                    {hardware.bios_version && (
+                      <p className="mt-0.5 text-xs text-[#8c8c8c]">BIOS {hardware.bios_version}</p>
+                    )}
+                  </HardwareRow>
+
+                  <HardwareRow label="Operating system">
+                    <p className="text-sm font-semibold text-[#ffffff]">{hardware.os_name || '—'}</p>
+                    {hardware.kernel && <p className="mt-0.5 font-mono text-xs text-[#8c8c8c]">{hardware.kernel}</p>}
+                  </HardwareRow>
+
+                  <HardwareRow label="Graphics">
+                    {hardware.gpus?.length ? (
+                      <ul className="space-y-1">
+                        {hardware.gpus.map((gpu) => (
+                          <li key={gpu} className="text-sm text-[#b3b3b3]">
+                            {gpu}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-[#8c8c8c]">None reported</p>
+                    )}
+                  </HardwareRow>
+
+                  <HardwareRow label="Storage">
+                    {hardware.disks?.length ? (
+                      <ul className="space-y-1">
+                        {hardware.disks.map((disk) => (
+                          <li key={`${disk.name}-${disk.model ?? ''}`} className="text-sm text-[#b3b3b3]">
+                            <span className="font-medium text-[#ffffff]">{disk.model || disk.name}</span>
+                            <span className="mt-0.5 block font-mono text-xs text-[#8c8c8c]">
+                              {[formatBytes(disk.size_bytes), disk.kind || null, disk.model && disk.name ? disk.name : null]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-[#8c8c8c]">None reported</p>
+                    )}
+                  </HardwareRow>
+
+                  <HardwareRow label="Network adapters">
+                    {hardware.nics?.length ? (
+                      <ul className="space-y-1">
+                        {hardware.nics.map((nic) => (
+                          <li key={nic.name} className="text-sm text-[#b3b3b3]">
+                            <span className="font-medium text-[#ffffff]">{nic.name}</span>
+                            <span className="mt-0.5 block font-mono text-xs text-[#8c8c8c]">
+                              {[formatLinkSpeed(nic.speed_mbps), nic.mac || null, nic.state || null]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-[#8c8c8c]">None reported</p>
+                    )}
+                  </HardwareRow>
+                </dl>
+              ) : null}
+            </div>
+          </div>
+        </div>
       </Card>
 
       {/* Quick stats strip */}
-      <section aria-label="Quick stats" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Quick stats" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <QuickStat
           to="/containers"
-          icon={Boxes}
           label="Running containers"
           value={containers ? String(running.length) : '—'}
-          hint={containers ? `Docker ${dockerRunning} · Podman ${podmanRunning}` : 'Loading…'}
+          hint={containers ? `Docker ${dockerRunning} · Podman ${podmanRunning}` : 'Loading'}
         />
         <QuickStat
           to="/updates"
-          icon={RefreshCw}
           label="Pending updates"
           value={updates ? String(pendingUpdates) : '—'}
           hint={
             updates
               ? pendingUpdates > 0
-                ? `Container images behind${hostPending > 0 ? ` · ${hostPending} host pkgs` : ''}`
+                ? `${hostPending > 0 ? `${hostPending} host pkgs pending` : 'Container images behind'}`
                 : hostPending > 0
-                  ? `Containers current · ${hostPending} host pkgs`
-                  : 'Everything up to date'
-              : 'Loading…'
+                  ? `${hostPending} host pkgs pending`
+                  : 'All up to date'
+              : 'Loading'
           }
         />
         <QuickStat
           to="/alerts"
-          icon={BellRing}
           label="Active alerts"
           value={String(activeAlerts)}
           hint={
@@ -662,15 +651,14 @@ export function OverviewPage() {
         />
         <QuickStat
           to="/tailscale"
-          icon={ShieldCheck}
           label="Tailnet peers"
           value={tailscale?.backend_state === 'Running' ? `${onlinePeers}/${totalPeers}` : '—'}
           hint={
             tailscale?.backend_state === 'Running'
-              ? `${onlinePeers} online of ${totalPeers} peers`
+              ? `${onlinePeers} online of ${totalPeers}`
               : notInstalled
-                ? 'Tailscale not installed'
-                : 'Tailscale not connected'
+                ? 'Not installed'
+                : 'Not connected'
           }
         />
       </section>
@@ -681,21 +669,11 @@ export function OverviewPage() {
           title="Resource history"
           actions={
             <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
-                {RANGES.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRange(r)}
-                    className={classNames(
-                      'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                      range === r ? 'bg-white/[0.1] text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200',
-                    )}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
+              <Tabs<HistoryRange>
+                tabs={RANGES.map((r) => ({ id: r, label: r }))}
+                active={range}
+                onChange={setRange}
+              />
               <IconButton
                 label="Refresh history"
                 icon={RefreshCw}
@@ -712,24 +690,24 @@ export function OverviewPage() {
           </Notice>
         )}
 
-        <div className="mt-5 grid gap-6 xl:grid-cols-2">
-          <div className="min-w-0 rounded-xl border border-white/[0.06] bg-black/20 p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-xs font-medium tracking-normal text-zinc-400">CPU &amp; Memory</h3>
-              <span className="font-mono text-[10px] text-zinc-600">{points.length} points</span>
+        <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div className="min-w-0 rounded-lg border border-white/[0.08] bg-[#0a0a0a] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#ffffff]">CPU &amp; Memory</h3>
+              <span className="mono text-xs text-[#8c8c8c]">{points.length} samples</span>
             </div>
             {historyLoading && points.length === 0 ? (
-              <Skeleton className="h-[220px] w-full" />
+              <Skeleton className="h-[280px] w-full" />
             ) : (
               <LineChart
                 series={[
-                  { name: 'CPU %', color: '#5b72f5', values: cpuSeries },
-                  { name: 'Memory %', color: '#8b95a5', values: memSeries },
+                  { name: 'CPU', color: '#2563eb', values: cpuSeries },
+                  { name: 'Memory', color: '#8c8c8c', values: memSeries },
                 ]}
                 timestamps={timestamps}
                 yMin={0}
                 yMax={100}
-                height={220}
+                height={280}
                 formatValue={(v) => `${v.toFixed(1)}%`}
                 formatTick={(v) => `${v.toFixed(0)}%`}
                 formatTime={formatChartTime}
@@ -738,23 +716,23 @@ export function OverviewPage() {
             )}
           </div>
 
-          <div className="min-w-0 rounded-xl border border-white/[0.06] bg-black/20 p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-xs font-medium tracking-normal text-zinc-400">Network throughput</h3>
-              <span className="font-mono text-[10px] text-zinc-600">RX / TX per second</span>
+          <div className="min-w-0 rounded-lg border border-white/[0.08] bg-[#0a0a0a] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#ffffff]">Network</h3>
+              <span className="mono text-xs text-[#8c8c8c]">RX / TX</span>
             </div>
             {historyLoading && points.length === 0 ? (
-              <Skeleton className="h-[220px] w-full" />
+              <Skeleton className="h-[280px] w-full" />
             ) : (
               <LineChart
                 series={[
-                  { name: 'RX', color: '#5b72f5', values: rxSeries },
-                  { name: 'TX', color: '#8b95a5', values: txSeries },
+                  { name: 'RX', color: '#2563eb', values: rxSeries },
+                  { name: 'TX', color: '#8c8c8c', values: txSeries },
                 ]}
                 timestamps={timestamps}
                 yMin={0}
                 yMax="auto"
-                height={220}
+                height={280}
                 formatValue={(v) => formatRate(v)}
                 formatTick={(v) => formatBytes(v, 0) + '/s'}
                 formatTime={formatChartTime}
@@ -793,10 +771,10 @@ export function OverviewPage() {
                   type="button"
                   onClick={() => setBookmarkCategory(cat)}
                   className={classNames(
-                    'rounded-full border px-3 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                    'rounded-lg border px-3 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     activeCategory === cat
-                      ? 'border-white/[0.15] bg-[#191a1d] text-[#f1f3f7]'
-                      : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200',
+                      ? 'border-white/[0.14] bg-[#1a1a1a] text-[#ffffff]'
+                      : 'border-white/[0.08] bg-transparent text-[#8c8c8c] hover:border-white/[0.14] hover:text-[#ffffff]',
                   )}
                 >
                   {cat}
@@ -845,55 +823,43 @@ export function OverviewPage() {
                         className="flex min-w-0 items-start gap-3 after:absolute after:inset-0 after:rounded-xl after:content-['']"
                         title={`Open ${bm.name}`}
                       >
-                        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] text-zinc-300">
+                        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#1a1a1a] text-[#b3b3b3]">
                           <BookmarkIconView icon={bm.icon} />
                         </div>
                         <div className="min-w-0 flex-1 pr-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold text-zinc-100 group-hover:text-white">
+                            <span className="truncate text-sm font-semibold text-[#ffffff] group-hover:text-white">
                               {bm.name}
                             </span>
-                            <ExternalLink className="size-3 shrink-0 text-zinc-600 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100" />
+                            <ExternalLink className="size-3.5 shrink-0 text-[#8c8c8c] opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100" />
                           </div>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={bm.url}>
+                          <p className="mt-0.5 truncate font-mono text-xs text-[#8c8c8c]" title={bm.url}>
                             {bm.url.replace(/^https?:\/\//, '')}
                           </p>
                         </div>
                       </a>
 
-                      <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
-                        <span className="flex items-center gap-1.5">
-                          <StatusDot status={isUp ? 'up' : isDown ? 'down' : 'unknown'} />
-                          <span
-                            className={classNames(
-                              'font-medium capitalize',
-                              isUp ? 'text-emerald-300' : isDown ? 'text-rose-300' : 'text-zinc-500',
-                            )}
-                          >
-                            {bm.status === 'up' ? 'Online' : bm.status === 'down' ? 'Offline' : 'Unknown'}
-                          </span>
-                        </span>
+                      <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+                        <StatusDot
+                          status={isUp ? 'up' : isDown ? 'down' : 'unknown'}
+                          label={isUp ? 'Online' : isDown ? 'Offline' : 'Unknown'}
+                        />
                         {bm.check_enabled ? (
-                          <span className="font-mono text-zinc-500 tnum">
+                          <span className="mono text-[#8c8c8c]">
                             {bm.latency_ms !== null && bm.latency_ms !== undefined ? `${bm.latency_ms} ms` : '—'}
                           </span>
                         ) : (
-                          <span className="text-zinc-600">checks off</span>
+                          <span className="text-[#8c8c8c]">Checks off</span>
                         )}
                       </div>
 
                       <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="truncate rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                          <span className="truncate rounded-md border border-white/[0.08] bg-[#0a0a0a] px-1.5 py-0.5 text-[11px] font-medium text-[#b3b3b3]">
                             {bm.category || 'General'}
                           </span>
                           <span
-                            className={classNames(
-                              'truncate font-mono text-[10px] tnum',
-                              bm.uptime_24h !== null && bm.uptime_24h !== undefined
-                                ? 'text-zinc-500'
-                                : 'text-zinc-600',
-                            )}
+                            className="mono truncate text-[11px] text-[#8c8c8c]"
                             title="24 hour uptime"
                           >
                             {formatUptimePct(bm.uptime_24h)} 24h
@@ -927,14 +893,8 @@ export function OverviewPage() {
         </Card>
       </section>
 
-      <footer className="flex flex-wrap items-center justify-between gap-2 pb-2 text-[11px] text-zinc-600">
-        <span>
-          DSD — Dank Server Dashboard <span className="font-mono">v{APP_VERSION}</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <Activity className="size-3" />
-          Telemetry refreshes every 2s over WebSocket
-        </span>
+      <footer className="pb-2 text-[11px] text-[#8c8c8c]">
+        DSD, v{APP_VERSION}
       </footer>
 
       {bookmarkModalOpen && (
@@ -968,7 +928,7 @@ function formatLinkSpeed(mbps: number | null | undefined): string | null {
 function HardwareRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs text-zinc-500">{label}</dt>
+      <dt className="text-xs text-[#8c8c8c]">{label}</dt>
       <dd className="mt-1 min-w-0">{children}</dd>
     </div>
   );
@@ -976,13 +936,11 @@ function HardwareRow({ label, children }: { label: string; children: ReactNode }
 
 function QuickStat({
   to,
-  icon: Icon,
   label,
   value,
   hint,
 }: {
   to: string;
-  icon: typeof Boxes;
   label: string;
   value: string;
   hint: string;
@@ -990,17 +948,14 @@ function QuickStat({
   return (
     <Link
       to={to}
-      className="card card-hover group flex items-center gap-3 px-4 py-3"
+      className="card card-hover group flex flex-col gap-2 p-4"
     >
-      <Icon className="size-4 shrink-0 text-neutral-400" />
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium text-neutral-400">{label}</p>
-        <div className="mt-0.5 flex items-baseline gap-2">
-          <span className="mono text-lg font-medium leading-none text-[#f1f3f7] tnum">{value}</span>
-          <span className="truncate text-[11px] text-neutral-500">{hint}</span>
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-[#8c8c8c]">{label}</p>
+        <ArrowRight className="size-4 shrink-0 text-[#8c8c8c] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-[#ffffff]" />
       </div>
-      <ArrowRight className="size-3.5 shrink-0 text-neutral-600 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-neutral-300" />
+      <span className="mono text-2xl font-semibold leading-none text-[#ffffff]">{value}</span>
+      <p className="truncate text-xs text-[#8c8c8c]">{hint}</p>
     </Link>
   );
 }

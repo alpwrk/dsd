@@ -280,15 +280,10 @@ export function TailscalePage() {
 
   const installLogPanel = showInstallLog ? (
     <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.02] px-4 py-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full bg-rose-400/80" />
-            <span className="size-2.5 rounded-full bg-amber-400/80" />
-            <span className="size-2.5 rounded-full bg-emerald-400/80" />
-          </div>
-          <Terminal className="size-4 text-zinc-500" />
-          <span className="text-xs font-semibold text-zinc-200">Installer output</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0a0a0a] px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Terminal className="size-4 text-[#8c8c8c]" />
+          <span className="text-xs font-medium text-[#ffffff]">Installer output</span>
           {installStatus === 'starting' && (
             <Badge tone="amber" dot>
               Starting…
@@ -321,10 +316,10 @@ export function TailscalePage() {
       </div>
       <div
         ref={installLogRef}
-        className="h-72 overflow-auto bg-[#05070a] px-4 py-3 font-mono text-[11.5px] leading-[1.6]"
+        className="h-72 overflow-auto bg-[#000000] px-4 py-3 font-mono text-xs leading-relaxed"
       >
         {installLogs.length === 0 ? (
-          <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-500">
+          <div className="flex h-full items-center justify-center gap-2 text-xs text-[#8c8c8c]">
             <Spinner /> Waiting for installer output…
           </div>
         ) : (
@@ -339,7 +334,7 @@ export function TailscalePage() {
                     ? 'text-amber-200/90'
                     : /\bcomplete|success|installed\b/i.test(line)
                       ? 'text-emerald-300/90'
-                      : 'text-zinc-300',
+                      : 'text-[#d4d4d4]',
               )}
             >
               {line}
@@ -348,7 +343,7 @@ export function TailscalePage() {
         )}
       </div>
       {installStatus === 'done-success' && !installed && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] bg-white/[0.02] px-4 py-2.5 text-xs text-zinc-400">
+        <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] bg-white/[0.02] px-4 py-2.5 text-xs text-[#b3b3b3]">
           <Spinner className="size-3.5" />
           Installation finished — refreshing Tailscale status…
           <Button size="xs" variant="ghost" icon={RefreshCw} onClick={() => void refreshTailscale(true)}>
@@ -396,10 +391,10 @@ export function TailscalePage() {
 
       {tailscaleLoading && !tailscale ? (
         <div className="space-y-4">
-          <Skeleton className="h-16 w-full rounded-2xl" />
+          <Skeleton className="h-16 w-full rounded-xl" />
           <div className="grid gap-4 lg:grid-cols-2">
-            <Skeleton className="h-80 rounded-2xl" />
-            <Skeleton className="h-80 rounded-2xl" />
+            <Skeleton className="h-80 rounded-xl" />
+            <Skeleton className="h-80 rounded-xl" />
           </div>
         </div>
       ) : !tailscale ? (
@@ -421,7 +416,7 @@ export function TailscalePage() {
             <StepChip n={2} label="Sign in to tailnet" done={step2Done} active={installed && !connected} />
             <StepConnector done={step2Done} />
             <StepChip n={3} label="HTTPS Serve & Peers" done={step3Done} active={step3Active} />
-            <span className="ml-auto hidden font-mono text-[11px] text-zinc-600 sm:inline">
+            <span className="ml-auto hidden font-mono text-[11px] text-[#8c8c8c] sm:inline">
               {tailscale.daemon_running ? 'tailscaled running' : 'tailscaled stopped'}
             </span>
           </Card>
@@ -433,10 +428,10 @@ export function TailscalePage() {
                 <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
                   <div>
                     <div className="flex items-start gap-4">
-                      <Download className="size-6 shrink-0 text-neutral-300" />
+                      <Download className="size-6 shrink-0 text-[#d4d4d4]" />
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-lg font-medium text-white">Step 1 · Install Tailscale</h2>
+                          <h2 className="text-lg font-semibold text-white">Step 1 · Install Tailscale</h2>
                           <Badge tone="amber" dot>
                             Not installed
                           </Badge>
@@ -446,8 +441,8 @@ export function TailscalePage() {
 
                   </div>
 
-                  <div className="flex flex-col justify-center gap-3 rounded-2xl border border-white/[0.07] bg-black/25 p-5">
-                    <p className="text-xs font-medium text-zinc-500">Ready to install?</p>
+                  <div className="flex flex-col justify-center gap-3 rounded-xl border border-white/[0.07] bg-[#0a0a0a] p-5">
+                    <p className="text-xs font-medium text-[#8c8c8c]">Ready to install?</p>
                     <Button
                       variant="primary"
                       icon={Download}
@@ -473,10 +468,10 @@ export function TailscalePage() {
               <div className="grid gap-4 lg:grid-cols-2">
                 <Card className="p-5">
                   <div className="flex items-start gap-3.5">
-                    <KeyRound className="size-5 shrink-0 text-neutral-300" />
+                    <KeyRound className="size-5 shrink-0 text-[#d4d4d4]" />
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-base font-medium text-white">Step 2 · Connect this server</h2>
+                        <h2 className="text-base font-semibold text-white">Step 2 · Connect this server</h2>
                         <Badge tone="amber" dot>
                           {state === 'NeedsLogin' ? 'Needs login' : 'Stopped'}
                         </Badge>
@@ -504,7 +499,7 @@ export function TailscalePage() {
                         <button
                           type="button"
                           onClick={() => setShowAuthKey((v) => !v)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:text-zinc-200"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#8c8c8c] hover:text-[#ffffff]"
                           aria-label={showAuthKey ? 'Hide auth key' : 'Show auth key'}
                         >
                           {showAuthKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -529,7 +524,7 @@ export function TailscalePage() {
 
                     <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
                       <div>
-                        <p className="text-sm font-medium text-zinc-200">Accept subnet routes</p>
+                        <p className="text-sm font-semibold text-[#ffffff]">Accept subnet routes</p>
                       </div>
                       <Toggle checked={acceptRoutes} onChange={setAcceptRoutes} label="Accept routes" disabled={loginBusy} />
                     </div>
@@ -553,20 +548,20 @@ export function TailscalePage() {
                 {/* Login link / approval card */}
                 <Card className="flex flex-col p-5">
                   <div className="flex items-start gap-3.5">
-                    <Globe className="size-5 shrink-0 text-neutral-300" />
+                    <Globe className="size-5 shrink-0 text-[#d4d4d4]" />
                     <div>
-                      <h2 className="text-base font-medium text-white">Browser approval</h2>
+                      <h2 className="text-base font-semibold text-white">Browser approval</h2>
                     </div>
                   </div>
 
                   <div className="mt-5 flex flex-1 flex-col justify-center">
                     {authUrl ? (
-                      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                        <div className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+                      <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[#d4d4d4]">
                           <ExternalLink className="size-3.5" />
                           Sign-in link ready
                         </div>
-                        <p className="mt-2 break-all rounded-lg border border-white/10 bg-black/40 px-3 py-2 font-mono text-[11px] leading-relaxed text-zinc-300">
+                        <p className="mt-2 break-all rounded-lg border border-white/10 bg-[#000000] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#d4d4d4]">
                           {authUrl}
                         </p>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -581,7 +576,7 @@ export function TailscalePage() {
                           </a>
                           <CopyButton text={authUrl} label="Copy link" variant="secondary" />
                         </div>
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#b3b3b3]">
                           <span className="inline-flex items-center gap-1.5">
                             <Spinner className="size-3.5" />
                             Waiting for approval — polling automatically…
@@ -592,9 +587,9 @@ export function TailscalePage() {
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-8 text-center">
-                        <Link2 className="mx-auto mb-3 size-5 text-neutral-500" />
-                        <p className="text-sm font-medium text-zinc-300">No sign-in link yet</p>
+                      <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-8 text-center">
+                        <Link2 className="mx-auto mb-3 size-5 text-[#8c8c8c]" />
+                        <p className="text-sm font-medium text-[#d4d4d4]">No sign-in link yet</p>
                       </div>
                     )}
 
@@ -625,10 +620,10 @@ export function TailscalePage() {
                   <div className="relative">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <TailscaleIcon className="size-5 shrink-0 text-neutral-300" />
+                        <TailscaleIcon className="size-5 shrink-0 text-[#d4d4d4]" />
                         <div>
-                          <p className="text-xs font-medium tracking-normal text-zinc-500">This node</p>
-                          <h2 className="text-lg font-medium text-white">
+                          <p className="text-xs font-medium text-[#8c8c8c]">This node</p>
+                          <h2 className="text-lg font-semibold text-white">
                             {tailscale.self_node?.hostname || snapshot?.hostname || 'homelab'}
                           </h2>
                         </div>
@@ -640,10 +635,10 @@ export function TailscalePage() {
 
                     {tailscale.self_node ? (
                       <div className="mt-5 space-y-3">
-                        <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-                          <p className="text-xs font-medium tracking-normal text-zinc-600">MagicDNS name</p>
+                        <div className="rounded-xl border border-white/[0.07] bg-[#0a0a0a] px-3.5 py-3">
+                          <p className="text-xs font-medium text-[#8c8c8c]">MagicDNS name</p>
                           <div className="mt-1 flex items-center justify-between gap-2">
-                            <span className="truncate font-mono text-sm text-zinc-100" title={tailscale.self_node.dns_name}>
+                            <span className="truncate font-mono text-sm text-[#ffffff]" title={tailscale.self_node.dns_name}>
                               {tailscale.self_node.dns_name || '—'}
                             </span>
                             {tailscale.self_node.dns_name && (
@@ -652,17 +647,17 @@ export function TailscalePage() {
                           </div>
                         </div>
 
-                        <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-                          <p className="text-xs font-medium tracking-normal text-zinc-600">
+                        <div className="rounded-xl border border-white/[0.07] bg-[#0a0a0a] px-3.5 py-3">
+                          <p className="text-xs font-medium text-[#8c8c8c]">
                             Tailscale IP{tailscale.self_node.ips.length === 1 ? '' : 's'}
                           </p>
                           <div className="mt-1.5 space-y-1.5">
                             {(tailscale.self_node.ips ?? []).length === 0 ? (
-                              <span className="font-mono text-xs text-zinc-500">—</span>
+                              <span className="font-mono text-xs text-[#8c8c8c]">—</span>
                             ) : (
                               tailscale.self_node.ips.map((ip) => (
                                 <div key={ip} className="flex items-center justify-between gap-2">
-                                  <span className="font-mono text-sm text-zinc-200">{ip}</span>
+                                  <span className="font-mono text-sm text-[#ffffff]">{ip}</span>
                                   <CopyButton text={ip} size="xs" variant="ghost" />
                                 </div>
                               ))
@@ -670,7 +665,7 @@ export function TailscalePage() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#8c8c8c]">
                           <Badge tone="zinc">OS · {tailscale.self_node.os || 'linux'}</Badge>
                           <Badge tone={tailscale.self_node.online ? 'emerald' : 'zinc'} dot>
                             {tailscale.self_node.online ? 'Online' : 'Offline'}
@@ -679,7 +674,7 @@ export function TailscalePage() {
                         </div>
                       </div>
                     ) : (
-                      <p className="mt-5 text-sm text-zinc-500">Loading node details</p>
+                      <p className="mt-5 text-sm text-[#8c8c8c]">Loading node details</p>
                     )}
                   </div>
                 </Card>
@@ -688,9 +683,9 @@ export function TailscalePage() {
                 <Card className="flex flex-col p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3.5">
-                      <ShieldCheck className="size-5 shrink-0 text-neutral-300" />
+                      <ShieldCheck className="size-5 shrink-0 text-[#d4d4d4]" />
                       <div>
-                        <h2 className="text-base font-medium text-white">HTTPS serve</h2>
+                        <h2 className="text-base font-semibold text-white">HTTPS serve</h2>
                       </div>
                     </div>
                     <Toggle
@@ -709,7 +704,7 @@ export function TailscalePage() {
                         </label>
                         <input
                           id="ts-serve-port"
-                          className="input mono h-9"
+                          className="input mono h-8"
                           inputMode="numeric"
                           value={servePort}
                           onChange={(e) => {
@@ -742,13 +737,13 @@ export function TailscalePage() {
 
                     {tailscale.serve_enabled ? (
                       <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
-                        <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[#ffffff]">
                           <Check className="size-3.5" />
                           HTTPS serve is active
                         </div>
                         {tailscale.serve_url ? (
                           <>
-                            <p className="mt-2 break-all font-mono text-sm text-zinc-100">{tailscale.serve_url}</p>
+                            <p className="mt-2 break-all font-mono text-sm text-[#ffffff]">{tailscale.serve_url}</p>
                             <div className="mt-2.5 flex flex-wrap items-center gap-2">
                               <a
                                 href={tailscale.serve_url}
@@ -763,16 +758,16 @@ export function TailscalePage() {
                             </div>
                           </>
                         ) : (
-                          <p className="mt-1.5 text-xs text-zinc-400">Waiting for the MagicDNS URL</p>
+                          <p className="mt-1.5 text-xs text-[#b3b3b3]">Waiting for the MagicDNS URL</p>
                         )}
                       </div>
                     ) : (
-                      <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-4 text-xs text-zinc-500">
+                      <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-4 text-xs text-[#8c8c8c]">
                         Off — publishes DSD at{' '}
-                        <span className="font-mono text-zinc-400">
+                        <span className="font-mono text-[#b3b3b3]">
                           https://{tailscale.self_node?.dns_name || 'this-node.tailnet.ts.net'}
                         </span>{' '}
-                        on port <span className="font-mono text-zinc-300">{servePort || '8440'}</span>
+                        on port <span className="font-mono text-[#d4d4d4]">{servePort || '8440'}</span>
                       </div>
                     )}
                   </div>
@@ -783,18 +778,18 @@ export function TailscalePage() {
               <Card className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-[#ffffff]">
                       Tailnet peers
-                      <Badge tone={onlinePeers > 0 ? 'emerald' : 'zinc'} dot>
+                      <Badge tone={onlinePeers > 0 ? 'emerald' : 'zinc'}>
                         {onlinePeers} online
                       </Badge>
                       <Badge tone="zinc">{peers.length} total</Badge>
                     </h2>
                   </div>
                   <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
                     <input
-                      className="input h-9 pl-8 text-xs"
+                      className="input h-8 pl-8 text-xs"
                       placeholder="Filter"
                       value={peerQuery}
                       onChange={(e) => setPeerQuery(e.target.value)}
@@ -810,7 +805,7 @@ export function TailscalePage() {
                     title="No other devices in your tailnet yet"
                   />
                 ) : filteredPeers.length === 0 ? (
-                  <p className="mt-4 rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-zinc-500">
+                  <p className="mt-4 rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-[#8c8c8c]">
                     No peers match “{peerQuery}”.
                   </p>
                 ) : (
@@ -819,7 +814,7 @@ export function TailscalePage() {
                     <div className="mt-4 hidden overflow-x-auto rounded-xl border border-white/[0.07] md:block">
                       <table className="w-full min-w-[820px] text-left text-sm">
                         <thead>
-                          <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                          <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                             <th className="px-4 py-2.5 font-semibold">Device</th>
                             <th className="px-3 py-2.5 font-semibold">OS</th>
                             <th className="px-3 py-2.5 font-semibold">Tailscale IPs</th>
@@ -843,10 +838,10 @@ export function TailscalePage() {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-sm font-semibold text-zinc-100">{p.hostname}</span>
+                                <span className="truncate text-sm font-semibold text-[#ffffff]">{p.hostname}</span>
                                 {p.exit_node && <Badge tone="violet">Exit node</Badge>}
                               </div>
-                              <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">{p.dns_name}</p>
+                              <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]">{p.dns_name}</p>
                             </div>
                             <PeerStatus peer={p} />
                           </div>
@@ -858,7 +853,7 @@ export function TailscalePage() {
                             {(p.ips ?? []).map((ip) => (
                               <span
                                 key={ip}
-                                className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+                                className="rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]"
                               >
                                 {ip}
                               </span>
@@ -884,20 +879,20 @@ function StepChip({ n, label, done, active }: { n: number; label: string; done: 
       className={classNames(
         'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
         done
-          ? 'border-white/15 bg-white/[0.06] text-zinc-100'
+          ? 'border-white/15 bg-white/[0.06] text-[#ffffff]'
           : active
-            ? 'border-[#5b72f5]/35 bg-[#5b72f5]/10 text-[#c3ccff]'
-            : 'border-white/10 bg-white/[0.02] text-zinc-500',
+            ? 'border-[#2563eb]/35 bg-[#2563eb]/10 text-[#93c5fd]'
+            : 'border-white/10 bg-white/[0.02] text-[#8c8c8c]',
       )}
     >
       <span
         className={classNames(
-          'flex size-5 items-center justify-center rounded-full text-[10px] font-semibold',
+          'flex size-5 items-center justify-center rounded-full text-[11px] font-medium',
           done
-            ? 'bg-white/[0.12] text-zinc-100'
+            ? 'bg-white/[0.12] text-[#ffffff]'
             : active
-              ? 'bg-[#5b72f5]/25 text-[#dbe2ff]'
-              : 'bg-white/[0.06] text-zinc-500',
+              ? 'bg-[#2563eb]/25 text-[#93c5fd]'
+              : 'bg-white/[0.06] text-[#8c8c8c]',
         )}
       >
         {done ? <Check className="size-3" /> : n}
@@ -954,10 +949,10 @@ function PeerRow({ peer }: { peer: TailscalePeer }) {
     <tr className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
       <td className="max-w-[260px] px-4 py-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="truncate font-medium text-zinc-100">{peer.hostname}</span>
+          <span className="truncate font-semibold text-[#ffffff]">{peer.hostname}</span>
           {peer.exit_node && <Badge tone="violet">Exit node</Badge>}
         </div>
-        <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={peer.dns_name}>
+        <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]" title={peer.dns_name}>
           {peer.dns_name || '—'}
         </p>
       </td>
@@ -967,19 +962,19 @@ function PeerRow({ peer }: { peer: TailscalePeer }) {
       <td className="max-w-[220px] px-3 py-3 align-top">
         <div className="flex flex-wrap gap-1" title={ips.join('\n')}>
           {ips.length === 0 ? (
-            <span className="text-xs text-zinc-600">—</span>
+            <span className="text-xs text-[#8c8c8c]">—</span>
           ) : (
             ips.slice(0, 2).map((ip) => (
               <span
                 key={ip}
-                className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+                className="rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]"
               >
                 {ip}
               </span>
             ))
           )}
           {ips.length > 2 && (
-            <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+            <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
               +{ips.length - 2}
             </span>
           )}
@@ -991,7 +986,7 @@ function PeerRow({ peer }: { peer: TailscalePeer }) {
       <td className="px-3 py-3 align-top">
         <ConnectionBadge peer={peer} />
       </td>
-      <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-zinc-500">
+      <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-[#8c8c8c]">
         {peer.online ? 'Now' : formatRelative(peer.last_seen)}
       </td>
     </tr>

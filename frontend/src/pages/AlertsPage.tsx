@@ -234,6 +234,7 @@ export function AlertsPage() {
         </Notice>
       )}
 
+      <div key={tab} className="animate-panel-in">
       {tab === 'events' && (
         <EventsTab
           events={mergedEvents}
@@ -263,6 +264,7 @@ export function AlertsPage() {
       )}
 
       {tab === 'bookmarks' && <BookmarksTab canOperate={canOperate} />}
+      </div>
     </div>
   );
 }
@@ -331,7 +333,7 @@ function EventsTab({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
+        <div className="inline-flex rounded-lg border border-white/10 bg-[#000000] p-0.5">
           {(
             [
               { id: 'all', label: 'All', count: stats.total },
@@ -345,18 +347,18 @@ function EventsTab({
               onClick={() => setFilter(opt.id)}
               className={classNames(
                 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                filter === opt.id ? 'bg-white/[0.1] text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200',
+                filter === opt.id ? 'bg-white/[0.1] text-white shadow-sm' : 'text-[#b3b3b3] hover:text-[#ffffff]',
               )}
             >
               {opt.label}
-              <span className="rounded-full bg-white/[0.07] px-1.5 text-[10px] leading-4 text-zinc-400 tnum">{opt.count}</span>
+              <span className="rounded-full bg-white/[0.07] px-1.5 text-[11px] leading-4 text-[#b3b3b3] tnum">{opt.count}</span>
             </button>
           ))}
         </div>
 
         {liveEvents.length > 0 && (
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500">
-            <Zap className="size-3.5 text-neutral-500" />
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-[#8c8c8c]">
+            <Zap className="size-3.5 text-[#8c8c8c]" />
             Live telemetry: {liveEvents.length} alert event{liveEvents.length === 1 ? '' : 's'} received this session
           </span>
         )}
@@ -379,7 +381,7 @@ function EventsTab({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[940px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                     <th className="px-4 py-2.5 font-semibold">Severity</th>
                     <th className="px-3 py-2.5 font-semibold">Event</th>
                     <th className="px-3 py-2.5 font-semibold">Condition</th>
@@ -428,27 +430,27 @@ function EventRow({ event }: { event: AlertEvent }) {
   return (
     <tr className={classNames('transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]', active && level === 'critical' && 'bg-rose-500/[0.035]')}>
       <td className="px-4 py-3 align-top">
-        <Badge tone={tone} dot>
+        <Badge tone={tone}>
           {severityLabel(event.severity)}
         </Badge>
       </td>
       <td className="max-w-[360px] px-3 py-3 align-top">
-        <p className="font-medium text-zinc-100">{eventMessage(event)}</p>
-        <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+        <p className="font-medium text-[#ffffff]">{eventMessage(event)}</p>
+        <p className="mt-0.5 font-mono text-[11px] text-[#8c8c8c]">
           {event.rule_name ?? event.name ?? event.metric ?? 'Alert'}
           {event.rule_id !== undefined ? ` · rule #${event.rule_id}` : ''}
         </p>
       </td>
       <td className="max-w-[240px] px-3 py-3 align-top">
         {condition ? (
-          <span className="inline-block break-words rounded-md border border-white/10 bg-black/30 px-2 py-0.5 font-mono text-[10.5px] text-zinc-300">
+          <span className="inline-block break-words rounded-md border border-white/10 bg-[#000000] px-2 py-0.5 font-mono text-[11px] text-[#d4d4d4]">
             {condition}
           </span>
         ) : (
-          <span className="text-xs text-zinc-600">—</span>
+          <span className="text-xs text-[#8c8c8c]">—</span>
         )}
       </td>
-      <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-zinc-400" title={time ? formatDateTime(time) : undefined}>
+      <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-[#b3b3b3]" title={time ? formatDateTime(time) : undefined}>
         {time ? formatRelative(time) : '—'}
       </td>
       <td className="whitespace-nowrap px-3 py-3 align-top">
@@ -462,7 +464,7 @@ function EventRow({ event }: { event: AlertEvent }) {
           </Badge>
         )}
         {!active && event.resolved_at && (
-          <p className="mt-1 text-[10px] text-zinc-600" title={formatDateTime(event.resolved_at)}>
+          <p className="mt-1 text-[11px] text-[#8c8c8c]" title={formatDateTime(event.resolved_at)}>
             cleared {formatRelative(event.resolved_at)}
           </p>
         )}
@@ -485,10 +487,10 @@ function EventCard({ event }: { event: AlertEvent }) {
       )}
     >
       <div className="flex items-start gap-3">
-        <Icon className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+        <Icon className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={tone} dot>
+            <Badge tone={tone}>
               {severityLabel(event.severity)}
             </Badge>
             {active ? (
@@ -501,31 +503,31 @@ function EventCard({ event }: { event: AlertEvent }) {
               </Badge>
             )}
           </div>
-          <p className="mt-2 break-words text-sm font-medium text-zinc-100">{eventMessage(event)}</p>
-          <p className="mt-1 break-all font-mono text-[11px] text-zinc-500">
+          <p className="mt-2 break-words text-sm font-semibold text-[#ffffff]">{eventMessage(event)}</p>
+          <p className="mt-1 break-all font-mono text-[11px] text-[#8c8c8c]">
             {event.rule_name ?? event.name ?? event.metric ?? 'Alert'}
             {event.rule_id !== undefined ? ` · rule #${event.rule_id}` : ''}
           </p>
           {(event.value !== undefined || event.threshold !== undefined || event.metric) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {event.metric && (
-                <span className="rounded-md border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className="rounded-md border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]">
                   {event.metric}
                 </span>
               )}
               {event.value !== undefined && (
-                <span className="rounded-md border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className="rounded-md border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]">
                   value {event.value}
                 </span>
               )}
               {event.threshold !== undefined && (
-                <span className="rounded-md border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className="rounded-md border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]">
                   limit {event.threshold}
                 </span>
               )}
             </div>
           )}
-          <p className="mt-2 text-[11px] text-zinc-500" title={time ? formatDateTime(time) : undefined}>
+          <p className="mt-2 text-[11px] text-[#8c8c8c]" title={time ? formatDateTime(time) : undefined}>
             {time ? `Triggered ${formatRelative(time)}` : 'Trigger time unknown'}
             {!active && event.resolved_at ? ` · cleared ${formatRelative(event.resolved_at)}` : ''}
           </p>
@@ -548,10 +550,10 @@ function StatCard({
 }) {
   return (
     <Card className="flex items-center gap-3 p-4">
-      <Icon className="size-5 shrink-0 text-neutral-400" />
+      <Icon className="size-5 shrink-0 text-[#b3b3b3]" />
       <div className="min-w-0">
-        <p className="text-xs font-medium text-zinc-500">{label}</p>
-        <p className="mt-0.5 flex items-center gap-2 text-xl font-medium text-white tnum">
+        <p className="text-xs font-medium text-[#8c8c8c]">{label}</p>
+        <p className="mt-0.5 flex items-center gap-2 text-xl font-semibold text-white tnum">
           {value}
           {pulse && value > 0 && <StatusDot status="down" className="ml-0.5" />}
         </p>
@@ -690,16 +692,16 @@ function RulesTab({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-3">
-                        <Gauge className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                        <Gauge className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-zinc-100">{ruleName(rule)}</p>
-                          <p className="mt-0.5 max-w-[260px] break-all rounded-md border border-white/10 bg-black/30 px-2 py-1 font-mono text-[11px] text-zinc-200">
+                          <p className="truncate text-sm font-semibold text-[#ffffff]">{ruleName(rule)}</p>
+                          <p className="mt-0.5 max-w-[260px] break-all rounded-md border border-white/10 bg-[#000000] px-2 py-1 font-mono text-[11px] text-[#ffffff]">
                             {ruleCondition(rule)}
                           </p>
                         </div>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        <Badge tone={tone} dot={enabled}>
+                        <Badge tone={tone}>
                           {severityLabel(rule.severity)}
                         </Badge>
                         <Badge tone={enabled ? 'emerald' : 'zinc'} dot>
@@ -709,9 +711,9 @@ function RulesTab({
                     </div>
 
                     <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#8c8c8c]">
                         <span className="inline-flex items-center gap-1.5">
-                          <Timer className="size-3.5 text-zinc-600" />
+                          <Timer className="size-3.5 text-[#8c8c8c]" />
                           for {formatDuration(rule.duration_secs)}
                         </span>
                         {rule.created_at && (
@@ -917,14 +919,14 @@ function RuleModal({ onClose, onCreated }: { onClose: () => void; onCreated: () 
 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
           <div>
-            <p className="text-sm font-medium text-zinc-200">Rule enabled</p>
+            <p className="text-sm font-semibold text-[#ffffff]">Rule enabled</p>
           </div>
           <Toggle checked={form.enabled} onChange={(v) => update('enabled', v)} label="Rule enabled" disabled={saving} />
         </div>
 
-        <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-          <p className="text-xs font-medium tracking-normal text-zinc-600">Condition preview</p>
-          <p className="mt-1 font-mono text-xs text-zinc-200">
+        <div className="rounded-xl border border-white/[0.07] bg-[#0a0a0a] px-3.5 py-3">
+          <p className="text-xs font-medium text-[#8c8c8c]">Condition preview</p>
+          <p className="mt-1 font-mono text-xs text-[#ffffff]">
             {form.metric.trim() || 'metric'} {form.operator} {form.threshold.trim() || '?'} for{' '}
             {formatDuration(Number(form.duration_secs) || 0)}
           </p>
@@ -1098,24 +1100,24 @@ function WebhooksTab({
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-3">
                         {kind === 'discord' ? (
-                          <Zap className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                          <Zap className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                         ) : kind === 'telegram' ? (
-                          <Bell className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                          <Bell className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                         ) : kind === 'ntfy' ? (
-                          <BellRing className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                          <BellRing className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                         ) : kind === 'gotify' ? (
-                          <Webhook className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                          <Webhook className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                         ) : (
-                          <Link2 className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                          <Link2 className="mt-0.5 size-4 shrink-0 text-[#b3b3b3]" />
                         )}
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="truncate text-sm font-semibold text-zinc-100">
+                            <p className="truncate text-sm font-semibold text-[#ffffff]">
                               {wh.name || meta.label}
                             </p>
                             <Badge tone={meta.tone}>{meta.label}</Badge>
                           </div>
-                          <p className="mt-1 break-all font-mono text-[11px] text-zinc-500" title={url || undefined}>
+                          <p className="mt-1 break-all font-mono text-[11px] text-[#8c8c8c]" title={url || undefined}>
                             {maskWebhookUrl(url)}
                           </p>
                         </div>
@@ -1128,7 +1130,7 @@ function WebhooksTab({
                     </div>
 
                     <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                      <span className="text-[11px] text-zinc-500">
+                      <span className="text-[11px] text-[#8c8c8c]">
                         {wh.created_at ? `Added ${formatRelative(wh.created_at)}` : `Channel #${wh.id}`}
                       </span>
                       <div className="flex items-center gap-1">
@@ -1294,8 +1296,8 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
                 className={classNames(
                   'rounded-xl border px-2.5 py-2 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   kind === k.value
-                    ? 'border-[#5b72f5]/40 bg-[#5b72f5]/[0.1] text-zinc-100 ring-1 ring-[#5b72f5]/15'
-                    : 'border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-100',
+                    ? 'border-[#2563eb]/40 bg-[#2563eb]/[0.1] text-[#ffffff] ring-1 ring-[#2563eb]/15'
+                    : 'border-white/[0.07] bg-white/[0.02] text-[#b3b3b3] hover:border-white/20 hover:text-[#ffffff]',
                 )}
               >
                 {k.label}
@@ -1394,19 +1396,19 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
           </Field>
         )}
 
-        <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-          <p className="flex items-center gap-1.5 text-xs font-medium tracking-normal text-zinc-600">
+        <div className="rounded-xl border border-white/[0.07] bg-[#0a0a0a] px-3.5 py-3">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-[#8c8c8c]">
             <Link2 className="size-3" />
             Delivery URL preview
           </p>
-          <p className="mt-1.5 break-all font-mono text-[11px] leading-relaxed text-zinc-300">
-            {composedUrl || <span className="text-zinc-600">Complete the fields above</span>}
+          <p className="mt-1.5 break-all font-mono text-[11px] leading-relaxed text-[#d4d4d4]">
+            {composedUrl || <span className="text-[#8c8c8c]">Complete the fields above</span>}
           </p>
         </div>
 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
           <div>
-            <p className="text-sm font-medium text-zinc-200">Channel enabled</p>
+            <p className="text-sm font-semibold text-[#ffffff]">Channel enabled</p>
           </div>
           <Toggle checked={enabled} onChange={setEnabled} label="Channel enabled" disabled={saving} />
         </div>
@@ -1506,7 +1508,7 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
             <>
               <div className="relative w-full sm:w-56">
                 <input
-                  className="input h-9 text-xs"
+                  className="input h-8 text-xs"
                   placeholder="Filter"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -1592,11 +1594,11 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
                           ) : bm.icon ? (
                             <span className="text-lg leading-none">{bm.icon}</span>
                           ) : (
-                            <Globe className="size-5 text-zinc-400" />
+                            <Globe className="size-5 text-[#b3b3b3]" />
                           )}
                         </div>
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-zinc-100">{bm.name}</p>
+                          <p className="truncate text-sm font-semibold text-[#ffffff]">{bm.name}</p>
                           <Badge tone="zinc" className="mt-1">
                             {bm.category || 'Services'}
                           </Badge>
@@ -1611,7 +1613,7 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
                       href={bm.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-3 flex items-center gap-1.5 truncate font-mono text-[11px] text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[#8b9bff]"
+                      className="mt-3 flex items-center gap-1.5 truncate font-mono text-[11px] text-[#8c8c8c] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[#60a5fa]"
                       title={bm.url}
                     >
                       <ExternalLink className="size-3 shrink-0" />

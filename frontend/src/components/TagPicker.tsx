@@ -59,7 +59,7 @@ export function TagPicker({
 
   if (loading) {
     return (
-      <div className="flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/40 px-3 text-xs text-zinc-500">
+      <div className="flex h-8 items-center gap-2 rounded-lg border border-white/[0.12] bg-[#000000] px-3 text-xs text-[#8c8c8c]">
         <Spinner className="size-3.5" />
         Loading tags…
       </div>
@@ -72,7 +72,7 @@ export function TagPicker({
         <div className="flex items-center gap-1.5">
           <input
             id={id}
-            className="input mono h-9 min-w-0 flex-1"
+            className="input mono h-8 min-w-0 flex-1"
             value={value}
             onChange={(e) => onChange(e.target.value.trim())}
             placeholder="latest"
@@ -93,7 +93,7 @@ export function TagPicker({
   return (
     <select
       id={id}
-      className="input mono h-9"
+      className="input mono h-8"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label="Image tag"

@@ -19,22 +19,23 @@ type ButtonSize = 'xs' | 'sm' | 'md';
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
-    'border border-transparent bg-[var(--color-primary)] text-white shadow-xs inset-shadow-[0_1px_rgba(255,255,255,0.16)] hover:bg-[var(--color-primary-hover)] active:scale-[0.97] font-medium',
+    'border border-transparent bg-[#2563eb] text-[#ffffff] inset-shadow-[0_1px_0_rgba(255,255,255,0.28)] hover:bg-[#3b82f6] active:scale-[0.98] font-semibold',
   secondary:
-    'border border-white/[0.11] bg-white/[0.04] text-neutral-100 inset-shadow-[0_-1px_rgba(255,255,255,0.04)] hover:border-white/[0.16] hover:bg-white/[0.08] active:scale-[0.97]',
+    'border border-white/[0.12] bg-[#1a1a1a] text-[#ffffff] inset-shadow-[0_1px_0_rgba(255,255,255,0.06)] hover:border-white/[0.2] hover:bg-[#262626] active:scale-[0.98] font-semibold',
   ghost:
-    'border border-transparent text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100 active:scale-[0.97]',
+    'border border-transparent text-[#b3b3b3] hover:bg-white/[0.06] hover:text-[#ffffff] active:scale-[0.98] font-medium',
   danger:
-    'border border-red-500/25 bg-red-500/12 text-red-300 hover:border-red-500/40 hover:bg-red-500/20 active:scale-[0.97]',
+    'border border-[#e5484d]/35 bg-[#e5484d]/14 text-[#f59ea0] hover:border-[#e5484d]/50 hover:bg-[#e5484d]/22 active:scale-[0.98] font-semibold',
   outline:
-    'border border-white/[0.11] bg-transparent text-neutral-200 hover:bg-white/[0.06] active:scale-[0.97]',
-  cyan: 'border border-[#5b72f5]/30 bg-[#5b72f5]/10 text-[#aab6ff] hover:bg-[#5b72f5]/20 active:scale-[0.97]',
+    'border border-white/[0.14] bg-transparent text-[#ffffff] hover:bg-white/[0.06] active:scale-[0.98] font-semibold',
+  cyan:
+    'border border-[#2563eb]/40 bg-[#2563eb]/16 text-[#60a5fa] hover:bg-[#2563eb]/24 active:scale-[0.98] font-semibold',
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  xs: 'h-6 gap-1 rounded-md px-2 text-[11px]',
-  sm: 'h-7 gap-1.5 rounded-[var(--control-radius)] px-2.5 text-xs',
-  md: 'h-8 gap-1.5 rounded-[var(--control-radius)] px-3 text-[13px]',
+  xs: 'h-7 gap-1.5 rounded-md px-2 text-xs',
+  sm: 'h-8 gap-1.5 rounded-lg px-3 text-xs',
+  md: 'h-8 gap-1.5 rounded-lg px-3 text-sm',
 };
 
 export function buttonClasses(variant: ButtonVariant = 'secondary', size: ButtonSize = 'md', extra?: string): string {
@@ -101,10 +102,10 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   const tones = {
-    default: 'border border-white/10 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]',
-    ghost: 'text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100',
-    danger: 'text-rose-300/80 hover:bg-rose-500/15 hover:text-rose-200',
-    success: 'text-emerald-300/90 hover:bg-emerald-500/15 hover:text-emerald-200',
+    default: 'border border-white/[0.12] bg-[#1a1a1a] text-[#ffffff] hover:bg-[#262626]',
+    ghost: 'text-[#8c8c8c] hover:bg-white/[0.06] hover:text-[#ffffff]',
+    danger: 'text-[#8c8c8c] hover:bg-[#e5484d]/16 hover:text-[#f59ea0]',
+    success: 'text-[#8c8c8c] hover:bg-[#4cc38a]/16 hover:text-[#7de0b0]',
   };
   return (
     <button
@@ -136,26 +137,36 @@ export function IconButton({
 export type BadgeTone = 'zinc' | 'emerald' | 'cyan' | 'amber' | 'rose' | 'violet' | 'brand' | 'sky';
 
 const badgeTones: Record<BadgeTone, string> = {
-  zinc: 'border-white/[0.08] bg-white/[0.04] text-neutral-300',
-  emerald: 'border-transparent bg-emerald-500/14 text-emerald-400',
-  cyan: 'border-white/[0.08] bg-white/[0.04] text-neutral-300',
-  amber: 'border-transparent bg-amber-500/14 text-amber-400',
-  rose: 'border-transparent bg-red-500/14 text-red-400',
-  violet: 'border-white/[0.08] bg-white/[0.04] text-neutral-300',
-  brand: 'border-transparent bg-[#5b72f5]/15 text-[#aab6ff]',
-  sky: 'border-white/[0.08] bg-white/[0.04] text-neutral-300',
+  zinc: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
+  emerald: 'border-transparent bg-transparent px-0 text-[#b3b3b3]',
+  cyan: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
+  amber: 'border-transparent bg-transparent px-0 text-[#e0a542]',
+  rose: 'border-transparent bg-transparent px-0 text-[#e57376]',
+  violet: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
+  brand: 'border-transparent bg-[#2563eb]/20 text-[#60a5fa]',
+  sky: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
 };
 
 const dotTones: Record<BadgeTone, string> = {
-  zinc: 'bg-zinc-400',
-  emerald: 'bg-emerald-400',
-  cyan: 'bg-neutral-400',
-  amber: 'bg-amber-400',
-  rose: 'bg-rose-400',
-  violet: 'bg-neutral-400',
-  brand: 'bg-[#8b9bff]',
-  sky: 'bg-neutral-400',
+  zinc: 'bg-[#8c8c8c]',
+  emerald: 'bg-[#3ea376]',
+  cyan: 'bg-[#b3b3b3]',
+  amber: 'bg-[#e0a542]',
+  rose: 'bg-[#e5484d]',
+  violet: 'bg-[#b3b3b3]',
+  brand: 'bg-[#2563eb]',
+  sky: 'bg-[#b3b3b3]',
 };
+
+function extractBadgeLabel(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node).trim();
+  if (Array.isArray(node)) return node.map(extractBadgeLabel).filter(Boolean).join(' ').trim();
+  if (node && typeof node === 'object' && 'props' in node) {
+    const props = (node as { props?: { children?: ReactNode } }).props;
+    return extractBadgeLabel(props?.children);
+  }
+  return '';
+}
 
 export function Badge({
   tone = 'zinc',
@@ -168,15 +179,29 @@ export function Badge({
   className?: string;
   children: ReactNode;
 }) {
+  if (dot) {
+    const label = extractBadgeLabel(children) || 'Status';
+    return (
+      <span
+        role="img"
+        title={label}
+        aria-label={label}
+        className={classNames(
+          'inline-block size-2 shrink-0 align-middle',
+          dotTones[tone],
+          className,
+        )}
+      />
+    );
+  }
   return (
     <span
       className={classNames(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-4',
+        'inline-flex items-center gap-1.5 whitespace-nowrap border px-1.5 py-0.5 text-[11px] font-semibold leading-4',
         badgeTones[tone],
         className,
       )}
     >
-      {dot && <span className={classNames('size-1.5 shrink-0 rounded-full', dotTones[tone])} />}
       {children}
     </span>
   );
@@ -184,19 +209,36 @@ export function Badge({
 
 export function StatusDot({
   status,
+  label,
   className,
 }: {
   status: 'up' | 'down' | 'unknown' | 'warning' | 'info';
+  label?: string;
   className?: string;
 }) {
   const color = {
-    up: 'bg-emerald-400',
-    down: 'bg-rose-400',
-    unknown: 'bg-zinc-500',
-    warning: 'bg-amber-400',
-    info: 'bg-neutral-400',
+    up: 'bg-[#3ea376]',
+    down: 'bg-[#e5484d]',
+    unknown: 'bg-[#8c8c8c]',
+    warning: 'bg-[#e0a542]',
+    info: 'bg-[#2563eb]',
   }[status];
-  return <span className={classNames('size-2 shrink-0 rounded-full', color, className)} />;
+  const fallback = {
+    up: 'Online',
+    down: 'Offline',
+    unknown: 'Unknown',
+    warning: 'Warning',
+    info: 'Info',
+  }[status];
+  const title = label ?? fallback;
+  return (
+    <span
+      role="img"
+      title={title}
+      aria-label={title}
+      className={classNames('inline-block size-2 shrink-0', color, className)}
+    />
+  );
 }
 
 export function EngineBadge({ engine, className }: { engine: string; className?: string }) {
@@ -244,7 +286,7 @@ export function SectionTitle({
 }) {
   return (
     <div className={classNames('flex flex-wrap items-center justify-between gap-3', className)}>
-      <h2 className="min-w-0 text-sm font-medium text-zinc-100">{title}</h2>
+      <h2 className="min-w-0 text-sm font-semibold text-[#ffffff]">{title}</h2>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
@@ -258,15 +300,15 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
-      <h1 className="min-w-0 text-lg font-medium text-[#f1f3f7]">{title}</h1>
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+      <h1 className="min-w-0 text-2xl font-semibold leading-tight tracking-[-0.015em] text-[#ffffff]">{title}</h1>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
 
 export function Spinner({ className }: { className?: string }) {
-  return <LoaderCircle className={classNames('size-4 animate-spin text-zinc-500', className)} />;
+  return <LoaderCircle className={classNames('size-4 animate-spin text-[#8c8c8c]', className)} />;
 }
 
 export function EmptyState({
@@ -287,8 +329,8 @@ export function EmptyState({
         className,
       )}
     >
-      <Icon className="mb-3 size-6 text-neutral-500" />
-      <p className="text-sm font-medium text-zinc-200">{title}</p>
+      <Icon className="mb-3 size-6 text-[#8c8c8c]" />
+      <p className="text-sm font-medium text-[#ffffff]">{title}</p>
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -308,18 +350,18 @@ export function Notice({
   action?: ReactNode;
 }) {
   const tones = {
-    amber: 'border-amber-500/25 bg-amber-500/[0.08] text-amber-200/90',
-    rose: 'border-rose-500/25 bg-rose-500/[0.08] text-rose-200/90',
-    emerald: 'border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-200/90',
-    cyan: 'border-[#5b72f5]/25 bg-[#5b72f5]/[0.08] text-[#c3ccff]',
-    zinc: 'border-white/10 bg-white/[0.04] text-zinc-300',
+    amber: 'border-[#e0a542]/30 bg-[#e0a542]/12 text-[#f1cc83]',
+    rose: 'border-[#e5484d]/30 bg-[#e5484d]/12 text-[#f5b0b2]',
+    emerald: 'border-[#4cc38a]/30 bg-[#4cc38a]/12 text-[#91e3bc]',
+    cyan: 'border-[#2563eb]/35 bg-[#2563eb]/14 text-[#93c5fd]',
+    zinc: 'border-white/[0.1] bg-[#1a1a1a] text-[#ffffff]',
   };
   const iconTones = {
-    amber: 'text-amber-300',
-    rose: 'text-rose-300',
-    emerald: 'text-emerald-300',
-    cyan: 'text-[#8b9bff]',
-    zinc: 'text-zinc-400',
+    amber: 'text-[#e0a542]',
+    rose: 'text-[#e5484d]',
+    emerald: 'text-[#4cc38a]',
+    cyan: 'text-[#60a5fa]',
+    zinc: 'text-[#b3b3b3]',
   };
   return (
     <div className={classNames('flex flex-wrap items-start gap-3 rounded-xl border px-3.5 py-3 text-sm', tones[tone], className)}>
@@ -357,7 +399,7 @@ export function Field({
         {label}
       </label>
       {children}
-      {hint && <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">{hint}</p>}
+      {hint && <p className="mt-1.5 text-[11px] leading-relaxed text-[#8c8c8c]">{hint}</p>}
     </div>
   );
 }
@@ -388,13 +430,14 @@ export function Toggle({
         'relative inline-flex shrink-0 items-center rounded-full border transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-40',
         size === 'sm' ? 'h-4.5 w-8' : 'h-5 w-9',
         checked
-          ? 'border-[var(--color-primary)] bg-[var(--color-primary)]'
-          : 'border-white/[0.12] bg-white/[0.07]',
+          ? 'border-[#2563eb] bg-[#2563eb]'
+          : 'border-white/[0.16] bg-[#000000]',
       )}
     >
       <span
         className={classNames(
-          'inline-block rounded-full bg-white shadow transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'inline-block rounded-full transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          checked ? 'bg-[#ffffff]' : 'bg-[#b3b3b3]',
           size === 'sm' ? 'size-3' : 'size-3.5',
           checked ? (size === 'sm' ? 'translate-x-[15px]' : 'translate-x-[17px]') : 'translate-x-[2.5px]',
         )}
@@ -428,7 +471,7 @@ export function Tabs<T extends string>({
   return (
     <div
       className={classNames(
-        'inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-white/[0.025] p-0.5',
+        'inline-flex max-w-full gap-1 overflow-x-auto border border-white/[0.09] bg-[#000000] p-1',
         className,
       )}
     >
@@ -441,19 +484,26 @@ export function Tabs<T extends string>({
             type="button"
             onClick={() => onChange(tab.id)}
             className={classNames(
-              'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'inline-flex shrink-0 items-center gap-2 border px-3 py-1 text-xs transition-[background-color,border-color,color] duration-120 ease-out',
               isActive
-                ? 'bg-[#191a1d] text-[#f1f3f7] ring-1 ring-white/[0.09]'
-                : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-200',
+                ? 'border-white/[0.12] bg-[#1a1a1a] font-semibold text-[#ffffff]'
+                : 'border-transparent font-medium text-[#8c8c8c] hover:bg-white/[0.04] hover:text-[#ffffff]',
             )}
           >
-            {Icon && <Icon className={classNames('size-3.5', isActive ? 'text-[#f1f3f7]' : 'text-neutral-500')} />}
+            {Icon && (
+              <Icon
+                className={classNames(
+                  'size-4 transition-colors duration-120 ease-out',
+                  isActive ? 'text-[#ffffff]' : 'text-[#8c8c8c]',
+                )}
+              />
+            )}
             {tab.label}
             {tab.count !== undefined && (
               <span
                 className={classNames(
-                  'rounded px-1.5 py-px text-[10px] leading-4 tnum',
-                  isActive ? 'bg-white/[0.09] text-neutral-200' : 'bg-white/[0.05] text-neutral-500',
+                  'mono px-1.5 py-px text-[11px] leading-4 transition-colors duration-120 ease-out',
+                  isActive ? 'bg-white/[0.09] text-[#ffffff]' : 'text-[#8c8c8c]',
                 )}
               >
                 {tab.count}
@@ -516,7 +566,7 @@ export function Modal({
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto p-0 sm:items-center sm:p-5">
       <div
-        className="fixed inset-0 animate-fade-in bg-black/70 backdrop-blur-sm"
+        className="fixed inset-0 animate-fade-in bg-black/65"
         onClick={onClose}
         aria-hidden
       />
@@ -525,14 +575,14 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={classNames(
-          'relative z-10 flex max-h-[92vh] w-full animate-slide-up flex-col overflow-hidden rounded-t-xl border border-white/[0.11] bg-[#0c0c0d] shadow-2xl shadow-black/80 sm:rounded-xl',
+          'relative z-10 flex max-h-[92vh] w-full animate-slide-up flex-col overflow-hidden rounded-t-xl border border-white/[0.12] bg-[#111111] shadow-[0_24px_64px_rgba(0,0,0,0.55)] sm:rounded-xl',
           modalSizes[size],
         )}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-white/[0.07] px-5 py-4">
+        <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] px-5 py-4">
           <div className="flex min-w-0 items-center gap-2">
-            {Icon && <Icon className="size-4 shrink-0 text-neutral-400" />}
-            <h2 id={titleId} className="min-w-0 truncate text-sm font-medium text-white">
+            {Icon && <Icon className="size-4 shrink-0 text-[#8c8c8c]" />}
+            <h2 id={titleId} className="min-w-0 truncate text-sm font-semibold text-[#ffffff]">
               {title}
             </h2>
           </div>
@@ -540,7 +590,7 @@ export function Modal({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.07] bg-black/20 px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.08] bg-[#0a0a0a] px-5 py-3">
             {footer}
           </div>
         )}
@@ -582,22 +632,22 @@ export function Drawer({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 animate-fade-in bg-black/60 backdrop-blur-[2px]" onClick={onClose} aria-hidden />
+      <div className="absolute inset-0 animate-fade-in bg-black/60" onClick={onClose} aria-hidden />
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className={classNames(
-          'relative z-10 flex h-full w-full animate-slide-in-right flex-col border-l border-white/[0.1] bg-[#0a0a0b] shadow-2xl shadow-black/80',
+          'relative z-10 flex h-full w-full animate-slide-in-right flex-col border-l border-white/[0.1] bg-[#111111] shadow-[0_0_64px_rgba(0,0,0,0.5)]',
           width,
         )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
           <div className="flex min-w-0 items-center gap-2">
-            {Icon && <Icon className="size-4 shrink-0 text-neutral-400" />}
+            {Icon && <Icon className="size-4 shrink-0 text-[#8c8c8c]" />}
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-medium text-white">{title}</h2>
-              {subtitle && <p className="truncate text-xs text-zinc-500">{subtitle}</p>}
+              <h2 className="truncate text-sm font-semibold text-[#ffffff]">{title}</h2>
+              {subtitle && <p className="truncate text-xs text-[#8c8c8c]">{subtitle}</p>}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">

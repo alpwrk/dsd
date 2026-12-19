@@ -350,8 +350,8 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
                   className={classNames(
                     'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-50',
                     intervalHours === p.v
-                      ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200',
+                      ? 'border-[#2563eb]/50 bg-[#2563eb]/15 text-[#ffffff]'
+                      : 'border-white/[0.08] bg-white/[0.03] text-[#b3b3b3] hover:bg-white/[0.06] hover:text-[#ffffff]',
                   )}
                 >
                   {p.label}
@@ -361,16 +361,16 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-black/25 px-3.5 py-2.5 text-xs text-neutral-400">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-[#0a0a0a] px-3.5 py-2.5 text-xs text-[#b3b3b3]">
           <span>
             Last checked:{' '}
-            <span className="mono text-neutral-200">
+            <span className="mono text-[#ffffff]">
               {settings?.last_update_check_at ? `${formatRelative(settings.last_update_check_at)} (${formatDateTime(settings.last_update_check_at)})` : 'Never checked'}
             </span>
           </span>
           <span>
             Next scheduled:{' '}
-            <span className="mono text-neutral-200">
+            <span className="mono text-[#ffffff]">
               {settings?.next_update_check_at ? formatDateTime(settings.next_update_check_at) : 'Manual only'}
             </span>
           </span>
@@ -381,7 +381,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
         <SectionTitle
           title="Persistent web terminals"
           actions={
-            <Link to="/terminal" className="text-xs text-[#8b9bff] hover:underline">
+            <Link to="/terminal" className="text-xs text-[#60a5fa] hover:underline">
               {targets.length} open tab{targets.length === 1 ? '' : 's'} →
             </Link>
           }
@@ -422,8 +422,8 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
                   className={classNames(
                     'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-50',
                     idleMinutes === p.v
-                      ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200',
+                      ? 'border-[#2563eb]/50 bg-[#2563eb]/15 text-[#ffffff]'
+                      : 'border-white/[0.08] bg-white/[0.03] text-[#b3b3b3] hover:bg-white/[0.06] hover:text-[#ffffff]',
                   )}
                 >
                   {p.label}
@@ -446,7 +446,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
     <Card className="p-5 space-y-4">
       <SectionTitle title="Host OS auto-updates" />
       <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
-        <p className="text-sm font-medium text-zinc-200">Install operating system updates automatically</p>
+        <p className="text-sm font-semibold text-[#ffffff]">Install operating system updates automatically</p>
         <Toggle
           checked={settings?.host_auto_update ?? false}
           onChange={(v) => requestHostAutoUpdate(v)}
@@ -490,13 +490,13 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
       ) : suStatus ? (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="mono rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-xs text-neutral-200">
+            <span className="mono rounded-md border border-white/[0.08] bg-[#000000] px-2 py-1 text-xs text-[#ffffff]">
               {formatVersion(suStatus.current_version)}
             </span>
             {suStatus.latest_version && (
               <>
-                <span className="text-zinc-600">→</span>
-                <span className="mono rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-xs text-neutral-200">
+                <span className="text-[#8c8c8c]">→</span>
+                <span className="mono rounded-md border border-white/[0.08] bg-[#000000] px-2 py-1 text-xs text-[#ffffff]">
                   {formatVersion(suStatus.latest_version)}
                 </span>
               </>
@@ -517,15 +517,15 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-black/25 px-3.5 py-2.5 text-xs text-neutral-400">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-[#0a0a0a] px-3.5 py-2.5 text-xs text-[#b3b3b3]">
             {!suStatus.latest_version && (
               <span>
-                Latest release: <span className="mono text-neutral-200">Not checked yet</span>
+                Latest release: <span className="mono text-[#ffffff]">Not checked yet</span>
               </span>
             )}
             <span>
               Last checked:{' '}
-              <span className="mono text-neutral-200">
+              <span className="mono text-[#ffffff]">
                 {suStatus.last_checked_at
                   ? `${formatRelative(suStatus.last_checked_at)} (${formatDateTime(suStatus.last_checked_at)})`
                   : 'Never'}
@@ -536,7 +536,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
                 href={suStatus.release_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-[#8b9bff] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[#b3bfff] hover:underline"
+                className="inline-flex items-center gap-1 font-medium text-[#60a5fa] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[#93c5fd] hover:underline"
               >
                 <ExternalLink className="size-3" />
                 Release notes
@@ -563,7 +563,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
                 >
                   Update Now
                 </Button>
-                {!isAdmin && <span className="text-xs text-zinc-500">Only administrators can apply updates</span>}
+                {!isAdmin && <span className="text-xs text-[#8c8c8c]">Only administrators can apply updates</span>}
               </div>
             )
           )}
@@ -572,7 +572,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
 
       <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
         <div>
-          <p className="text-sm font-medium text-zinc-200">Auto-update DSD</p>
+          <p className="text-sm font-semibold text-[#ffffff]">Auto-update DSD</p>
         </div>
         <Toggle
           checked={autoUpdateChecked}
@@ -621,12 +621,12 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
 
       {hostnameError && <Notice tone="rose">{hostnameError}</Notice>}
       {!isAdmin && (
-        <p className="text-xs text-zinc-500">Only administrators can change the hostname or reboot the server</p>
+        <p className="text-xs text-[#8c8c8c]">Only administrators can change the hostname or reboot the server</p>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-zinc-200">Reboot Server</p>
+          <p className="text-sm font-semibold text-[#ffffff]">Reboot Server</p>
         </div>
         <Button
           variant="danger"

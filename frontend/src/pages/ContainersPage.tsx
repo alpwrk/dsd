@@ -139,6 +139,7 @@ export function ContainersPage() {
         onChange={setTab}
       />
 
+      <div key={tab} className="animate-panel-in">
       {tab === 'containers' ? (
         <ContainersTab
           runtimes={runtimes}
@@ -153,6 +154,7 @@ export function ContainersPage() {
       ) : (
         <StacksTab runtimes={runtimes} />
       )}
+      </div>
     </div>
   );
 }
@@ -297,36 +299,20 @@ function ContainersTab({
       {/* Filter bar */}
       <Card className="p-3.5">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
-          <div className="inline-flex shrink-0 self-start rounded-lg border border-white/10 bg-black/30 p-0.5 xl:self-auto">
-            {(
-              [
-                { id: 'all', label: 'All', count: counts.all },
-                { id: 'docker', label: 'Docker', count: counts.docker },
-                { id: 'podman', label: 'Podman', count: counts.podman },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setEngineFilter(opt.id)}
-                className={classNames(
-                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  engineFilter === opt.id
-                    ? 'bg-white/[0.1] text-white shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-200',
-                )}
-              >
-                {opt.label}
-                <span className="rounded-full bg-white/[0.07] px-1.5 text-[10px] leading-4 text-zinc-400 tnum">
-                  {opt.count}
-                </span>
-              </button>
-            ))}
-          </div>
+          <Tabs<'all' | 'docker' | 'podman'>
+            tabs={[
+              { id: 'all', label: 'All', count: counts.all },
+              { id: 'docker', label: 'Docker', count: counts.docker },
+              { id: 'podman', label: 'Podman', count: counts.podman },
+            ]}
+            active={engineFilter}
+            onChange={setEngineFilter}
+            className="shrink-0 self-start xl:self-auto"
+          />
 
           <div className="flex flex-1 flex-wrap items-center gap-2">
             <select
-              className="input h-9 w-auto min-w-[136px] text-xs"
+              className="input h-8 w-auto min-w-[136px] text-xs"
               value={ownerFilter}
               onChange={(e) => setOwnerFilter(e.target.value)}
               aria-label="Filter by Linux owner"
@@ -339,7 +325,7 @@ function ContainersTab({
               ))}
             </select>
             <select
-              className="input h-9 w-auto min-w-32 text-xs"
+              className="input h-8 w-auto min-w-32 text-xs"
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value as 'all' | 'running' | 'stopped')}
               aria-label="Filter by state"
@@ -349,10 +335,10 @@ function ContainersTab({
               <option value="stopped">Stopped</option>
             </select>
             <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
               <input
-                className="input h-9 pl-8 text-xs"
-                placeholder="Search name, image, stack, port…"
+                className="input h-8 pl-8 text-xs"
+                placeholder="Search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search containers"
@@ -365,7 +351,7 @@ function ContainersTab({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-500">
+          <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#8c8c8c]">
             <span className="font-mono tnum">
               {filtered.length} of {containers?.length ?? 0} containers
             </span>
@@ -411,13 +397,13 @@ function ContainersTab({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                     <th className="px-4 py-2.5 font-semibold">Container</th>
                     <th className="px-3 py-2.5 font-semibold">Engine</th>
                     <th className="px-3 py-2.5 font-semibold">Owner</th>
                     <th className="px-3 py-2.5 font-semibold">State</th>
                     <th className="px-3 py-2.5 font-semibold">Ports</th>
-                    <th className="px-3 py-2.5 font-semibold">Actions</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
@@ -427,7 +413,7 @@ function ContainersTab({
                       <tr key={keyOf(c)} className="group transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="max-w-[300px] px-4 py-3">
                           <div className="flex items-center gap-2">
-                            <span className="truncate font-medium text-zinc-100">{c.name}</span>
+                            <span className="truncate font-semibold text-[#ffffff]">{c.name}</span>
                             {c.stack && (
                               <Badge tone="zinc" className="shrink-0">
                                 <Layers className="size-2.5" />
@@ -436,16 +422,16 @@ function ContainersTab({
                             )}
                             {c.update_available && (
                               <Link to="/updates" className="shrink-0">
-                                <Badge tone="amber" dot>
+                                <Badge tone="amber">
                                   Update
                                 </Badge>
                               </Link>
                             )}
                           </div>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={c.image}>
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]" title={c.image}>
                             {c.image}
                           </p>
-                          <p className="mt-0.5 font-mono text-[10px] text-zinc-600" title={c.id}>
+                          <p className="mt-0.5 font-mono text-[11px] text-[#8c8c8c]" title={c.id}>
                             {shortId(c.id, 12)}
                           </p>
                         </td>
@@ -453,8 +439,8 @@ function ContainersTab({
                           <EngineBadge engine={c.engine} />
                         </td>
                         <td className="px-3 py-3 align-top">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-300">
-                            <User className="size-3 text-zinc-600" />
+                          <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#d4d4d4]">
+                            <User className="size-3 text-[#8c8c8c]" />
                             {c.owner || 'root'}
                           </span>
                         </td>
@@ -462,7 +448,7 @@ function ContainersTab({
                           <Badge tone={containerStateTone(c.state)} dot>
                             <span className="capitalize">{containerStateLabel(c.state)}</span>
                           </Badge>
-                          <p className="mt-1 truncate text-[11px] text-zinc-500" title={c.status}>
+                          <p className="mt-1 truncate text-[11px] text-[#8c8c8c]" title={c.status}>
                             {c.status || '—'}
                           </p>
                         </td>
@@ -502,31 +488,31 @@ function ContainersTab({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold text-zinc-100">{c.name}</span>
+                        <span className="truncate text-sm font-semibold text-[#ffffff]">{c.name}</span>
                         {c.stack && <Badge tone="zinc">{c.stack}</Badge>}
                         {c.update_available && (
                           <Link to="/updates">
-                            <Badge tone="amber" dot>
+                            <Badge tone="amber">
                               Update
                             </Badge>
                           </Link>
                         )}
                       </div>
-                      <p className="mt-1 break-all font-mono text-[11px] text-zinc-500">{c.image}</p>
+                      <p className="mt-1 break-all font-mono text-[11px] text-[#8c8c8c]">{c.image}</p>
                     </div>
                     <Badge tone={containerStateTone(c.state)} dot>
                       <span className="capitalize">{containerStateLabel(c.state)}</span>
                     </Badge>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[#b3b3b3]">
                     <EngineBadge engine={c.engine} />
                     <span className="inline-flex items-center gap-1 font-mono">
-                      <User className="size-3 text-zinc-600" />
+                      <User className="size-3 text-[#8c8c8c]" />
                       {c.owner || 'root'}
                     </span>
-                    <span className="text-zinc-600">·</span>
-                    <span className="truncate text-zinc-500">{c.status || '—'}</span>
+                    <span className="text-[#8c8c8c]">·</span>
+                    <span className="truncate text-[#8c8c8c]">{c.status || '—'}</span>
                   </div>
 
                   {(c.ports ?? []).length > 0 && (
@@ -566,7 +552,7 @@ function ContainersTab({
 }
 
 function PortChips({ ports }: { ports: string[] }) {
-  if (!ports || ports.length === 0) return <span className="text-xs text-zinc-600">—</span>;
+  if (!ports || ports.length === 0) return <span className="text-xs text-[#8c8c8c]">—</span>;
   const shown = ports.slice(0, 2);
   const rest = ports.length - shown.length;
   return (
@@ -574,13 +560,13 @@ function PortChips({ ports }: { ports: string[] }) {
       {shown.map((p) => (
         <span
           key={p}
-          className="max-w-full truncate rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+          className="max-w-full truncate rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]"
         >
           {p}
         </span>
       ))}
       {rest > 0 && (
-        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
           +{rest}
         </span>
       )}
@@ -630,11 +616,11 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
   return (
     <section aria-label="Detected runtimes">
       <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-medium tracking-normal text-zinc-500">
+        <h2 className="text-xs font-medium text-[#8c8c8c]">
           Detected container runtimes
         </h2>
         {runtimes && (
-          <span className="font-mono text-[11px] text-zinc-600">
+          <span className="font-mono text-[11px] text-[#8c8c8c]">
             {availableCount} of {runtimes.length} socket{runtimes.length === 1 ? '' : 's'} available
           </span>
         )}
@@ -671,15 +657,15 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
                     className={classNames(
                       'flex size-8 shrink-0 items-center justify-center rounded-lg border',
                       isPodman
-                        ? 'border-white/[0.08] bg-white/[0.03] text-neutral-300'
-                        : 'border-white/[0.08] bg-white/[0.03] text-neutral-300',
+                        ? 'border-white/[0.08] bg-white/[0.03] text-[#d4d4d4]'
+                        : 'border-white/[0.08] bg-white/[0.03] text-[#d4d4d4]',
                     )}
                   >
                     {isPodman ? <Container className="size-4" /> : <Server className="size-4" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-zinc-100">{label}</p>
-                    <p className="truncate font-mono text-[10px] text-zinc-500" title={r.socket}>
+                    <p className="truncate text-xs font-medium text-[#ffffff]">{label}</p>
+                    <p className="truncate font-mono text-[11px] text-[#8c8c8c]" title={r.socket}>
                       {r.socket}
                     </p>
                   </div>
@@ -688,7 +674,7 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
                   </Badge>
                 </div>
                 <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
-                  <span className="shrink-0 font-mono text-zinc-500">
+                  <span className="shrink-0 font-mono text-[#8c8c8c]">
                     {r.version ? `v${r.version.replace(/^v/, '')}` : r.id}
                   </span>
                   {r.error ? (
@@ -696,7 +682,7 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
                       {r.error}
                     </span>
                   ) : (
-                    <span className="font-mono text-zinc-600">uid {r.uid ?? '—'}</span>
+                    <span className="font-mono text-[#8c8c8c]">uid {r.uid ?? '—'}</span>
                   )}
                 </div>
               </div>
@@ -981,8 +967,8 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
       <Card className="flex max-h-[calc(100vh-230px)] min-h-[280px] flex-col p-3 xl:sticky xl:top-4">
         <div className="flex items-center justify-between gap-2 px-1 pb-2.5">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Stacks</h2>
-            <p className="text-[11px] text-zinc-500">
+            <h2 className="text-sm font-semibold text-[#ffffff]">Stacks</h2>
+            <p className="text-[11px] text-[#8c8c8c]">
               {stacks ? `${stacks.length} compose stack${stacks.length === 1 ? '' : 's'}` : 'Loading…'}
             </p>
           </div>
@@ -1004,7 +990,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
           ) : error && !stacks ? (
             <Notice tone="rose">{error}</Notice>
           ) : !stacks || stacks.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 px-3 py-6 text-center text-xs text-zinc-500">
+            <div className="rounded-xl border border-dashed border-white/10 px-3 py-6 text-center text-xs text-[#8c8c8c]">
               No compose stacks yet.
               <br />
               Create one to get started.
@@ -1020,7 +1006,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   className={classNames(
                     'w-full rounded-xl border p-3 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     active
-                      ? 'border-[#5b72f5]/40 bg-[#5b72f5]/[0.08] ring-1 ring-[#5b72f5]/15'
+                      ? 'border-[#2563eb]/40 bg-[#2563eb]/[0.08] ring-1 ring-[#2563eb]/15'
                       : 'border-white/[0.06] bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.045]',
                   )}
                 >
@@ -1028,12 +1014,12 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                     <StatusDot
                       status={s.status === 'running' ? 'up' : s.status === 'partial' ? 'warning' : 'unknown'}
                     />
-                    <span className="truncate text-sm font-medium text-zinc-100">{s.name}</span>
+                    <span className="truncate text-sm font-semibold text-[#ffffff]">{s.name}</span>
                     <span className="ml-auto shrink-0">
                       <EngineBadge engine={s.engine} />
                     </span>
                   </div>
-                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#8c8c8c]">
                     <span
                       className={classNames(
                         'capitalize',
@@ -1054,7 +1040,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                     <span className="truncate font-mono">{s.owner || 'root'}</span>
                   </div>
                   {s.path && (
-                    <p className="mt-1 truncate font-mono text-[10px] text-zinc-600" title={s.path}>
+                    <p className="mt-1 truncate font-mono text-[11px] text-[#8c8c8c]" title={s.path}>
                       {s.path}
                     </p>
                   )}
@@ -1112,7 +1098,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                     )}
                     {selectedStack && <EngineBadge engine={draftEngine} />}
                   </div>
-                  <p className="mt-1 break-all font-mono text-[11px] text-zinc-500">
+                  <p className="mt-1 break-all font-mono text-[11px] text-[#8c8c8c]">
                     {selectedStack?.path}
                   </p>
                 </>
@@ -1176,7 +1162,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
               >
                 <input
                   id="stack-owner"
-                  className="input mono h-9"
+                  className="input mono h-8"
                   list="stack-owner-list"
                   value={draftEngine === 'podman' ? draftOwner : 'root'}
                   onChange={(e) => setDraftOwner(e.target.value)}
@@ -1191,10 +1177,10 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
               </Field>
             ) : (
               <Field label="Owner">
-                <div className="flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-xs text-zinc-300">
-                  <User className="size-3.5 text-zinc-600" />
+                <div className="flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-[#000000] px-3 font-mono text-xs text-[#d4d4d4]">
+                  <User className="size-3.5 text-[#8c8c8c]" />
                   {selectedStack?.owner || 'root'}
-                  <span className="ml-auto text-[10px] text-zinc-600">fixed at creation</span>
+                  <span className="ml-auto text-[11px] text-[#8c8c8c]">fixed at creation</span>
                 </div>
               </Field>
             )}
@@ -1210,7 +1196,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   editorMode === 'visual'
                     ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
-                    : 'text-zinc-400 hover:text-zinc-200',
+                    : 'text-[#b3b3b3] hover:text-[#ffffff]',
                 )}
               >
                 <Layers className={classNames('size-3.5', editorMode === 'visual' ? 'text-emerald-300' : '')} />
@@ -1223,14 +1209,14 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   editorMode === 'yaml'
                     ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
-                    : 'text-zinc-400 hover:text-zinc-200',
+                    : 'text-[#b3b3b3] hover:text-[#ffffff]',
                 )}
               >
                 <FileCode2 className={classNames('size-3.5', editorMode === 'yaml' ? 'text-emerald-300' : '')} />
                 compose.yaml
               </button>
             </div>
-            <span className="text-[11px] text-zinc-600">
+            <span className="text-[11px] text-[#8c8c8c]">
               {editorMode === 'visual'
                 ? 'Edits regenerate compose.yaml live'
                 : 'Switching back to Visual Form parses your YAML'}
@@ -1260,7 +1246,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   aria-label="compose.yaml editor"
                   disabled={busy}
                 />
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-zinc-600">
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#8c8c8c]">
                   <span>compose.yaml</span>
                   <span className="font-mono">{composeText.split('\n').length} lines</span>
                 </div>
@@ -1270,15 +1256,15 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
             ) : (
               <div className="space-y-3">
                 {Object.keys(visualModel.extra).length > 0 && (
-                  <p className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-zinc-500">
+                  <p className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-[#8c8c8c]">
                     Preserving top-level YAML keys:{' '}
-                    <span className="font-mono text-zinc-400">{Object.keys(visualModel.extra).join(', ')}</span>
+                    <span className="font-mono text-[#b3b3b3]">{Object.keys(visualModel.extra).join(', ')}</span>
                   </p>
                 )}
 
                 {visualModel.services.length === 0 && (
                   <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center">
-                    <p className="text-sm font-medium text-zinc-300">No services yet</p>
+                    <p className="text-sm font-medium text-[#d4d4d4]">No services yet</p>
                   </div>
                 )}
 
@@ -1326,13 +1312,13 @@ function ServiceCard({
 }) {
   const extraKeys = Object.keys(svc.extra ?? {});
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-black/20 p-4">
+    <div className="rounded-xl border border-white/[0.07] bg-[#0a0a0a] p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="flex size-6 items-center justify-center rounded-md border border-white/10 bg-white/[0.04] font-mono text-[10px] text-zinc-400">
+          <span className="flex size-6 items-center justify-center rounded-md border border-white/10 bg-white/[0.04] font-mono text-[11px] text-[#b3b3b3]">
             {String(index + 1).padStart(2, '0')}
           </span>
-          <span className="text-xs font-semibold text-zinc-200">{svc.name.trim() || 'unnamed service'}</span>
+          <span className="text-xs font-medium text-[#ffffff]">{svc.name.trim() || 'unnamed service'}</span>
         </div>
         <IconButton
           label="Remove service"
@@ -1405,7 +1391,7 @@ function ServiceCard({
         {/* Ports */}
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-xs font-medium tracking-normal text-zinc-500">Ports</span>
+            <span className="text-xs font-medium text-[#8c8c8c]">Ports</span>
             <Button
               size="xs"
               variant="ghost"
@@ -1417,7 +1403,7 @@ function ServiceCard({
             </Button>
           </div>
           {svc.ports.length === 0 ? (
-            <p className="text-[11px] text-zinc-600">No ports published</p>
+            <p className="text-[11px] text-[#8c8c8c]">No ports published</p>
           ) : (
             <div className="space-y-1.5">
               {svc.ports.map((p, i) => (
@@ -1450,7 +1436,7 @@ function ServiceCard({
         {/* Volumes */}
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-xs font-medium tracking-normal text-zinc-500">Volumes</span>
+            <span className="text-xs font-medium text-[#8c8c8c]">Volumes</span>
             <Button
               size="xs"
               variant="ghost"
@@ -1462,7 +1448,7 @@ function ServiceCard({
             </Button>
           </div>
           {svc.volumes.length === 0 ? (
-            <p className="text-[11px] text-zinc-600">No volumes mounted</p>
+            <p className="text-[11px] text-[#8c8c8c]">No volumes mounted</p>
           ) : (
             <div className="space-y-1.5">
               {svc.volumes.map((v, i) => (
@@ -1498,7 +1484,7 @@ function ServiceCard({
       {/* Environment */}
       <div className="mt-4">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-xs font-medium tracking-normal text-zinc-500">Environment</span>
+          <span className="text-xs font-medium text-[#8c8c8c]">Environment</span>
           <Button
             size="xs"
             variant="ghost"
@@ -1510,7 +1496,7 @@ function ServiceCard({
           </Button>
         </div>
         {svc.env.length === 0 ? (
-          <p className="text-[11px] text-zinc-600">No environment variables</p>
+          <p className="text-[11px] text-[#8c8c8c]">No environment variables</p>
         ) : (
           <div className="space-y-1.5">
             {svc.env.map((row, i) => (
@@ -1527,7 +1513,7 @@ function ServiceCard({
                   }
                   disabled={disabled}
                 />
-                <span className="text-zinc-600">=</span>
+                <span className="text-[#8c8c8c]">=</span>
                 <input
                   className="input mono h-8 min-w-0 flex-[1.5] px-2 text-xs"
                   value={row.value}
@@ -1554,9 +1540,9 @@ function ServiceCard({
       </div>
 
       {extraKeys.length > 0 && (
-        <p className="mt-3 text-[10px] text-zinc-600">
+        <p className="mt-3 text-[11px] text-[#8c8c8c]">
           Preserving {extraKeys.length} additional key{extraKeys.length === 1 ? '' : 's'} from YAML:{' '}
-          <span className="font-mono text-zinc-500">{extraKeys.join(', ')}</span>
+          <span className="font-mono text-[#8c8c8c]">{extraKeys.join(', ')}</span>
         </p>
       )}
     </div>
@@ -1711,7 +1697,7 @@ function PodPortsEditor({
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-xs font-medium tracking-normal text-zinc-500">Published ports</span>
+        <span className="text-xs font-medium text-[#8c8c8c]">Published ports</span>
         <Button
           size="xs"
           variant="ghost"
@@ -1723,7 +1709,7 @@ function PodPortsEditor({
         </Button>
       </div>
       {ports.length === 0 ? (
-        <p className="text-[11px] text-zinc-600">No published ports</p>
+        <p className="text-[11px] text-[#8c8c8c]">No published ports</p>
       ) : (
         <div className="space-y-1.5">
           {ports.map((port, i) => (
@@ -1748,7 +1734,7 @@ function PodPortsEditor({
           ))}
         </div>
       )}
-      <p className="mt-1.5 text-[11px] text-zinc-600">
+      <p className="mt-1.5 text-[11px] text-[#8c8c8c]">
         {hint ?? 'Format: host:container, e.g. 8080:80 or 8443:443/udp.'}
       </p>
     </div>
@@ -1767,7 +1753,7 @@ function PodLabelsEditor({
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-xs font-medium tracking-normal text-zinc-500">Labels</span>
+        <span className="text-xs font-medium text-[#8c8c8c]">Labels</span>
         <Button
           size="xs"
           variant="ghost"
@@ -1779,7 +1765,7 @@ function PodLabelsEditor({
         </Button>
       </div>
       {labels.length === 0 ? (
-        <p className="text-[11px] text-zinc-600">No labels</p>
+        <p className="text-[11px] text-[#8c8c8c]">No labels</p>
       ) : (
         <div className="space-y-1.5">
           {labels.map((row, i) => (
@@ -1795,7 +1781,7 @@ function PodLabelsEditor({
                 spellCheck={false}
                 aria-label={`Label key ${i + 1}`}
               />
-              <span className="text-zinc-600">=</span>
+              <span className="text-[#8c8c8c]">=</span>
               <input
                 className="input mono h-8 min-w-0 flex-[1.5] px-2 text-xs"
                 value={row.value}
@@ -1824,7 +1810,7 @@ function PodLabelsEditor({
 
 function PodMemberChips({ pod }: { pod: PodInfo }) {
   const members = podMembers(pod);
-  if (members.length === 0) return <span className="text-xs text-zinc-600">No member containers</span>;
+  if (members.length === 0) return <span className="text-xs text-[#8c8c8c]">No member containers</span>;
   const shown = members.slice(0, 3);
   const rest = members.length - shown.length;
   return (
@@ -1835,17 +1821,17 @@ function PodMemberChips({ pod }: { pod: PodInfo }) {
       {shown.map((m, i) => (
         <span
           key={`${m.name}-${i}`}
-          className="inline-flex max-w-full items-center gap-1.5 truncate rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+          className="inline-flex max-w-full items-center gap-1.5 truncate rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]"
         >
           <StatusDot
             status={m.state?.toLowerCase() === 'running' ? 'up' : 'unknown'}
           />
           <span className="truncate">{m.name}</span>
-          {m.state && <span className="text-zinc-600">{m.state}</span>}
+          {m.state && <span className="text-[#8c8c8c]">{m.state}</span>}
         </span>
       ))}
       {rest > 0 && (
-        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
           +{rest}
         </span>
       )}
@@ -1855,7 +1841,7 @@ function PodMemberChips({ pod }: { pod: PodInfo }) {
 
 function PodLabelChips({ pod }: { pod: PodInfo }) {
   const entries = podLabelEntries(pod);
-  if (entries.length === 0) return <span className="text-xs text-zinc-600">—</span>;
+  if (entries.length === 0) return <span className="text-xs text-[#8c8c8c]">—</span>;
   const shown = entries.slice(0, 2);
   const rest = entries.length - shown.length;
   return (
@@ -1863,13 +1849,13 @@ function PodLabelChips({ pod }: { pod: PodInfo }) {
       {shown.map(([k, v]) => (
         <span
           key={k}
-          className="max-w-full truncate rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+          className="max-w-full truncate rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]"
         >
           {k}={v}
         </span>
       ))}
       {rest > 0 && (
-        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
           +{rest}
         </span>
       )}
@@ -1890,7 +1876,7 @@ function PodBadges({ pod }: { pod: PodInfo }) {
       {ports.map((p) => (
         <span
           key={p}
-          className="rounded border border-white/[0.08] bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+          className="rounded border border-white/[0.08] bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#d4d4d4]"
         >
           {p}
         </span>
@@ -2029,16 +2015,16 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
       <Card className="p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
             <input
-              className="input h-9 pl-8 text-xs"
+              className="input h-8 pl-8 text-xs"
               placeholder="Search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search pods"
             />
           </div>
-          <span className="font-mono text-[11px] text-zinc-500 tnum">
+          <span className="font-mono text-[11px] text-[#8c8c8c] tnum">
             {filtered.length} of {pods?.length ?? 0} pods
           </span>
           <IconButton label="Reload pods" icon={RefreshCw} loading={refreshing} onClick={refresh} />
@@ -2093,12 +2079,12 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1020px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                     <th className="px-4 py-2.5 font-semibold">Pod</th>
                     <th className="px-3 py-2.5 font-semibold">Status</th>
                     <th className="px-3 py-2.5 font-semibold">Member containers</th>
                     <th className="px-3 py-2.5 font-semibold">Labels</th>
-                    <th className="px-3 py-2.5 font-semibold">Actions</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
@@ -2107,10 +2093,10 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                     return (
                       <tr key={keyOf(pod)} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="max-w-[260px] px-4 py-3 align-top">
-                          <span className="truncate font-medium text-zinc-100">{pod.name}</span>
+                          <span className="truncate font-semibold text-[#ffffff]">{pod.name}</span>
                           <PodBadges pod={pod} />
                           {pod.id && (
-                            <p className="mt-1 font-mono text-[10px] text-zinc-600" title={pod.id}>
+                            <p className="mt-1 font-mono text-[11px] text-[#8c8c8c]" title={pod.id}>
                               {shortId(pod.id, 12)}
                             </p>
                           )}
@@ -2120,7 +2106,7 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                             <span className="capitalize">{status}</span>
                           </Badge>
                           {pod.status && pod.status !== status && (
-                            <p className="mt-1 truncate text-[11px] text-zinc-500">{pod.status}</p>
+                            <p className="mt-1 truncate text-[11px] text-[#8c8c8c]">{pod.status}</p>
                           )}
                         </td>
                         <td className="max-w-[260px] px-3 py-3 align-top">
@@ -2152,7 +2138,7 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 <Card key={keyOf(pod)} className="p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="truncate text-sm font-semibold text-zinc-100">{pod.name}</span>
+                      <span className="truncate text-sm font-semibold text-[#ffffff]">{pod.name}</span>
                       <PodBadges pod={pod} />
                     </div>
                     <Badge tone={podStatusTone(status)} dot>
@@ -2161,14 +2147,14 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   </div>
                   <div className="mt-3 space-y-2.5">
                     <div>
-                      <p className="mb-1 text-xs font-medium tracking-normal text-zinc-600">
+                      <p className="mb-1 text-xs font-medium text-[#8c8c8c]">
                         Member containers
                       </p>
                       <PodMemberChips pod={pod} />
                     </div>
                     {podLabelEntries(pod).length > 0 && (
                       <div>
-                        <p className="mb-1 text-xs font-medium tracking-normal text-zinc-600">Labels</p>
+                        <p className="mb-1 text-xs font-medium text-[#8c8c8c]">Labels</p>
                         <PodLabelChips pod={pod} />
                       </div>
                     )}
@@ -2413,13 +2399,13 @@ function EditPodModal({
       }
     >
       <form id="pod-edit-form" onSubmit={onSubmit} className="space-y-4">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.06] bg-black/25 px-3 py-2 text-[11px] text-zinc-400">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#0a0a0a] px-3 py-2 text-[11px] text-[#b3b3b3]">
           <EngineBadge engine="podman" />
           <span className="inline-flex items-center gap-1 font-mono">
-            <User className="size-3 text-zinc-600" />
+            <User className="size-3 text-[#8c8c8c]" />
             {pod.owner || 'root'}
           </span>
-          <span className="font-mono text-zinc-600">{pod.runtime_id}</span>
+          <span className="font-mono text-[#8c8c8c]">{pod.runtime_id}</span>
           <Badge tone={podStatusTone(podStatusOf(pod))} dot>
             <span className="capitalize">{podStatusOf(pod)}</span>
           </Badge>
@@ -2461,8 +2447,8 @@ function EditPodModal({
             disabled={saving}
           />
           <span>
-            <span className="block text-sm font-medium text-zinc-200">Force recreate</span>
-            <span className="mt-0.5 block text-xs text-zinc-500">
+            <span className="block text-sm font-semibold text-[#ffffff]">Force recreate</span>
+            <span className="mt-0.5 block text-xs text-[#8c8c8c]">
               Required with member containers — recreates pod and containers
             </span>
           </span>

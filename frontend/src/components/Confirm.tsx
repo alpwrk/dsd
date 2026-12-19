@@ -49,24 +49,24 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       {options &&
         createPortal(
           <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
-            <div className="fixed inset-0 animate-fade-in bg-black/70 backdrop-blur-sm" onClick={() => settle(false)} />
+            <div className="fixed inset-0 animate-fade-in bg-black/65" onClick={() => settle(false)} />
             <div
               role="alertdialog"
               aria-modal="true"
-              className="relative z-10 w-full max-w-md animate-slide-up rounded-2xl border border-white/10 bg-[#0e1117] p-5 shadow-2xl shadow-black/70"
+              className="relative z-10 w-full max-w-md animate-slide-up rounded-xl border border-white/[0.12] bg-[#111111] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
             >
               <div className="flex items-start gap-3">
                 <TriangleAlert
                   className={
                     options.danger
-                      ? 'mt-0.5 size-5 shrink-0 text-rose-300'
-                      : 'mt-0.5 size-5 shrink-0 text-amber-300'
+                      ? 'mt-0.5 size-4 shrink-0 text-[#e5484d]'
+                      : 'mt-0.5 size-4 shrink-0 text-[#e0a542]'
                   }
                 />
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-sm font-semibold text-white">{options.title}</h2>
+                  <h2 className="text-sm font-medium text-[#ffffff]">{options.title}</h2>
                   {options.description && (
-                    <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-zinc-400">
+                    <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[#b3b3b3]">
                       {options.description}
                     </p>
                   )}

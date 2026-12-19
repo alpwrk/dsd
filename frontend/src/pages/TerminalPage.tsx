@@ -7,16 +7,17 @@ import {
   Container,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   SquareTerminal,
-  Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
 import { wsUrl } from '../lib/ws';
 import { classNames } from '../lib/format';
 import { isContainerRunning } from '../lib/container';
-import type { ContainerInfo } from '../types';
+import type { ContainerInfo, HostUser } from '../types';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useTerminals, type TerminalTarget } from '../contexts/TerminalContext';
 import {
@@ -27,8 +28,8 @@ import {
   Modal,
   Notice,
   Skeleton,
-  Spinner,
   StatusDot,
+  Tabs,
 } from '../components/ui';
 
 type ConnStatus = 'connecting' | 'open' | 'closed';
@@ -46,13 +47,17 @@ export function TerminalPage() {
     activeKey,
     idleTimeoutMinutes,
     setActiveKey,
+    openHost,
+    openUser,
     openContainer,
     openContainerParams,
+    restartTab,
     closeTab,
     refreshSessions,
   } = useTerminals();
 
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const paramsClearedRef = useRef(false);
 
   useEffect(() => {
@@ -65,25 +70,17 @@ export function TerminalPage() {
     const mode = searchParams.get('mode');
     const runtimeId = searchParams.get('runtime_id');
     const containerId = searchParams.get('container_id');
+    const userParam = searchParams.get('user');
     if (mode === 'container' && runtimeId && containerId) {
       openContainerParams(runtimeId, containerId, searchParams.get('name'));
+    } else if (mode === 'user' && userParam) {
+      openUser(userParam, snapshot?.hostname);
     }
     if (searchParams.toString()) {
       setSearchParams({}, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const resolveHost = useCallback(
-    (target: TerminalTarget): TerminalTarget =>
-      target.mode === 'host'
-        ? {
-            ...target,
-            sublabel: snapshot?.hostname ? `root@${snapshot.hostname}` : target.sublabel,
-          }
-        : target,
-    [snapshot?.hostname],
-  );
 
   const handleOpenContainer = useCallback(
     (c: ContainerInfo) => {
@@ -93,102 +90,145 @@ export function TerminalPage() {
     [openContainer],
   );
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-[#06080c]">
-      {/* Top bar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.07] bg-[#0a0d12] px-3 py-2 sm:px-4">
-        <div className="flex items-center gap-2 pr-1">
-          <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-neutral-200">
-            <SquareTerminal className="size-4" />
-          </div>
-          <div className="hidden sm:block">
-            <p className="text-xs font-medium leading-tight text-zinc-100">Terminal</p>
-          </div>
-        </div>
+  const handleOpenUser = useCallback(
+    (username: string) => {
+      openUser(username, snapshot?.hostname);
+      setPickerOpen(false);
+    },
+    [openUser, snapshot?.hostname],
+  );
 
+  const handleOpenHost = useCallback(() => {
+    openHost(snapshot?.hostname);
+    setPickerOpen(false);
+  }, [openHost, snapshot?.hostname]);
+
+  const handleClear = useCallback(async () => {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      await restartTab(activeKey, snapshot?.hostname);
+    } finally {
+      setClearing(false);
+    }
+  }, [activeKey, clearing, restartTab, snapshot?.hostname]);
+
+  const statusMapRef = useRef<Record<string, ConnStatus>>({});
+  const [statuses, setStatuses] = useState<Record<string, ConnStatus>>({});
+  const handleStatusChange = useCallback((sessionId: string, next: ConnStatus) => {
+    if (statusMapRef.current[sessionId] === next) return;
+    statusMapRef.current = { ...statusMapRef.current, [sessionId]: next };
+    setStatuses(statusMapRef.current);
+  }, []);
+
+  const activeTarget = targets.find((t) => t.key === activeKey);
+  const activeStatus = activeTarget ? statuses[activeTarget.sessionId] ?? 'connecting' : 'connecting';
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[#000000]">
+      {/* Minimal single tab bar */}
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.12] bg-[#0a0a0a] px-3 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {targets.map((target) => {
-            const resolved = resolveHost(target);
             const isActive = activeKey === target.key;
-            const isHost = target.key === 'host';
+            const st = statuses[target.sessionId] ?? 'connecting';
+            const Icon =
+              target.mode === 'container' ? Container : target.mode === 'user' ? User : SquareTerminal;
             return (
               <div
                 key={target.key}
                 className={classNames(
-                  'group inline-flex max-w-[220px] shrink-0 items-center gap-1 rounded-lg border pl-2.5 pr-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                  'group inline-flex h-8 max-w-[220px] shrink-0 items-center border pl-2.5 pr-1 text-xs font-semibold transition-[background-color,border-color,color] duration-120 ease-out',
                   isActive
-                    ? 'border-[#5b72f5]/45 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                    : 'border-white/[0.07] bg-white/[0.025] text-zinc-400 hover:border-white/15 hover:bg-white/[0.05] hover:text-zinc-200',
+                    ? 'border-[#2563eb]/60 bg-[#1a1a1a] text-white'
+                    : 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3] hover:border-white/[0.2] hover:text-white',
                 )}
               >
                 <button
                   type="button"
                   onClick={() => setActiveKey(target.key)}
-                  className="inline-flex min-w-0 items-center gap-1.5 py-1.5"
-                  title={`${resolved.label} — ${resolved.sublabel}`}
+                  className="inline-flex min-w-0 items-center gap-2 pr-1.5"
+                  title={target.sublabel}
                 >
-                  {target.mode === 'host' ? (
-                    <SquareTerminal className={classNames('size-3.5 shrink-0', isActive ? 'text-[#8b9bff]' : 'text-zinc-500')} />
-                  ) : (
-                    <Container className={classNames('size-3.5 shrink-0', isActive ? 'text-[#8b9bff]' : 'text-zinc-500')} />
-                  )}
-                  <span className="truncate">{resolved.label}</span>
+                  <StatusDot
+                    status={st === 'open' ? 'up' : st === 'connecting' ? 'warning' : 'down'}
+                    label={st === 'open' ? 'Connected' : st === 'connecting' ? 'Connecting' : 'Closed'}
+                    className="size-1.5"
+                  />
+                  <Icon
+                    className={classNames(
+                      'size-3.5 shrink-0',
+                      isActive ? 'text-[#60a5fa]' : 'text-[#8c8c8c]',
+                    )}
+                  />
+                  <span className="truncate">{target.label}</span>
                 </button>
-                {!isHost && (
-                  <button
-                    type="button"
-                    onClick={() => void closeTab(target.key)}
-                    className="rounded-md p-1 text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-rose-500/20 hover:text-rose-200"
-                    aria-label={`Close ${resolved.label} tab`}
-                    title="Close and terminate session"
-                  >
-                    <X className="size-3" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => void closeTab(target.key)}
+                  className="p-1 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.08] hover:text-white"
+                  aria-label={`Close ${target.label}`}
+                  title="Close session"
+                >
+                  <X className="size-3.5" />
+                </button>
               </div>
             );
           })}
+
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#5b72f5]/50 hover:bg-[#5b72f5]/10 hover:text-[#f1f3f7]"
-            title="Open a container shell in a new tab"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 border border-dashed border-white/[0.18] px-2.5 text-xs font-semibold text-[#b3b3b3] transition-[background-color,border-color,color] duration-120 ease-out hover:border-[#2563eb] hover:bg-[#2563eb]/12 hover:text-white"
+            title="Open container or account terminal"
           >
             <Plus className="size-3.5" />
-            Container shell
+            New
           </button>
         </div>
 
-        <Link
-          to="/settings"
-          className="hidden items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10px] text-neutral-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-white/20 hover:text-neutral-200 md:inline-flex"
-          title="Change terminal inactivity timeout in Settings"
-        >
-          <Clock className="size-3" />
-          Idle timeout: {formatIdleLimit(idleTimeoutMinutes)}
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link
+            to="/settings"
+            className="hidden h-8 items-center gap-1.5 border border-white/[0.1] px-2 font-mono text-[11px] font-medium text-[#8c8c8c] transition-colors duration-120 ease-out hover:border-white/[0.2] hover:text-white sm:inline-flex"
+            title="Idle expiration timeout (configure in Settings)"
+          >
+            <Clock className="size-3.5" />
+            {formatIdleLimit(idleTimeoutMinutes)}
+          </Link>
 
-        <span className="hidden font-mono text-[10px] text-zinc-600 lg:block">
-          {targets.length} session{targets.length === 1 ? '' : 's'}
-        </span>
+          <Button
+            size="sm"
+            variant={activeStatus === 'closed' ? 'primary' : 'secondary'}
+            icon={RotateCcw}
+            loading={clearing}
+            onClick={() => void handleClear()}
+            title="Terminate and restart a fresh terminal session"
+          >
+            Clear
+          </Button>
+        </div>
       </div>
 
-      {/* Panes */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {targets.map((target) => {
-          const resolved = resolveHost(target);
-          return (
-            <TerminalPane
-              key={resolved.sessionId}
-              target={resolved}
-              active={resolved.key === activeKey}
-            />
-          );
-        })}
+      {/* Full-bleed terminal canvas */}
+      <div className="relative flex min-h-0 flex-1 flex-col bg-[#000000]">
+        {targets.map((target) => (
+          <TerminalPane
+            key={target.sessionId}
+            target={target}
+            active={target.key === activeKey}
+            onStatusChange={handleStatusChange}
+          />
+        ))}
       </div>
 
       {pickerOpen && (
-        <ContainerShellPicker onClose={() => setPickerOpen(false)} onPick={handleOpenContainer} />
+        <NewTerminalModal
+          onClose={() => setPickerOpen(false)}
+          onPickHost={handleOpenHost}
+          onPickContainer={handleOpenContainer}
+          onPickUser={handleOpenUser}
+        />
       )}
     </div>
   );
@@ -198,19 +238,21 @@ export function TerminalPage() {
 /* Terminal pane                                                       */
 /* ================================================================== */
 
-function TerminalPane({ target, active }: { target: TerminalTarget; active: boolean }) {
+function TerminalPane({
+  target,
+  active,
+  onStatusChange,
+}: {
+  target: TerminalTarget;
+  active: boolean;
+  onStatusChange: (sessionId: string, status: ConnStatus) => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
-
-  const [status, setStatus] = useState<ConnStatus>('connecting');
-  const [reconnectTick, setReconnectTick] = useState(0);
-  const [fontSize, setFontSize] = useState(13);
-  const [sessionCount, setSessionCount] = useState(1);
-  const hasConnectedRef = useRef(false);
 
   const fitTerminal = useCallback(() => {
     const el = hostRef.current;
@@ -221,11 +263,10 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     try {
       fit.fit();
     } catch {
-      // ignore transient fit errors while layout settles
+      // ignore transient fit errors
     }
   }, []);
 
-  /* Create the xterm instance once */
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
@@ -234,34 +275,34 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
       cursorBlink: true,
       cursorStyle: 'block',
       fontSize: 13,
-      lineHeight: 1.25,
-      fontFamily: '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace',
-      fontWeight: '600',
+      lineHeight: 1.3,
+      fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace',
+      fontWeight: '500',
       fontWeightBold: '700',
       scrollback: 8000,
       allowTransparency: false,
       theme: {
-        background: '#05070a',
-        foreground: '#d4d4d8',
-        cursor: '#34d399',
-        cursorAccent: '#05070a',
-        selectionBackground: 'rgba(52, 211, 153, 0.28)',
-        black: '#18181b',
-        red: '#fb7185',
-        green: '#34d399',
-        yellow: '#fbbf24',
-        blue: '#60a5fa',
-        magenta: '#c084fc',
-        cyan: '#22d3ee',
-        white: '#e4e4e7',
-        brightBlack: '#52525b',
-        brightRed: '#fda4af',
-        brightGreen: '#6ee7b7',
-        brightYellow: '#fde68a',
-        brightBlue: '#93c5fd',
-        brightMagenta: '#d8b4fe',
-        brightCyan: '#67e8f9',
-        brightWhite: '#fafafa',
+        background: '#000000',
+        foreground: '#ffffff',
+        cursor: '#3b82f6',
+        cursorAccent: '#000000',
+        selectionBackground: 'rgba(37, 99, 235, 0.38)',
+        black: '#111111',
+        red: '#ef4444',
+        green: '#22c55e',
+        yellow: '#eab308',
+        blue: '#3b82f6',
+        magenta: '#a855f7',
+        cyan: '#06b6d4',
+        white: '#e5e5e5',
+        brightBlack: '#737373',
+        brightRed: '#f87171',
+        brightGreen: '#4ade80',
+        brightYellow: '#facc15',
+        brightBlue: '#60a5fa',
+        brightMagenta: '#c084fc',
+        brightCyan: '#22d3ee',
+        brightWhite: '#ffffff',
       },
     });
     const fit = new FitAddon();
@@ -269,11 +310,6 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     term.open(el);
     termRef.current = term;
     fitRef.current = fit;
-
-    term.writeln(
-      `\x1b[38;5;244mDSD Terminal · ${target.mode === 'host' ? 'host shell' : `container ${target.label}`}\x1b[0m`,
-    );
-    term.writeln('\x1b[38;5;244mConnecting…\x1b[0m');
 
     const dataDisp = term.onData((data) => {
       const ws = wsRef.current;
@@ -318,15 +354,11 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* Connect the PTY WebSocket (re-runs on reconnect request) */
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
 
-    if (reconnectTick > 0) {
-      term.writeln('\r\n\x1b[38;5;244mReconnecting…\x1b[0m');
-    }
-    setStatus('connecting');
+    onStatusChange(target.sessionId, 'connecting');
 
     const params = new URLSearchParams({
       mode: target.mode,
@@ -340,13 +372,15 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     if (target.mode === 'container' && target.runtimeId && target.containerId) {
       params.set('runtime_id', target.runtimeId);
       params.set('container_id', target.containerId);
+    } else if (target.mode === 'user' && target.user) {
+      params.set('user', target.user);
     }
+
     let ws: WebSocket;
     try {
       ws = new WebSocket(wsUrl(`/api/ws/terminal?${params.toString()}`));
     } catch {
-      setStatus('closed');
-      term.writeln('\x1b[31mCould not create WebSocket connection.\x1b[0m');
+      onStatusChange(target.sessionId, 'closed');
       return;
     }
     wsRef.current = ws;
@@ -357,9 +391,7 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
         ws.close();
         return;
       }
-      setStatus('open');
-      if (hasConnectedRef.current) setSessionCount((n) => n + 1);
-      hasConnectedRef.current = true;
+      onStatusChange(target.sessionId, 'open');
       fitTerminal();
       try {
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
@@ -378,13 +410,11 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
         try {
           const parsed = JSON.parse(data) as { type?: string; reattached?: boolean };
           if (parsed && parsed.type === 'session') {
-            if (parsed.reattached) {
-              t.clear();
-            }
+            if (parsed.reattached) t.clear();
             return;
           }
         } catch {
-          // plain terminal text
+          // plain terminal output
         }
         t.write(data);
       } else if (data instanceof ArrayBuffer) {
@@ -397,17 +427,14 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     };
 
     ws.onerror = () => {
-      // onclose handles state + message
+      // onclose updates status
     };
 
     ws.onclose = () => {
       if (disposed) return;
       if (wsRef.current === ws) wsRef.current = null;
-      setStatus('closed');
-      const t = termRef.current;
-      if (t) {
-        t.writeln('\r\n\x1b[31m● Connection closed.\x1b[0m \x1b[38;5;244mPress Reconnect to start a new session.\x1b[0m');
-      }
+      onStatusChange(target.sessionId, 'closed');
+      termRef.current?.writeln('\r\n\x1b[90m[connection closed]\x1b[0m');
     };
 
     return () => {
@@ -424,9 +451,8 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target.key, reconnectTick]);
+  }, [target.sessionId]);
 
-  /* Fit + focus whenever this tab becomes active */
   useEffect(() => {
     if (!active) return;
     const raf = window.requestAnimationFrame(() => {
@@ -441,133 +467,73 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     return () => window.cancelAnimationFrame(raf);
   }, [active, fitTerminal]);
 
-  /* Apply font size changes */
-  useEffect(() => {
-    const term = termRef.current;
-    if (!term) return;
-    term.options.fontSize = fontSize;
-    if (activeRef.current) {
-      const raf = window.requestAnimationFrame(fitTerminal);
-      return () => window.cancelAnimationFrame(raf);
-    }
-  }, [fontSize, fitTerminal]);
-
-  const reconnect = () => {
-    setReconnectTick((t) => t + 1);
-  };
-
-  const clear = () => {
-    const term = termRef.current;
-    if (!term) return;
-    term.clear();
-    term.focus();
-  };
-
   return (
-    <div className={classNames('min-h-0 flex-1 flex-col', active ? 'flex' : 'hidden')}>
-      {/* Pane toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.05] bg-[#080b10] px-3 py-1.5 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          {status === 'open' ? (
-            <Badge tone="emerald" dot>
-              Connected
-            </Badge>
-          ) : status === 'connecting' ? (
-            <Badge tone="amber" dot>
-              Connecting
-            </Badge>
-          ) : (
-            <Badge tone="rose" dot>
-              Disconnected
-            </Badge>
-          )}
-          <Badge tone={target.mode === 'host' ? 'emerald' : 'cyan'}>
-            {target.mode === 'host' ? 'Host PTY' : 'Container PTY'}
-          </Badge>
-          <span className="truncate font-mono text-[11px] text-zinc-500" title={target.sublabel}>
-            {target.sublabel}
-          </span>
-          {sessionCount > 1 && (
-            <span className="hidden font-mono text-[10px] text-zinc-600 sm:inline">session #{sessionCount}</span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1">
-          <div className="mr-1 hidden items-center gap-1 sm:flex">
-            <button
-              type="button"
-              onClick={() => setFontSize((s) => Math.max(10, s - 1))}
-              disabled={fontSize <= 10}
-              className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40"
-              aria-label="Decrease terminal font size"
-              title="Decrease font size"
-            >
-              A−
-            </button>
-            <span className="w-7 text-center font-mono text-[10px] text-zinc-500 tnum">{fontSize}px</span>
-            <button
-              type="button"
-              onClick={() => setFontSize((s) => Math.min(22, s + 1))}
-              disabled={fontSize >= 22}
-              className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40"
-              aria-label="Increase terminal font size"
-              title="Increase font size"
-            >
-              A+
-            </button>
-          </div>
-          <Button size="xs" variant="ghost" icon={Trash2} onClick={clear} title="Clear terminal screen">
-            Clear
-          </Button>
-          <Button
-            size="xs"
-            variant={status === 'closed' ? 'primary' : 'secondary'}
-            icon={RefreshCw}
-            loading={status === 'connecting'}
-            onClick={reconnect}
-            title="Close and reopen the PTY session"
-          >
-            Reconnect
-          </Button>
-        </div>
-      </div>
-
-      {/* xterm mount */}
-      <div className="relative min-h-0 flex-1 bg-[#05070a]">
-        <div ref={hostRef} className="terminal-host absolute inset-0 overflow-hidden pl-2 pr-1 pt-1.5" />
-        {status === 'connecting' && (
-          <div className="pointer-events-none absolute bottom-3 right-4 z-10 flex items-center gap-1.5 rounded-full border border-white/10 bg-[#111113]/90 px-2.5 py-1 text-[11px] text-amber-200">
-            <Spinner className="size-3" />
-            Opening PTY…
-          </div>
-        )}
-      </div>
-
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.05] bg-[#080b10] px-4 py-1 text-[10px] text-zinc-600">
-        <span>
-          {target.mode === 'host'
-            ? 'Interactive root shell on the DSD host'
-            : 'Interactive shell inside the container'}
-        </span>
-        <span className="hidden sm:inline">
-          Resize events are forwarded automatically · Scrollback 8,000 lines
-        </span>
-      </div>
+    <div className={classNames('relative min-h-0 flex-1 bg-[#000000]', active ? 'flex' : 'hidden')}>
+      <div ref={hostRef} className="terminal-host absolute inset-0 overflow-hidden" />
     </div>
   );
 }
 
 /* ================================================================== */
-/* Container shell picker                                              */
+/* New terminal modal (Container / Account)                            */
 /* ================================================================== */
 
-function ContainerShellPicker({
+type PickerTab = 'container' | 'account';
+
+function NewTerminalModal({
   onClose,
-  onPick,
+  onPickHost,
+  onPickContainer,
+  onPickUser,
 }: {
   onClose: () => void;
-  onPick: (c: ContainerInfo) => void;
+  onPickHost: () => void;
+  onPickContainer: (c: ContainerInfo) => void;
+  onPickUser: (username: string) => void;
 }) {
+  const [tab, setTab] = useState<PickerTab>('container');
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      icon={SquareTerminal}
+      title="Open terminal"
+      footer={
+        <>
+          <Button variant="secondary" icon={SquareTerminal} onClick={onPickHost}>
+            DSD account shell
+          </Button>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Tabs<PickerTab>
+          tabs={[
+            { id: 'container', label: 'Containers', icon: Container },
+            { id: 'account', label: 'Accounts', icon: User },
+          ]}
+          active={tab}
+          onChange={setTab}
+        />
+
+        <div key={tab} className="animate-panel-in">
+          {tab === 'container' ? (
+            <ContainerPickerList onPick={onPickContainer} />
+          ) : (
+            <AccountPickerList onPick={onPickUser} />
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ContainerPickerList({ onPick }: { onPick: (c: ContainerInfo) => void }) {
   const [containers, setContainers] = useState<ContainerInfo[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -603,121 +569,164 @@ function ContainerShellPicker({
     });
   }, [containers, query, showStopped]);
 
-  const runningCount = (containers ?? []).filter((c) => isContainerRunning(c.state)).length;
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[180px] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
+          <input
+            className="input h-8 pl-8 text-xs"
+            placeholder="Search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+          />
+        </div>
+        <label className="inline-flex h-8 cursor-pointer select-none items-center gap-2 border border-white/[0.12] bg-[#0a0a0a] px-2.5 text-xs text-[#b3b3b3]">
+          <input
+            type="checkbox"
+            checked={showStopped}
+            onChange={(e) => setShowStopped(e.target.checked)}
+            className="size-3.5"
+          />
+          Stopped
+        </label>
+        <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => void load()} />
+      </div>
+
+      {error && <Notice tone="rose">{error}</Notice>}
+
+      {loading && !containers ? (
+        <div className="space-y-2">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-14 w-full" />
+          ))}
+        </div>
+      ) : !containers || containers.length === 0 ? (
+        <EmptyState icon={Container} title="No containers found" />
+      ) : filtered.length === 0 ? (
+        <div className="border border-dashed border-white/[0.12] px-4 py-8 text-center text-xs text-[#8c8c8c]">
+          No containers match
+        </div>
+      ) : (
+        <div className="max-h-[340px] space-y-1 overflow-y-auto pr-0.5">
+          {filtered.map((c) => {
+            const running = isContainerRunning(c.state);
+            return (
+              <button
+                key={`${c.runtime_id}:${c.id}`}
+                type="button"
+                onClick={() => onPick(c)}
+                className={classNames(
+                  'flex w-full items-center gap-3 border px-3 py-2.5 text-left transition-[background-color,border-color] duration-120 ease-out',
+                  running
+                    ? 'border-white/[0.1] bg-[#0a0a0a] hover:border-[#2563eb]/60 hover:bg-[#1a1a1a]'
+                    : 'border-white/[0.08] bg-[#0a0a0a] opacity-65 hover:border-white/[0.2] hover:opacity-100',
+                )}
+              >
+                <StatusDot status={running ? 'up' : 'unknown'} label={running ? 'Running' : 'Stopped'} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold text-white">{c.name}</span>
+                    <EngineBadge engine={c.engine} />
+                    {c.stack && <Badge tone="zinc">{c.stack}</Badge>}
+                  </div>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]">{c.image}</p>
+                </div>
+                <span className="hidden shrink-0 font-mono text-[11px] text-[#8c8c8c] sm:inline">
+                  {c.owner || 'root'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AccountPickerList({ onPick }: { onPick: (username: string) => void }) {
+  const [users, setUsers] = useState<HostUser[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api<{ users: HostUser[] }>('/api/users/host');
+      setUsers(res.users ?? []);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (users ?? []).filter((u) => {
+      if (!q) return true;
+      return [u.username, String(u.uid), u.home, u.shell].join(' ').toLowerCase().includes(q);
+    });
+  }, [users, query]);
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      size="lg"
-      icon={Container}
-      title="Open container shell"
-      footer={
-        <>
-          <Button variant="secondary" icon={RefreshCw} loading={loading && !containers} onClick={() => void load()}>
-            Refresh
-          </Button>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[180px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
-            <input
-              className="input h-9 pl-8 text-xs"
-              placeholder="Search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Search containers for shell"
-              autoFocus
-            />
-          </div>
-          <label className="inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2 text-[11px] text-zinc-400">
-            <input
-              type="checkbox"
-              checked={showStopped}
-              onChange={(e) => setShowStopped(e.target.checked)}
-              className="size-3.5 accent-[#5b72f5]"
-            />
-            Show stopped
-          </label>
-          <Badge tone="zinc" className="font-mono">
-            {runningCount} running
-          </Badge>
-        </div>
-
-        {error && (
-          <Notice
-            tone="rose"
-            action={
-              <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => void load()}>
-                Retry
-              </Button>
-            }
-          >
-            Could not load containers: {error}
-          </Notice>
-        )}
-
-        {loading && !containers ? (
-          <div className="space-y-2">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-16 w-full rounded-xl" />
-            ))}
-          </div>
-        ) : !containers || containers.length === 0 ? (
-          <EmptyState
-            icon={Container}
-            title="No containers found"
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-[180px] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
+          <input
+            className="input h-8 pl-8 text-xs"
+            placeholder="Search account"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
           />
-        ) : filtered.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-xs text-zinc-500">
-            No containers match the filters
-          </div>
-        ) : (
-          <div className="max-h-[380px] space-y-1.5 overflow-y-auto pr-0.5">
-            {filtered.map((c) => {
-              const running = isContainerRunning(c.state);
-              return (
-                <button
-                  key={`${c.runtime_id}:${c.id}`}
-                  type="button"
-                  onClick={() => onPick(c)}
-                  className={classNames(
-                    'flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                    running
-                      ? 'border-white/[0.07] bg-white/[0.025] hover:border-white/20 hover:bg-white/[0.04]'
-                      : 'border-white/[0.05] bg-white/[0.015] opacity-65 hover:border-white/15 hover:opacity-100',
-                  )}
-                >
-                  <StatusDot
-                    status={running ? 'up' : 'unknown'}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-medium text-zinc-100">{c.name}</span>
-                      <EngineBadge engine={c.engine} />
-                      {c.stack && <Badge tone="zinc">{c.stack}</Badge>}
-                      {!running && <Badge tone="zinc">stopped</Badge>}
-                    </div>
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={c.image}>
-                      {c.image}
-                    </p>
-                  </div>
-                  <div className="hidden shrink-0 text-right text-[11px] text-zinc-500 sm:block">
-                    <p className="font-mono">{c.owner || 'root'}</p>
-                    <p className="font-mono text-[10px] text-zinc-600">{c.runtime_id}</p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        </div>
+        <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => void load()} />
       </div>
-    </Modal>
+
+      {error && <Notice tone="rose">{error}</Notice>}
+
+      {loading && !users ? (
+        <div className="space-y-2">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-14 w-full" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="border border-dashed border-white/[0.12] px-4 py-8 text-center text-xs text-[#8c8c8c]">
+          No accounts match
+        </div>
+      ) : (
+        <div className="max-h-[340px] space-y-1 overflow-y-auto pr-0.5">
+          {filtered.map((u) => (
+            <button
+              key={u.username}
+              type="button"
+              onClick={() => onPick(u.username)}
+              className="flex w-full items-center gap-3 border border-white/[0.1] bg-[#0a0a0a] px-3 py-2.5 text-left transition-[background-color,border-color] duration-120 ease-out hover:border-[#2563eb]/60 hover:bg-[#1a1a1a]"
+            >
+              <User className="size-4 shrink-0 text-[#60a5fa]" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-white">{u.username}</p>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]">
+                  uid {u.uid} · {u.home}
+                </p>
+              </div>
+              <span className="hidden shrink-0 font-mono text-[11px] text-[#8c8c8c] sm:inline">
+                {u.shell}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

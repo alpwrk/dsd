@@ -225,13 +225,13 @@ export function UpdatesPage() {
       <div className="grid gap-3 sm:grid-cols-3">
         <Card className="flex items-center gap-3 p-4">
           {updatesAvailable > 0 ? (
-            <ArrowUpCircle className="size-5 shrink-0 text-neutral-400" />
+            <ArrowUpCircle className="size-5 shrink-0 text-[#b3b3b3]" />
           ) : (
-            <CheckCircle2 className="size-5 shrink-0 text-neutral-400" />
+            <CheckCircle2 className="size-5 shrink-0 text-[#b3b3b3]" />
           )}
           <div className="min-w-0">
-            <p className="text-xs font-medium tracking-normal text-zinc-500">Container images</p>
-            <p className="mt-0.5 text-sm font-semibold text-white">
+            <p className="text-xs font-medium text-[#8c8c8c]">Container images</p>
+            <p className="mt-0.5 text-sm font-medium text-white">
               {data
                 ? updatesAvailable > 0
                   ? `${updatesAvailable} update${updatesAvailable === 1 ? '' : 's'} available`
@@ -242,10 +242,10 @@ export function UpdatesPage() {
         </Card>
 
         <Card className="flex items-center gap-3 p-4">
-          <Package className="size-5 shrink-0 text-neutral-400" />
+          <Package className="size-5 shrink-0 text-[#b3b3b3]" />
           <div className="min-w-0">
-            <p className="text-xs font-medium tracking-normal text-zinc-500">Host packages</p>
-            <p className="mt-0.5 truncate text-sm font-semibold text-white">
+            <p className="text-xs font-medium text-[#8c8c8c]">Host packages</p>
+            <p className="mt-0.5 truncate text-sm font-medium text-white">
               {data
                 ? hostPkgs?.manager
                   ? `${hostPkgs.pending_count} pending · ${hostPkgs.manager}`
@@ -256,16 +256,16 @@ export function UpdatesPage() {
         </Card>
 
         <Card className="flex items-center gap-3 p-4">
-          <Clock className="size-5 shrink-0 text-neutral-400" />
+          <Clock className="size-5 shrink-0 text-[#b3b3b3]" />
           <div className="min-w-0">
-            <p className="text-xs font-medium tracking-normal text-zinc-500">Last checked</p>
-            <p className="mt-0.5 truncate text-sm font-semibold text-white" title={lastChecked ? formatDateTime(lastChecked) : undefined}>
+            <p className="text-xs font-medium text-[#8c8c8c]">Last checked</p>
+            <p className="mt-0.5 truncate text-sm font-medium text-white" title={lastChecked ? formatDateTime(lastChecked) : undefined}>
               {lastChecked ? formatRelative(lastChecked) : 'Never checked'}
             </p>
-            <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+            <p className="mt-0.5 truncate text-[11px] text-[#8c8c8c]">
               {intervalHours > 0 ? `Auto every ${intervalHours}h` : 'Manual only'}
               {' · '}
-              <Link to="/settings" className="text-[#8b9bff] hover:underline">
+              <Link to="/settings" className="text-[#60a5fa] hover:underline">
                 Configure
               </Link>
             </p>
@@ -306,20 +306,20 @@ export function UpdatesPage() {
         {loading && !data ? (
           <Skeleton className="mt-4 h-16 w-full" />
         ) : !hostPkgs?.manager ? (
-          <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-4 text-xs text-zinc-500">
+          <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-4 text-xs text-[#8c8c8c]">
             No supported package manager detected (apt, dnf, pacman, apk, zypper)
           </div>
         ) : (
-          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.07] bg-black/20 px-4 py-3.5">
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.07] bg-[#0a0a0a] px-4 py-3.5">
             <Badge tone="zinc" className="font-mono ">
               {hostPkgs.manager}
             </Badge>
-            <Badge tone={hostPkgs.pending_count > 0 ? 'amber' : 'emerald'} dot>
+            <Badge tone={hostPkgs.pending_count > 0 ? 'amber' : 'emerald'}>
               {hostPkgs.pending_count > 0
                 ? `${hostPkgs.pending_count} package update${hostPkgs.pending_count === 1 ? '' : 's'} pending`
                 : 'Up to date'}
             </Badge>
-            <span className="text-[11px] text-zinc-500">
+            <span className="text-[11px] text-[#8c8c8c]">
               Checked {hostPkgs.checked_at ? formatRelative(hostPkgs.checked_at) : '—'}
             </span>
           </div>
@@ -328,7 +328,7 @@ export function UpdatesPage() {
         {hostStatus && (hostStatus.running || hostStatus.output || hostStatus.error) && (
           <div className="mt-4 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-medium text-zinc-300">Host OS update</p>
+              <p className="text-xs font-medium text-[#d4d4d4]">Host OS update</p>
               {hostStatus.manager && <Badge tone="zinc">{hostStatus.manager}</Badge>}
               {hostStatus.running ? (
                 <Badge tone="amber" dot>
@@ -344,17 +344,17 @@ export function UpdatesPage() {
                 </Badge>
               ) : null}
               {hostStatus.started_at && (
-                <span className="text-[11px] text-zinc-500">
+                <span className="text-[11px] text-[#8c8c8c]">
                   Started {formatRelative(hostStatus.started_at)}
                 </span>
               )}
               {hostStatus.finished_at && (
-                <span className="text-[11px] text-zinc-500">
+                <span className="text-[11px] text-[#8c8c8c]">
                   Finished {formatRelative(hostStatus.finished_at)}
                 </span>
               )}
               {hostStatus.exit_code !== null && (
-                <span className="font-mono text-[11px] text-zinc-500 tnum">exit {hostStatus.exit_code}</span>
+                <span className="font-mono text-[11px] text-[#8c8c8c] tnum">exit {hostStatus.exit_code}</span>
               )}
             </div>
             {hostStatus.error && <Notice tone="rose">{hostStatus.error}</Notice>}
@@ -373,9 +373,9 @@ export function UpdatesPage() {
       {/* Containers */}
       <section aria-label="Container image updates" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-zinc-100">Container images</h2>
+          <h2 className="text-sm font-semibold text-[#ffffff]">Container images</h2>
           {data && (
-            <span className="font-mono text-[11px] text-zinc-500">
+            <span className="font-mono text-[11px] text-[#8c8c8c]">
               {containers.length} container{containers.length === 1 ? '' : 's'} · {updatesAvailable} update
               {updatesAvailable === 1 ? '' : 's'} available
             </span>
@@ -405,7 +405,7 @@ export function UpdatesPage() {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[960px] text-left text-sm">
                   <thead>
-                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                       <th className="px-4 py-2.5 font-semibold">Container</th>
                       <th className="px-3 py-2.5 font-semibold">Engine</th>
                       <th className="px-3 py-2.5 font-semibold">Local digest</th>
@@ -422,11 +422,11 @@ export function UpdatesPage() {
                       return (
                         <tr key={key} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                           <td className="max-w-[280px] px-4 py-3">
-                            <p className="truncate font-medium text-zinc-100">{u.name}</p>
-                            <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={u.image}>
+                            <p className="truncate font-semibold text-[#ffffff]">{u.name}</p>
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]" title={u.image}>
                               {u.image}
                             </p>
-                            <p className="mt-0.5 font-mono text-[10px] text-zinc-600">{u.runtime_id}</p>
+                            <p className="mt-0.5 font-mono text-[11px] text-[#8c8c8c]">{u.runtime_id}</p>
                           </td>
                           <td className="px-3 py-3 align-top">
                             <EngineBadge engine={u.engine} />
@@ -441,7 +441,7 @@ export function UpdatesPage() {
                             <Badge tone={status.tone} dot>
                               {status.label}
                             </Badge>
-                            <p className="mt-1 text-[11px] text-zinc-500" title={u.checked_at ? formatDateTime(u.checked_at) : undefined}>
+                            <p className="mt-1 text-[11px] text-[#8c8c8c]" title={u.checked_at ? formatDateTime(u.checked_at) : undefined}>
                               {u.checked_at ? formatRelative(u.checked_at) : 'never checked'}
                             </p>
                           </td>
@@ -476,20 +476,20 @@ export function UpdatesPage() {
                   <Card key={key} className="p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-zinc-100">{u.name}</p>
-                        <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-500">{u.image}</p>
+                        <p className="truncate text-sm font-semibold text-[#ffffff]">{u.name}</p>
+                        <p className="mt-0.5 break-all font-mono text-[11px] text-[#8c8c8c]">{u.image}</p>
                       </div>
                       <EngineBadge engine={u.engine} />
                     </div>
                     <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-                      <div className="rounded-lg border border-white/[0.06] bg-black/25 p-2.5">
-                        <p className="text-xs tracking-normal text-zinc-600">Local</p>
+                      <div className="rounded-lg border border-white/[0.06] bg-[#0a0a0a] p-2.5">
+                        <p className="text-xs text-[#8c8c8c]">Local</p>
                         <div className="mt-1">
                           <DigestChip digest={u.local_digest} />
                         </div>
                       </div>
-                      <div className="rounded-lg border border-white/[0.06] bg-black/25 p-2.5">
-                        <p className="text-xs tracking-normal text-zinc-600">Remote</p>
+                      <div className="rounded-lg border border-white/[0.06] bg-[#0a0a0a] p-2.5">
+                        <p className="text-xs text-[#8c8c8c]">Remote</p>
                         <div className="mt-1">
                           <DigestChip digest={u.remote_digest} highlight={u.update_available} />
                         </div>
@@ -519,7 +519,7 @@ export function UpdatesPage() {
       </section>
 
       {checking && (
-        <p className="flex items-center gap-2 text-xs text-zinc-500">
+        <p className="flex items-center gap-2 text-xs text-[#8c8c8c]">
           <Spinner className="size-3.5" />
           Checking registries
         </p>
@@ -538,7 +538,7 @@ export function UpdatesPage() {
 }
 
 function DigestChip({ digest, highlight = false }: { digest: string | null; highlight?: boolean }) {
-  if (!digest) return <span className="font-mono text-xs text-zinc-600">—</span>;
+  if (!digest) return <span className="font-mono text-xs text-[#8c8c8c]">—</span>;
   return (
     <span
       title={digest}
@@ -546,7 +546,7 @@ function DigestChip({ digest, highlight = false }: { digest: string | null; high
         'inline-flex cursor-help items-center rounded-md border px-2 py-0.5 font-mono text-[11px]',
         highlight
           ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-          : 'border-white/10 bg-black/30 text-zinc-300',
+          : 'border-white/10 bg-[#000000] text-[#d4d4d4]',
       )}
     >
       {shortDigest(digest)}

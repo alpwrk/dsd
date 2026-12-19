@@ -80,7 +80,9 @@ export function InfrastructurePage() {
         }
       />
 
-      {tab === 'systemd' ? <SystemdTab /> : <ProxmoxTab />}
+      <div key={tab} className="animate-panel-in">
+        {tab === 'systemd' ? <SystemdTab /> : <ProxmoxTab />}
+      </div>
     </div>
   );
 }
@@ -255,7 +257,7 @@ function SystemdTab() {
       <Card className="space-y-3 p-3.5">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
+            <div className="inline-flex rounded-lg border border-white/10 bg-[#000000] p-0.5">
               {(
                 [
                   { id: 'system', label: 'System units' },
@@ -268,7 +270,7 @@ function SystemdTab() {
                   onClick={() => applyScope(opt.id)}
                   className={classNames(
                     'rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                    scope === opt.id ? 'bg-white/[0.1] text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200',
+                    scope === opt.id ? 'bg-white/[0.1] text-white shadow-sm' : 'text-[#b3b3b3] hover:text-[#ffffff]',
                   )}
                 >
                   {opt.label}
@@ -279,9 +281,9 @@ function SystemdTab() {
             {scope === 'user' && (
               <form onSubmit={submitUser} className="flex items-center gap-1.5">
                 <div className="relative">
-                  <Terminal className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+                  <Terminal className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
                   <input
-                    className="input mono h-9 w-40 pl-8 text-xs"
+                    className="input mono h-8 w-40 pl-8 text-xs"
                     placeholder="Linux username"
                     value={linuxUser}
                     onChange={(e) => setLinuxUser(e.target.value)}
@@ -297,9 +299,9 @@ function SystemdTab() {
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[200px] flex-1 sm:flex-none">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
               <input
-                className="input h-9 pl-8 text-xs"
+                className="input h-8 pl-8 text-xs"
                 placeholder="Search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -307,7 +309,7 @@ function SystemdTab() {
               />
             </div>
             <select
-              className="input h-9 w-auto text-xs"
+              className="input h-8 w-auto text-xs"
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value as 'all' | 'active' | 'failed' | 'inactive')}
               aria-label="Filter by state"
@@ -381,7 +383,7 @@ function SystemdTab() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                     <th className="px-4 py-2.5 font-semibold">Unit</th>
                     <th className="px-3 py-2.5 font-semibold">Load</th>
                     <th className="px-3 py-2.5 font-semibold">State</th>
@@ -401,10 +403,10 @@ function SystemdTab() {
                               className="mt-1.5"
                             />
                             <div className="min-w-0">
-                              <p className="truncate font-mono text-xs font-medium text-zinc-100" title={unit.name}>
+                              <p className="truncate font-mono text-xs font-medium text-[#ffffff]" title={unit.name}>
                                 {unit.name}
                               </p>
-                              <p className="mt-0.5 truncate text-[11px] text-zinc-500" title={unit.description}>
+                              <p className="mt-0.5 truncate text-[11px] text-[#8c8c8c]" title={unit.description}>
                                 {unit.description || '—'}
                               </p>
                             </div>
@@ -419,12 +421,12 @@ function SystemdTab() {
                           <Badge tone={unitStateTone(unit)} dot>
                             {unit.active}
                           </Badge>
-                          <p className="mt-1 font-mono text-[10px] text-zinc-500">{unit.sub || '—'}</p>
+                          <p className="mt-1 font-mono text-[11px] text-[#8c8c8c]">{unit.sub || '—'}</p>
                         </td>
                         <td className="px-3 py-3 align-top">
                           <div className="flex items-center justify-end gap-1">
                             {busyAction ? (
-                              <span className="flex items-center gap-1.5 px-2 text-[11px] text-zinc-500">
+                              <span className="flex items-center gap-1.5 px-2 text-[11px] text-[#8c8c8c]">
                                 <Spinner className="size-3.5" />
                                 {busyAction}…
                               </span>
@@ -485,8 +487,8 @@ function SystemdTab() {
                 <Card key={`${scope}:${activeUser}:${unit.name}`} className="p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="break-all font-mono text-xs font-semibold text-zinc-100">{unit.name}</p>
-                      <p className="mt-1 line-clamp-2 text-[11px] text-zinc-500">{unit.description || '—'}</p>
+                      <p className="break-all font-mono text-xs font-medium text-[#ffffff]">{unit.name}</p>
+                      <p className="mt-1 line-clamp-2 text-[11px] text-[#8c8c8c]">{unit.description || '—'}</p>
                     </div>
                     <Badge tone={unitStateTone(unit)} dot>
                       {unit.active}
@@ -502,7 +504,7 @@ function SystemdTab() {
                   </div>
                   <div className="mt-3 flex items-center justify-end gap-1 border-t border-white/[0.06] pt-2.5">
                     {busyAction ? (
-                      <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                      <span className="flex items-center gap-1.5 text-[11px] text-[#8c8c8c]">
                         <Spinner className="size-3.5" />
                         {busyAction}…
                       </span>
@@ -546,10 +548,10 @@ function SystemdTab() {
             })}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-zinc-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[#8c8c8c]">
             <span>
-              Showing <span className="font-mono text-zinc-400 tnum">{filtered.length}</span> of{' '}
-              <span className="font-mono text-zinc-400 tnum">{counts.total}</span> units (
+              Showing <span className="font-mono text-[#b3b3b3] tnum">{filtered.length}</span> of{' '}
+              <span className="font-mono text-[#b3b3b3] tnum">{counts.total}</span> units (
               {scope === 'user' ? `user ${activeUser}` : 'system scope'})
             </span>
             <span className="inline-flex items-center gap-1.5">
@@ -658,9 +660,9 @@ function UnitLogsModal({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[180px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
             <input
-              className="input h-9 pl-8 text-xs"
+              className="input h-8 pl-8 text-xs"
               placeholder="Filter"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -679,17 +681,17 @@ function UnitLogsModal({
         {error ? (
           <Notice tone="rose">{error}</Notice>
         ) : loading && !lines ? (
-          <div className="flex h-72 items-center justify-center gap-2 rounded-xl border border-white/[0.07] bg-[#05070a] text-xs text-zinc-500">
+          <div className="flex h-72 items-center justify-center gap-2 rounded-xl border border-white/[0.07] bg-[#000000] text-xs text-[#8c8c8c]">
             <Spinner /> Loading journal entries…
           </div>
         ) : displayed.length === 0 ? (
-          <div className="flex h-72 items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 text-center text-xs text-zinc-500">
+          <div className="flex h-72 items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 text-center text-xs text-[#8c8c8c]">
             {lines && lines.length === 0
               ? 'No journal entries were returned for this unit.'
               : `No lines match “${search}”.`}
           </div>
         ) : (
-          <div className="h-[420px] overflow-auto rounded-xl border border-white/[0.07] bg-[#05070a] px-4 py-3 font-mono text-[11.5px] leading-[1.65]">
+          <div className="h-[420px] overflow-auto rounded-xl border border-white/[0.07] bg-[#000000] px-4 py-3 font-mono text-xs leading-[1.65]">
             {displayed.map((line, i) => (
               <div
                 key={i}
@@ -699,7 +701,7 @@ function UnitLogsModal({
                     ? 'text-rose-300/90'
                     : /\b(warn|warning)\b/i.test(line)
                       ? 'text-amber-200/90'
-                      : 'text-zinc-300',
+                      : 'text-[#d4d4d4]',
                 )}
               >
                 {line}
@@ -838,20 +840,20 @@ function ProxmoxTab() {
                 className={classNames(
                   'flex size-10 shrink-0 items-center justify-center rounded-xl border',
                   status.connected
-                    ? 'border-white/[0.08] bg-white/[0.03] text-neutral-300'
-                    : 'border-white/[0.08] bg-white/[0.03] text-neutral-300',
+                    ? 'border-white/[0.08] bg-white/[0.03] text-[#d4d4d4]'
+                    : 'border-white/[0.08] bg-white/[0.03] text-[#d4d4d4]',
                 )}
               >
                 <Cloud className="size-5" />
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-semibold text-white">Proxmox VE connection</h2>
+                  <h2 className="text-sm font-medium text-white">Proxmox VE connection</h2>
                   <Badge tone={status.connected ? 'emerald' : 'amber'} dot>
                     {status.connected ? 'Connected' : 'Disconnected'}
                   </Badge>
                 </div>
-                <p className="mt-1 text-xs text-zinc-500">
+                <p className="mt-1 text-xs text-[#8c8c8c]">
                   {status.connected
                     ? `${nodes.length} node${nodes.length === 1 ? '' : 's'} · ${guests.length} guest${guests.length === 1 ? '' : 's'} (${runningGuests} running)`
                     : 'The saved API token could not reach the Proxmox API. Check the URL, token permissions and TLS settings.'}
@@ -878,14 +880,14 @@ function ProxmoxTab() {
           {/* Nodes */}
           <section aria-label="Proxmox nodes" className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-[#ffffff]">
                 <Server className="size-4 text-emerald-300" />
                 Cluster nodes
                 <Badge tone="zinc">{nodes.length}</Badge>
               </h2>
             </div>
             {nodes.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-6 text-center text-xs text-zinc-500">
+              <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-6 text-center text-xs text-[#8c8c8c]">
                 No nodes were reported by the Proxmox API.
               </div>
             ) : (
@@ -900,8 +902,8 @@ function ProxmoxTab() {
           {/* Guests */}
           <section aria-label="Proxmox guests" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                <Layers className="size-4 text-neutral-400" />
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-[#ffffff]">
+                <Layers className="size-4 text-[#b3b3b3]" />
                 Virtual machines & LXC containers
                 <Badge tone="zinc">{guests.length}</Badge>
                 <Badge tone={runningGuests > 0 ? 'emerald' : 'zinc'} dot>
@@ -922,7 +924,7 @@ function ProxmoxTab() {
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[1000px] text-left text-sm">
                       <thead>
-                        <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
+                        <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
                           <th className="px-4 py-2.5 font-semibold">Guest</th>
                           <th className="px-3 py-2.5 font-semibold">Kind</th>
                           <th className="px-3 py-2.5 font-semibold">Node</th>
@@ -941,15 +943,15 @@ function ProxmoxTab() {
                           return (
                             <tr key={key} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                               <td className="max-w-[260px] px-4 py-3">
-                                <p className="truncate font-medium text-zinc-100">{g.name}</p>
-                                <p className="mt-0.5 font-mono text-[11px] text-zinc-500">VMID {g.vmid}</p>
+                                <p className="truncate font-semibold text-[#ffffff]">{g.name}</p>
+                                <p className="mt-0.5 font-mono text-[11px] text-[#8c8c8c]">VMID {g.vmid}</p>
                               </td>
                               <td className="px-3 py-3 align-top">
                                 <Badge tone={g.kind === 'lxc' ? 'cyan' : 'violet'} className="">
                                   {g.kind === 'lxc' ? 'LXC' : 'QEMU'}
                                 </Badge>
                               </td>
-                              <td className="px-3 py-3 align-top font-mono text-xs text-zinc-300">{g.node}</td>
+                              <td className="px-3 py-3 align-top font-mono text-xs text-[#d4d4d4]">{g.node}</td>
                               <td className="px-3 py-3 align-top">
                                 <Badge tone={running ? 'emerald' : 'zinc'} dot>
                                   <span className="capitalize">{g.status || 'unknown'}</span>
@@ -960,7 +962,7 @@ function ProxmoxTab() {
                               </td>
                               <td className="min-w-[150px] px-3 py-3 align-top">
                                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                                  <span className="font-mono text-zinc-300">
+                                  <span className="font-mono text-[#d4d4d4]">
                                     {formatBytes(g.mem)} / {formatBytes(g.maxmem)}
                                   </span>
                                   <span className={classNames('font-mono', toneText(pctTone(memPct)))}>
@@ -977,7 +979,7 @@ function ProxmoxTab() {
                               <td className="px-3 py-3 align-top">
                                 <div className="flex items-center justify-end gap-1">
                                   {busyAction ? (
-                                    <span className="flex items-center gap-1.5 text-[11px] capitalize text-zinc-500">
+                                    <span className="flex items-center gap-1.5 text-[11px] capitalize text-[#8c8c8c]">
                                       <Spinner className="size-3.5" />
                                       {busyAction}…
                                     </span>
@@ -1009,8 +1011,8 @@ function ProxmoxTab() {
                       <Card key={key} className="p-4">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-zinc-100">{g.name}</p>
-                            <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                            <p className="truncate text-sm font-semibold text-[#ffffff]">{g.name}</p>
+                            <p className="mt-0.5 font-mono text-[11px] text-[#8c8c8c]">
                               {g.kind.toUpperCase()} · VMID {g.vmid} · {g.node}
                             </p>
                           </div>
@@ -1020,21 +1022,21 @@ function ProxmoxTab() {
                         </div>
                         <div className="mt-3 grid grid-cols-2 gap-3 text-[11px]">
                           <div>
-                            <p className="text-xs tracking-normal text-zinc-600">CPU</p>
+                            <p className="text-xs text-[#8c8c8c]">CPU</p>
                             <div className="mt-1">
                               <PctBar pct={normalizeFraction(g.cpu) * 100} />
                             </div>
                           </div>
                           <div>
-                            <p className="text-xs tracking-normal text-zinc-600">Memory</p>
-                            <p className="mt-1 font-mono text-zinc-300">
+                            <p className="text-xs text-[#8c8c8c]">Memory</p>
+                            <p className="mt-1 font-mono text-[#d4d4d4]">
                               {formatBytes(g.mem)} / {formatBytes(g.maxmem)} ({memPct.toFixed(0)}%)
                             </p>
                           </div>
                         </div>
                         <div className="mt-3 flex items-center justify-end gap-1 border-t border-white/[0.06] pt-2.5">
                           {busyAction ? (
-                            <span className="flex items-center gap-1.5 text-[11px] capitalize text-zinc-500">
+                            <span className="flex items-center gap-1.5 text-[11px] capitalize text-[#8c8c8c]">
                               <Spinner className="size-3.5" />
                               {busyAction}…
                             </span>
@@ -1151,10 +1153,10 @@ function NodeCard({ node }: { node: ProxmoxNode }) {
     <Card className="p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <Server className="size-4 shrink-0 text-neutral-400" />
+          <Server className="size-4 shrink-0 text-[#b3b3b3]" />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-zinc-100">{name}</p>
-            <p className="text-[11px] text-zinc-500">Proxmox VE node</p>
+            <p className="truncate text-sm font-semibold text-[#ffffff]">{name}</p>
+            <p className="text-[11px] text-[#8c8c8c]">Proxmox VE node</p>
           </div>
         </div>
         <Badge tone={ok ? 'emerald' : 'amber'} dot>
@@ -1165,7 +1167,7 @@ function NodeCard({ node }: { node: ProxmoxNode }) {
       <div className="mt-4 space-y-3 text-[11px]">
         <div>
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-zinc-500">
+            <span className="inline-flex items-center gap-1.5 text-[#8c8c8c]">
               <Cpu className="size-3.5" />
               CPU
             </span>
@@ -1178,11 +1180,11 @@ function NodeCard({ node }: { node: ProxmoxNode }) {
 
         <div>
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-zinc-500">
+            <span className="inline-flex items-center gap-1.5 text-[#8c8c8c]">
               <MemoryStick className="size-3.5" />
               Memory
             </span>
-            <span className="font-mono text-zinc-300">
+            <span className="font-mono text-[#d4d4d4]">
               {formatBytes(mem)} / {formatBytes(maxmem)}
             </span>
           </div>
@@ -1191,18 +1193,18 @@ function NodeCard({ node }: { node: ProxmoxNode }) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5 text-zinc-500">
+        <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5 text-[#8c8c8c]">
           <span className="inline-flex items-center gap-1.5">
             <Clock className="size-3.5" />
             Uptime
           </span>
-          <span className="font-mono text-zinc-300">{uptime !== null ? formatUptime(uptime) : '—'}</span>
+          <span className="font-mono text-[#d4d4d4]">{uptime !== null ? formatUptime(uptime) : '—'}</span>
         </div>
 
         {typeof node.maxcpu === 'number' && (
-          <div className="flex items-center justify-between gap-2 text-zinc-500">
+          <div className="flex items-center justify-between gap-2 text-[#8c8c8c]">
             <span>Logical CPUs</span>
-            <span className="font-mono text-zinc-300">{formatNumber(node.maxcpu)}</span>
+            <span className="font-mono text-[#d4d4d4]">{formatNumber(node.maxcpu)}</span>
           </div>
         )}
       </div>
@@ -1282,9 +1284,9 @@ function ProxmoxConfigForm({
     <Card className="overflow-hidden">
       <div className="relative border-b border-white/[0.07] px-5 py-5 sm:px-6">
         <div className="relative flex items-start gap-4">
-          <Cloud className="size-6 shrink-0 text-neutral-300" />
+          <Cloud className="size-6 shrink-0 text-[#d4d4d4]" />
           <div>
-            <h2 className="text-lg font-medium text-white">
+            <h2 className="text-lg font-semibold text-white">
               {configured ? 'Update Proxmox VE connection' : 'Connect Proxmox VE'}
             </h2>
           </div>
@@ -1343,8 +1345,8 @@ function ProxmoxConfigForm({
 
           <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
             <div>
-              <p className="text-sm font-medium text-zinc-200">Allow self-signed TLS certificates</p>
-              <p className="mt-0.5 text-xs text-zinc-500">
+              <p className="text-sm font-semibold text-[#ffffff]">Allow self-signed TLS certificates</p>
+              <p className="mt-0.5 text-xs text-[#8c8c8c]">
                 Default Proxmox installations use a self-signed certificate on port 8006. Disable only if your cluster
                 uses a trusted certificate.
               </p>
@@ -1366,23 +1368,23 @@ function ProxmoxConfigForm({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-black/25 p-4 text-xs leading-relaxed text-zinc-400">
-          <p className="font-medium text-zinc-200">Create an API token</p>
-          <ol className="list-decimal space-y-2 pl-4 text-zinc-400">
+        <div className="space-y-3 rounded-xl border border-white/[0.07] bg-[#0a0a0a] p-4 text-xs leading-relaxed text-[#b3b3b3]">
+          <p className="font-medium text-[#ffffff]">Create an API token</p>
+          <ol className="list-decimal space-y-2 pl-4 text-[#b3b3b3]">
             <li>
-              <span className="font-mono text-zinc-300">Datacenter → Permissions → Users</span> — create{' '}
-              <span className="font-mono text-zinc-300">dsd@pam</span>
+              <span className="font-mono text-[#d4d4d4]">Datacenter → Permissions → Users</span> — create{' '}
+              <span className="font-mono text-[#d4d4d4]">dsd@pam</span>
             </li>
             <li>
-              <span className="font-mono text-zinc-300">Permissions → API Tokens</span> — add token, copy the secret
+              <span className="font-mono text-[#d4d4d4]">Permissions → API Tokens</span> — add token, copy the secret
             </li>
             <li>
-              Grant <span className="font-mono text-zinc-300">PVEAuditor</span> for read-only,{' '}
-              <span className="font-mono text-zinc-300">PVEVMAdmin</span> for control
+              Grant <span className="font-mono text-[#d4d4d4]">PVEAuditor</span> for read-only,{' '}
+              <span className="font-mono text-[#d4d4d4]">PVEVMAdmin</span> for control
             </li>
           </ol>
-          <p className="flex items-start gap-1.5 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
-            {connected ? <Activity className="mt-0.5 size-3.5 shrink-0 text-emerald-400" /> : <X className="mt-0.5 size-3.5 shrink-0 text-zinc-600" />}
+          <p className="flex items-start gap-1.5 border-t border-white/[0.06] pt-3 text-[11px] text-[#8c8c8c]">
+            {connected ? <Activity className="mt-0.5 size-3.5 shrink-0 text-emerald-400" /> : <X className="mt-0.5 size-3.5 shrink-0 text-[#8c8c8c]" />}
             The token secret is stored on the DSD server and never returned by the API.
           </p>
         </div>
