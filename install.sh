@@ -196,6 +196,42 @@ detect_tailscale_ip() {
     esac
 }
 
+detect_lan_ip() {
+    _lan_ip=""
+    if have ip; then
+        _lan_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}') || _lan_ip=""
+    fi
+    if [ -z "$_lan_ip" ] && have hostname; then
+        _lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}') || _lan_ip=""
+    fi
+    case $_lan_ip in
+        [0-9]*.[0-9]*.[0-9]*.[0-9]*) printf '%s' "$_lan_ip" ;;
+        *) return 1 ;;
+    esac
+}
+
+print_qr() {  # $1 = url
+    _qr_url=$1
+    if ! have qrencode; then
+        if [ "$USE_PIXEL" = 1 ]; then
+            printf "  ${_DIM}${_SQE} QR code:${_R} ${_DIM}install qrencode to print a scannable link${_R}\n"
+        else
+            log "  QR code:   install qrencode to print a scannable link"
+        fi
+        return 0
+    fi
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf '\n'
+        printf "  ${_BLUE}${_SQ}${_R} ${_DIM}Scan to open${_R} ${_BLUE_HI}%s${_R}\n\n" "$_qr_url"
+        qrencode -t UTF8 -m 1 -o - "$_qr_url" 2>/dev/null | sed 's/^/  /' || true
+        printf '\n'
+    else
+        log ""
+        log "  Scan to open $_qr_url:"
+        qrencode -t ASCII -m 1 -o - "$_qr_url" 2>/dev/null | sed 's/^/  /' || true
+    fi
+}
+
 # ---------------------------------------------------------------- progress
 bar_str() {  # $1 = filled cells, $2 = empty cells
     if [ "$USE_PIXEL" = 1 ]; then
@@ -986,6 +1022,14 @@ fi
 
 step "Done"
 TS_IP=$(detect_tailscale_ip || true)
+LAN_IP=$(detect_lan_ip || true)
+if [ -n "$TS_IP" ]; then
+    QR_URL="http://$TS_IP:$PORT"
+elif [ -n "$LAN_IP" ]; then
+    QR_URL="http://$LAN_IP:$PORT"
+else
+    QR_URL="http://localhost:$PORT"
+fi
 if [ "$USE_PIXEL" = 1 ]; then
     printf '\n'
     px_box_top 60
@@ -1004,6 +1048,7 @@ if [ "$USE_PIXEL" = 1 ]; then
         printf "${_RULE}${_PX_V}${_R}  ${_DIM}${_SQE}${_R} ${_DIM}Tailscale${_R}  ${_DIM}%-44s${_R} ${_RULE}${_PX_V}${_R}\n" "not detected (use host IP with port $PORT)"
     fi
     px_box_bot 60
+    print_qr "$QR_URL"
     printf '\n'
     printf "  ${_DIM}First run:${_R} ${_SUB}create the admin account in the setup wizard.${_R}\n"
     printf "  ${_DIM}Manage:${_R}    ${_SUB}systemctl {status|restart|stop} dsd${_R}\n"
@@ -1028,6 +1073,7 @@ else
     else
         log "            (on your LAN / over Tailscale, use this machine's IP/hostname with port $PORT)"
     fi
+    print_qr "$QR_URL"
     log "  First run: create the admin account in the browser setup wizard."
     log ""
     log "  Manage:   systemctl {status|restart|stop} dsd   (service installs)"

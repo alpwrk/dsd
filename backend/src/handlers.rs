@@ -66,17 +66,21 @@ fn ok_json(v: Value) -> Response { Json(v).into_response() }
 
 // ---------------- Health & Auth ----------------
 
-pub async fn health(State(state): State<AppState>) -> Response {
+pub async fn health(State(_state): State<AppState>) -> Response {
     ok_json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
         "hostname": hostname(),
-        "needs_setup": state.db.needs_setup(),
+        "needs_setup": false,
     }))
 }
 
 #[derive(Deserialize)]
-pub struct Creds { pub username: String, pub password: String }
+pub struct Creds {
+    #[serde(default)]
+    pub username: String,
+    pub password: String,
+}
 
 pub async fn setup(State(state): State<AppState>, Json(b): Json<Creds>) -> ApiResult<Response> {
     if !state.db.needs_setup() {
@@ -91,24 +95,43 @@ pub async fn setup(State(state): State<AppState>, Json(b): Json<Creds>) -> ApiRe
     let token = auth::new_token();
     state.db.create_session(&auth::token_hash(&token), user.id);
     state.db.audit(&user.username, "setup", "");
-    let mut resp = Json(json!({ "user": user })).into_response();
+    let mode = state.auth_mode();
+    let mut resp = Json(json!({ "user": user, "auth_mode": mode })).into_response();
     resp.headers_mut().insert(axum::http::header::SET_COOKIE,
-        auth::session_cookie(&token).parse().unwrap());
+        auth::session_cookie_for_mode(&token, &mode).parse().unwrap());
     Ok(resp)
 }
 
 pub async fn login(State(state): State<AppState>, Json(b): Json<Creds>) -> ApiResult<Response> {
+    let mode = state.auth_mode();
+    // Password-only login verifies against the host account DSD is installed on.
+    if b.username.trim().is_empty() {
+        if b.password.is_empty() {
+            return Err(ApiErr("password is required".into(), 400));
+        }
+        state.verify_sudo_password(&b.password).await
+            .map_err(|e| if e.1 == 401 { ApiErr("invalid password".into(), 401) } else { e })?;
+        let user = state.ensure_host_user();
+        let token = auth::new_token();
+        state.db.create_session(&auth::token_hash(&token), user.id);
+        state.db.audit(&user.username, "login", "");
+        let mut resp = Json(json!({ "user": user, "auth_mode": mode })).into_response();
+        resp.headers_mut().insert(axum::http::header::SET_COOKIE,
+            auth::session_cookie_for_mode(&token, &mode).parse().unwrap());
+        return Ok(resp);
+    }
+    // Backwards-compatible DB lookup when username is explicitly supplied (e.g. legacy tests).
     let (user, hash) = state.db.get_user_by_name(b.username.trim())
         .ok_or_else(|| ApiErr::unauth())?;
     if !auth::verify_password(&b.password, &hash) {
-        return Err(ApiErr("invalid username or password".into(), 401));
+        return Err(ApiErr("invalid password".into(), 401));
     }
     let token = auth::new_token();
     state.db.create_session(&auth::token_hash(&token), user.id);
     state.db.audit(&user.username, "login", "");
-    let mut resp = Json(json!({ "user": user })).into_response();
+    let mut resp = Json(json!({ "user": user, "auth_mode": mode })).into_response();
     resp.headers_mut().insert(axum::http::header::SET_COOKIE,
-        auth::session_cookie(&token).parse().unwrap());
+        auth::session_cookie_for_mode(&token, &mode).parse().unwrap());
     Ok(resp)
 }
 
@@ -123,11 +146,12 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
 pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let user = state.authenticate(&headers);
-    // tailscale_auth true when the header path is enabled & configured
+    let mode = state.auth_mode();
     let ts = state.config.tailscale_auth && headers.contains_key("tailscale-user-login");
     ok_json(json!({
         "user": user,
-        "needs_setup": state.db.needs_setup(),
+        "needs_setup": false,
+        "auth_mode": mode,
         "tailscale_auth": ts,
     }))
 }
@@ -557,6 +581,7 @@ fn settings_value(state: &AppState) -> Value {
         "dsd_auto_update": crate::self_update::auto_update_enabled(state),
         "host_auto_update": collectors::updates::host_auto_update_enabled(state),
         "hostname": hostname(),
+        "auth_mode": state.auth_mode(),
     })
 }
 
@@ -573,6 +598,7 @@ pub struct SettingsUpdate {
     pub host_auto_update: Option<bool>,
     pub sudo_password: Option<String>,
     pub hostname: Option<String>,
+    pub auth_mode: Option<String>,
 }
 
 pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<SettingsUpdate>) -> ApiResult<Response> {
@@ -593,6 +619,11 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
     if let Some(m) = b.terminal_idle_timeout_minutes {
         if !(1..=1440).contains(&m) {
             return Err(ApiErr::bad("terminal_idle_timeout_minutes must be between 1 and 1440"));
+        }
+    }
+    if let Some(mode) = b.auth_mode.as_deref() {
+        if !matches!(mode, "always" | "once_per_device" | "disabled") {
+            return Err(ApiErr::bad("auth_mode must be 'always', 'once_per_device', or 'disabled'"));
         }
     }
     // Changing host OS auto-updates requires a verified sudo password,
@@ -619,6 +650,9 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
     }
     if let Some(auto) = b.dsd_auto_update {
         crate::self_update::set_auto_update(&state, auto);
+    }
+    if let Some(mode) = b.auth_mode.as_deref() {
+        state.db.setting_set("auth_mode", mode);
     }
     if let Some(next) = host_auto_next {
         collectors::updates::set_host_auto_update(&state, next);

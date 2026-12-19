@@ -8,18 +8,37 @@ import {
   type ReactNode,
 } from 'react';
 import { api, getErrorMessage } from '../lib/api';
-import type { AuthMe, UserInfo } from '../types';
+import type { AuthMe, AuthMode, UserInfo } from '../types';
+
+const UNLOCKED_KEY = 'dsd.unlocked';
+
+function isTabUnlocked(): boolean {
+  try {
+    return window.sessionStorage.getItem(UNLOCKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setTabUnlocked(unlocked: boolean) {
+  try {
+    if (unlocked) window.sessionStorage.setItem(UNLOCKED_KEY, '1');
+    else window.sessionStorage.removeItem(UNLOCKED_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface AuthContextValue {
   loading: boolean;
   error: string | null;
   user: UserInfo | null;
-  needsSetup: boolean;
+  authMode: AuthMode;
   tailscaleAuth: boolean;
   refresh: () => Promise<void>;
-  login: (username: string, password: string) => Promise<void>;
-  setup: (username: string, password: string) => Promise<void>;
+  login: (password: string) => Promise<void>;
   logout: () => Promise<void>;
+  setAuthMode: (mode: AuthMode) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -28,15 +47,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [needsSetup, setNeedsSetup] = useState(false);
+  const [authMode, setAuthModeState] = useState<AuthMode>('always');
   const [tailscaleAuth, setTailscaleAuth] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const me = await api<AuthMe>('/api/auth/me');
-      setUser(me.user);
-      setNeedsSetup(Boolean(me.needs_setup));
+      const mode: AuthMode = me.auth_mode ?? 'always';
+      setAuthModeState(mode);
       setTailscaleAuth(Boolean(me.tailscale_auth));
+      if (mode === 'disabled') {
+        setUser(me.user);
+      } else if (mode === 'always' && !isTabUnlocked()) {
+        // Require the password each time the website is opened in a new tab/window.
+        setUser(null);
+      } else {
+        setUser(me.user);
+      }
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -51,33 +78,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onUnauthorized = () => {
+      setTabUnlocked(false);
       setUser(null);
     };
     window.addEventListener('dsd:unauthorized', onUnauthorized);
     return () => window.removeEventListener('dsd:unauthorized', onUnauthorized);
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await api<{ user: UserInfo }>('/api/auth/login', {
+  const login = useCallback(async (password: string) => {
+    const res = await api<{ user: UserInfo; auth_mode?: AuthMode }>('/api/auth/login', {
       method: 'POST',
-      body: { username, password },
+      body: { password },
     });
+    setTabUnlocked(true);
+    if (res.auth_mode) setAuthModeState(res.auth_mode);
     setUser(res.user);
-    setNeedsSetup(false);
-    setError(null);
-  }, []);
-
-  const setup = useCallback(async (username: string, password: string) => {
-    const res = await api<{ user: UserInfo }>('/api/auth/setup', {
-      method: 'POST',
-      body: { username, password },
-    });
-    setUser(res.user);
-    setNeedsSetup(false);
     setError(null);
   }, []);
 
   const logout = useCallback(async () => {
+    setTabUnlocked(false);
     try {
       await api<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -86,19 +106,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
+  const setAuthMode = useCallback((mode: AuthMode) => {
+    setAuthModeState(mode);
+    if (mode === 'always' || mode === 'once_per_device') {
+      setTabUnlocked(true);
+    }
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       loading,
       error,
       user,
-      needsSetup,
+      authMode,
       tailscaleAuth,
       refresh,
       login,
-      setup,
       logout,
+      setAuthMode,
     }),
-    [loading, error, user, needsSetup, tailscaleAuth, refresh, login, setup, logout],
+    [loading, error, user, authMode, tailscaleAuth, refresh, login, logout, setAuthMode],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

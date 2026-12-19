@@ -47,8 +47,37 @@ pub fn parse_cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<Strin
     None
 }
 
-pub fn session_cookie(token: &str) -> String {
-    format!("dsd_session={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}", 7 * 24 * 3600)
+pub fn host_account_name() -> String {
+    if let Ok(u) = std::env::var("USER") {
+        let u = u.trim();
+        if !u.is_empty() {
+            return sanitize_username(u);
+        }
+    }
+    if let Ok(u) = std::env::var("LOGNAME") {
+        let u = u.trim();
+        if !u.is_empty() {
+            return sanitize_username(u);
+        }
+    }
+    if let Ok(out) = std::process::Command::new("id").arg("-un").output() {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return sanitize_username(&s);
+            }
+        }
+    }
+    "root".into()
+}
+
+pub fn session_cookie_for_mode(token: &str, mode: &str) -> String {
+    match mode {
+        // Session cookie (no Max-Age) so reopening the browser clears it too.
+        "always" => format!("dsd_session={token}; HttpOnly; Path=/; SameSite=Lax"),
+        // Persistent cookie (1 year) for once-per-device logins.
+        _ => format!("dsd_session={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={}", 365 * 24 * 3600),
+    }
 }
 pub fn clear_cookie() -> String {
     "dsd_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0".to_string()

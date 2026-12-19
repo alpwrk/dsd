@@ -251,8 +251,55 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["status"], "ok");
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
-        assert!(v["needs_setup"].as_bool().unwrap());
+        assert!(!v["needs_setup"].as_bool().unwrap());
         assert!(v["hostname"].as_str().unwrap().len() > 0);
+    }
+
+    #[tokio::test]
+    async fn password_only_login_and_auth_modes() {
+        let (app, state) = fresh_app();
+        state.set_test_sudo_password(Some("hostsecret".into()));
+
+        // Default auth_mode is "always".
+        let (st, _h, v) = call(&app, "GET", "/api/auth/me", None, None).await;
+        assert_eq!(st, HttpStatus::OK);
+        assert_eq!(v["auth_mode"], "always");
+        assert!(v["user"].is_null());
+
+        // Wrong password -> 401.
+        let (st, _h, _v) = call(&app, "POST", "/api/auth/login", None,
+            Some(serde_json::json!({ "password": "wrong" }))).await;
+        assert_eq!(st, HttpStatus::UNAUTHORIZED);
+
+        // Correct host password (no username) -> 200 with session cookie (no Max-Age).
+        let (st, h, v) = call(&app, "POST", "/api/auth/login", None,
+            Some(serde_json::json!({ "password": "hostsecret" }))).await;
+        assert_eq!(st, HttpStatus::OK);
+        assert_eq!(v["auth_mode"], "always");
+        let sc = h.get(axum::http::header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(!sc.contains("Max-Age="), "always mode must use session cookie: {sc}");
+        let cookie = cookie_of(&h);
+
+        // Switch to once_per_device -> persistent cookie with Max-Age.
+        let (st, _h, v) = call(&app, "PUT", "/api/settings", Some(&cookie),
+            Some(serde_json::json!({ "auth_mode": "once_per_device" }))).await;
+        assert_eq!(st, HttpStatus::OK);
+        assert_eq!(v["auth_mode"], "once_per_device");
+        let (st, h2, _v) = call(&app, "POST", "/api/auth/login", None,
+            Some(serde_json::json!({ "password": "hostsecret" }))).await;
+        assert_eq!(st, HttpStatus::OK);
+        let sc2 = h2.get(axum::http::header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(sc2.contains("Max-Age="), "once_per_device must use persistent cookie: {sc2}");
+
+        // Switch to disabled -> /api/auth/me authenticates without any cookie.
+        let (st, _h, v) = call(&app, "PUT", "/api/settings", Some(&cookie),
+            Some(serde_json::json!({ "auth_mode": "disabled" }))).await;
+        assert_eq!(st, HttpStatus::OK);
+        assert_eq!(v["auth_mode"], "disabled");
+        let (st, _h, v) = call(&app, "GET", "/api/auth/me", None, None).await;
+        assert_eq!(st, HttpStatus::OK);
+        assert_eq!(v["auth_mode"], "disabled");
+        assert!(!v["user"].is_null());
     }
 
     #[tokio::test]

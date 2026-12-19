@@ -1,43 +1,32 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
-  Clock,
   Container,
   KeyRound,
   Layers,
   RefreshCw,
-  ScrollText,
   Search,
   Server,
-  ShieldCheck,
   Terminal,
-  Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
 import {
   classNames,
-  formatDateTime,
-  formatRelative,
   shortId,
 } from '../lib/format';
 import { containerStateTone } from '../lib/container';
 import type {
-  AuditEntry,
   ContainerInfo,
-  DsdUsersResponse,
   HostUser,
   HostUserServices,
-  Role,
   SystemdUnit,
-  UserInfo,
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Badge,
   Button,
-  buttonClasses,
   Card,
   Drawer,
   EmptyState,
@@ -46,41 +35,17 @@ import {
   Modal,
   Notice,
   PageHeader,
-  RoleBadge,
-  SectionTitle,
   Skeleton,
   StatusDot,
-  Tabs,
   Toggle,
 } from '../components/ui';
-import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
 
-type UsersTab = 'host' | 'dsd';
-
 export function UsersPage() {
-  const [tab, setTab] = useState<UsersTab>('host');
-  const { user: me } = useAuth();
-
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Users & Services"
-        actions={
-          <Tabs<UsersTab>
-            tabs={[
-              { id: 'host', label: 'Host Linux Users', icon: Server },
-              { id: 'dsd', label: 'DSD Users & Audit Log', icon: ShieldCheck },
-            ]}
-            active={tab}
-            onChange={setTab}
-          />
-        }
-      />
-
-      <div key={tab} className="animate-panel-in">
-        {tab === 'host' ? <HostUsersTab /> : <DsdUsersTab currentUserId={me?.id ?? null} currentRole={me?.role ?? 'viewer'} />}
-      </div>
+      <PageHeader title="Services" />
+      <HostUsersTab />
     </div>
   );
 }
@@ -703,414 +668,5 @@ function UserUnitRow({ unit }: { unit: SystemdUnit }) {
         {unit.active} · {unit.sub}
       </Badge>
     </div>
-  );
-}
-
-/* ================================================================== */
-/* DSD users & audit log                                               */
-/* ================================================================== */
-
-function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | null; currentRole: Role }) {
-  const toast = useToast();
-  const confirm = useConfirm();
-  const [data, setData] = useState<DsdUsersResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [auditQuery, setAuditQuery] = useState('');
-
-  const isAdmin = currentRole === 'admin';
-
-  const load = useCallback(async (silent = false) => {
-    if (!isAdmin) {
-      setLoading(false);
-      return;
-    }
-    if (!silent) setLoading(true);
-    try {
-      const res = await api<DsdUsersResponse>('/api/users/dsd');
-      setData({ users: res.users ?? [], audit_log: res.audit_log ?? [] });
-      setError(null);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isAdmin]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (!isAdmin) {
-    return (
-      <Card className="p-6">
-        <Notice tone="amber">
-          Administrator access is required to view and manage DSD accounts and audit logs.
-        </Notice>
-      </Card>
-    );
-  }
-
-  const refresh = () => {
-    setRefreshing(true);
-    void load(true);
-  };
-
-  const deleteUser = async (u: UserInfo) => {
-    const ok = await confirm({
-      title: `Delete DSD user "${u.username}"?`,
-      description: 'This revokes their dashboard sessions and removes their DSD account. The Linux user, if any, is not touched.',
-      confirmLabel: 'Delete User',
-      danger: true,
-    });
-    if (!ok) return;
-    setDeletingId(u.id);
-    try {
-      await api(`/api/users/dsd/${u.id}`, { method: 'DELETE' });
-      toast.success(`DSD user "${u.username}" deleted`);
-      await load(true);
-    } catch (err) {
-      toast.error('Could not delete user', getErrorMessage(err));
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const audit = data?.audit_log ?? [];
-  const filteredAudit = useMemo(() => {
-    const q = auditQuery.trim().toLowerCase();
-    const sorted = [...audit].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-    if (!q) return sorted;
-    return sorted.filter((e) =>
-      [e.username, e.action, e.target, formatDateTime(e.created_at)].join(' ').toLowerCase().includes(q),
-    );
-  }, [audit, auditQuery]);
-
-  return (
-    <div className="space-y-5">
-      {/* DSD users */}
-      <Card className="p-5">
-        <SectionTitle
-          title="Dashboard users"
-          actions={
-            <>
-              <IconButton label="Reload DSD users and audit log" icon={RefreshCw} loading={refreshing} onClick={refresh} />
-              <Button
-                variant="primary"
-                size="sm"
-                icon={UserPlus}
-                disabled={!isAdmin}
-                title={isAdmin ? undefined : 'Admin role required to add DSD users'}
-                onClick={() => setAddOpen(true)}
-              >
-                Add DSD User
-              </Button>
-            </>
-          }
-        />
-
-        {error && !data && (
-          <Notice
-            tone="rose"
-            className="mt-4"
-            action={
-              <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => void load()}>
-                Retry
-              </Button>
-            }
-          >
-            Could not load DSD users: {error}
-          </Notice>
-        )}
-
-        <div className="mt-4">
-          {loading && !data ? (
-            <div className="space-y-2">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-14 w-full" />
-              ))}
-            </div>
-          ) : !data || data.users.length === 0 ? (
-            <EmptyState icon={Users} title="No DSD users" />
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-white/[0.07]">
-              <table className="w-full min-w-[620px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
-                    <th className="px-4 py-2.5 font-semibold">Username</th>
-                    <th className="px-3 py-2.5 font-semibold">Role</th>
-                    <th className="px-3 py-2.5 font-semibold">Created</th>
-                    <th className="px-3 py-2.5 text-right font-semibold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.05]">
-                  {data.users.map((u) => {
-                    const isSelf = currentUserId !== null && u.id === currentUserId;
-                    return (
-                      <tr key={u.id} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
-                        <td className="px-4 py-3">
-                          <div>
-                            <p className="font-semibold text-[#ffffff]">
-                              {u.username}
-                              {isSelf && <span className="ml-1.5 text-[11px] font-normal text-[#8c8c8c]">(you)</span>}
-                            </p>
-                            <p className="font-mono text-[11px] text-[#8c8c8c]">ID {u.id}</p>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <RoleBadge role={u.role} />
-                        </td>
-                        <td className="px-3 py-3 text-xs text-[#8c8c8c]" title={formatDateTime(u.created_at)}>
-                          {formatRelative(u.created_at)}
-                        </td>
-                        <td className="px-3 py-3 text-right">
-                          <IconButton
-                            label={isSelf ? 'You cannot delete your own account' : `Delete ${u.username}`}
-                            icon={Trash2}
-                            tone="danger"
-                            disabled={!isAdmin || isSelf || deletingId === u.id}
-                            loading={deletingId === u.id}
-                            onClick={() => void deleteUser(u)}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </Card>
-
-      {/* Audit log */}
-      <Card className="p-5">
-        <SectionTitle
-          title="Audit log"
-          actions={
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
-              <input
-                className="input h-8 pl-8 text-xs"
-                placeholder="Filter"
-                value={auditQuery}
-                onChange={(e) => setAuditQuery(e.target.value)}
-                aria-label="Filter audit log"
-              />
-            </div>
-          }
-        />
-
-        <div className="mt-4">
-          {loading && !data ? (
-            <Skeleton className="h-48 w-full" />
-          ) : audit.length === 0 ? (
-            <EmptyState
-              icon={ScrollText}
-              title="No audit events yet"
-            />
-          ) : filteredAudit.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-[#8c8c8c]">
-              No audit entries match “{auditQuery}”.
-            </p>
-          ) : (
-            <>
-              <div className="hidden overflow-x-auto rounded-xl border border-white/[0.07] md:block">
-                <table className="w-full min-w-[680px] text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
-                      <th className="px-4 py-2.5 font-semibold">Time</th>
-                      <th className="px-3 py-2.5 font-semibold">User</th>
-                      <th className="px-3 py-2.5 font-semibold">Action</th>
-                      <th className="px-3 py-2.5 font-semibold">Target</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.05]">
-                    {filteredAudit.slice(0, 200).map((entry) => (
-                      <AuditRow key={entry.id} entry={entry} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="space-y-2 md:hidden">
-                {filteredAudit.slice(0, 200).map((entry) => (
-                  <div key={entry.id} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge tone="cyan" className="font-mono">
-                        {entry.action}
-                      </Badge>
-                      <span className="text-[11px] text-[#8c8c8c]" title={formatDateTime(entry.created_at)}>
-                        {formatRelative(entry.created_at)}
-                      </span>
-                    </div>
-                    <p className="mt-2 break-all font-mono text-[11px] text-[#d4d4d4]">{entry.target || '—'}</p>
-                    <p className="mt-1 text-[11px] text-[#8c8c8c]">by {entry.username}</p>
-                  </div>
-                ))}
-              </div>
-              {filteredAudit.length > 200 && (
-                <p className="mt-2 text-center text-[11px] text-[#8c8c8c]">
-                  Showing the 200 most recent of {filteredAudit.length} entries.
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </Card>
-
-      {addOpen && (
-        <AddDsdUserModal
-          onClose={() => setAddOpen(false)}
-          onCreated={() => {
-            void load(true);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function AuditRow({ entry }: { entry: AuditEntry }) {
-  return (
-    <tr className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
-      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-[#8c8c8c]" title={formatDateTime(entry.created_at)}>
-        <span className="inline-flex items-center gap-1.5">
-          <Clock className="size-3.5 text-[#8c8c8c]" />
-          {formatRelative(entry.created_at)}
-        </span>
-      </td>
-      <td className="px-3 py-2.5 text-xs font-medium text-[#ffffff]">
-        <Link to="/users" className="hover:text-emerald-300">
-          {entry.username}
-        </Link>
-      </td>
-      <td className="px-3 py-2.5">
-        <Badge tone="cyan" className="font-mono">
-          {entry.action}
-        </Badge>
-      </td>
-      <td className="max-w-[360px] px-3 py-2.5">
-        <p className="truncate font-mono text-[11px] text-[#b3b3b3]" title={entry.target}>
-          {entry.target || '—'}
-        </p>
-      </td>
-    </tr>
-  );
-}
-
-function AddDsdUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const toast = useToast();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [role, setRole] = useState<Role>('operator');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const name = username.trim();
-    if (!name) {
-      setError('Enter a username');
-      return;
-    }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
-      return;
-    }
-    setSaving(true);
-    try {
-      await api('/api/users/dsd', {
-        method: 'POST',
-        body: { username: name, password, role },
-      });
-      toast.success(`DSD user "${name}" created`, `Role: ${role}`);
-      onCreated();
-      onClose();
-    } catch (err) {
-      const msg = getErrorMessage(err);
-      setError(msg);
-      toast.error('Could not create DSD user', msg);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const roleInfo: Record<Role, string> = {
-    admin: 'Full access — users, settings, updates, deploys',
-    operator: 'Containers, stacks, updates and alerts',
-    viewer: 'Read-only',
-  };
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Add DSD User"
-      icon={UserPlus}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
-          <Button variant="primary" type="submit" form="add-dsd-user-form" loading={saving}>
-            Create DSD User
-          </Button>
-        </>
-      }
-    >
-      <form id="add-dsd-user-form" onSubmit={onSubmit} className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Username" htmlFor="dsd-username">
-            <input
-              id="dsd-username"
-              className="input"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. alex"
-              autoFocus
-              autoComplete="off"
-              disabled={saving}
-            />
-          </Field>
-          <Field label="Password" htmlFor="dsd-password" hint="At least 6 characters">
-            <input
-              id="dsd-password"
-              type="password"
-              className="input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              autoComplete="new-password"
-              disabled={saving}
-            />
-          </Field>
-        </div>
-
-        <Field label="Role" htmlFor="dsd-role">
-          <select
-            id="dsd-role"
-            className="input"
-            value={role}
-            onChange={(e) => setRole(e.target.value as Role)}
-            disabled={saving}
-          >
-            <option value="admin">Admin</option>
-            <option value="operator">Operator</option>
-            <option value="viewer">Viewer</option>
-          </select>
-        </Field>
-        <p className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 text-xs leading-relaxed text-[#b3b3b3]">
-          <span className="font-medium capitalize text-[#ffffff]">{role}:</span> {roleInfo[role]}
-        </p>
-
-        {error && <Notice tone="rose">{error}</Notice>}
-        <span className={classNames('hidden', buttonClasses())} aria-hidden />
-      </form>
-    </Modal>
   );
 }

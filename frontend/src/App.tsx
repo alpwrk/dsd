@@ -9,7 +9,6 @@ import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
 import { Logo } from './components/Logo';
 import { Button, Spinner } from './components/ui';
-import { SetupPage } from './pages/SetupPage';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ContainersPage } from './pages/ContainersPage';
@@ -83,11 +82,10 @@ function AppRoutes() {
 }
 
 function AuthGate() {
-  const { loading, error, user, needsSetup, refresh } = useAuth();
+  const { loading, error, user, refresh } = useAuth();
 
   if (loading) return <BootScreen />;
   if (error && !user) return <BootError message={error} onRetry={refresh} />;
-  if (needsSetup) return <SetupPage />;
   if (!user) return <LoginPage />;
   return <AppRoutes />;
 }

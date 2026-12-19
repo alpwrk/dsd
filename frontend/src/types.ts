@@ -1,4 +1,5 @@
 export type Role = 'admin' | 'operator' | 'viewer';
+export type AuthMode = 'always' | 'once_per_device' | 'disabled';
 
 export interface UserInfo {
   id: number;
@@ -10,6 +11,7 @@ export interface UserInfo {
 export interface AuthMe {
   user: UserInfo | null;
   needs_setup: boolean;
+  auth_mode?: AuthMode;
   tailscale_auth: boolean;
 }
 
@@ -228,6 +230,7 @@ export interface SettingsResponse {
   dsd_auto_update: boolean;
   host_auto_update: boolean;
   hostname: string;
+  auth_mode?: AuthMode;
 }
 
 export interface HostUpdateStatus {

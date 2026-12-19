@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Download, ExternalLink, RefreshCw, RotateCw, Save } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
 import { classNames, formatDateTime, formatRelative } from '../lib/format';
-import type { SelfUpdateStatus, SettingsResponse } from '../types';
+import type { AuthMode, SelfUpdateStatus, SettingsResponse } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useTerminals } from '../contexts/TerminalContext';
@@ -52,6 +52,10 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
   const { setIdleTimeoutMinutes, targets } = useTerminals();
   const { refresh: refreshTelemetry } = useTelemetry();
 
+  const { setAuthMode } = useAuth();
+  const [authModeDraft, setAuthModeDraft] = useState<AuthMode>('always');
+  const [authModeSaving, setAuthModeSaving] = useState(false);
+
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [intervalHours, setIntervalHours] = useState<string>('6');
   const [idleMinutes, setIdleMinutes] = useState<string>('180');
@@ -82,6 +86,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
       setIdleMinutes(String(res.terminal_idle_timeout_minutes));
       setHostnameDraft(res.hostname ?? '');
       setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
+      if (res.auth_mode) setAuthModeDraft(res.auth_mode);
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -207,6 +212,32 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
       toast.success(next ? 'Host auto-updates on' : 'Host auto-updates off');
     } finally {
       setHostAutoSaving(false);
+    }
+  };
+
+  const saveAuthMode = async (mode: AuthMode) => {
+    if (mode === authModeDraft || authModeSaving) return;
+    setAuthModeSaving(true);
+    try {
+      const res = await api<SettingsResponse>('/api/settings', {
+        method: 'PUT',
+        body: { auth_mode: mode },
+      });
+      const saved: AuthMode = res.auth_mode ?? mode;
+      setSettings(res);
+      setAuthModeDraft(saved);
+      setAuthMode(saved);
+      toast.success(
+        saved === 'disabled'
+          ? 'Password prompt disabled'
+          : saved === 'once_per_device'
+            ? 'Password required once per device'
+            : 'Password required every time',
+      );
+    } catch (err) {
+      toast.error('Failed to update password setting', getErrorMessage(err));
+    } finally {
+      setAuthModeSaving(false);
     }
   };
 
@@ -580,6 +611,54 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
           label="Auto-update DSD"
           disabled={!isAdmin || autoUpdateSaving || suApplying}
         />
+      </div>
+    </Card>
+
+    <Card className="p-5 space-y-4">
+      <SectionTitle title="Login" />
+      <p className="text-xs text-[#8c8c8c]">
+        Choose how often DSD asks for the host password.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {(
+          [
+            {
+              id: 'always' as AuthMode,
+              label: 'Every open',
+              hint: 'Ask each time the website opens',
+            },
+            {
+              id: 'once_per_device' as AuthMode,
+              label: 'Once per device',
+              hint: 'Remember each logged-in device',
+            },
+            {
+              id: 'disabled' as AuthMode,
+              label: 'Never ask',
+              hint: 'Open DSD without a password',
+            },
+          ] as const
+        ).map((opt) => {
+          const active = authModeDraft === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={!isAdmin || authModeSaving}
+              onClick={() => void saveAuthMode(opt.id)}
+              className={classNames(
+                'flex flex-col items-start gap-1 border px-3.5 py-3 text-left transition-[background-color,border-color,color] duration-120 ease-out',
+                active
+                  ? 'border-[#2563eb] bg-[#2563eb]/12 text-[#ffffff]'
+                  : 'border-white/[0.09] bg-[#0a0a0a] text-[#b3b3b3] hover:border-white/[0.2] hover:text-[#ffffff]',
+                (!isAdmin || authModeSaving) && 'cursor-not-allowed opacity-60',
+              )}
+            >
+              <span className="text-xs font-semibold">{opt.label}</span>
+              <span className="text-[11px] text-[#8c8c8c]">{opt.hint}</span>
+            </button>
+          );
+        })}
       </div>
     </Card>
 

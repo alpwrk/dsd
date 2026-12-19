@@ -77,11 +77,42 @@ impl AppState {
         }
     }
 
+    /// Auth mode persisted in settings: "always" (default), "once_per_device", or "disabled".
+    pub fn auth_mode(&self) -> String {
+        match self.db.setting_get("auth_mode").as_deref() {
+            Some("once_per_device") => "once_per_device".into(),
+            Some("disabled") => "disabled".into(),
+            _ => "always".into(),
+        }
+    }
+
+    /// Look up or create the backing DB user row for the host account DSD runs under.
+    pub fn ensure_host_user(&self) -> crate::models::UserInfo {
+        let username = crate::auth::host_account_name();
+        if let Some((user, _)) = self.db.get_user_by_name(&username) {
+            return user;
+        }
+        let hash = crate::auth::hash_password(&uuid::Uuid::new_v4().to_string()).unwrap_or_default();
+        if let Ok(user) = self.db.create_user(&username, &hash, "admin") {
+            return user;
+        }
+        // Fallback in-memory admin descriptor if creation raced.
+        crate::models::UserInfo {
+            id: 0,
+            username,
+            role: "admin".into(),
+            created_at: String::new(),
+        }
+    }
+
     /// Resolve the authenticated user for a request.
+    /// - When `auth_mode == "disabled"`, auto-authenticates as the host admin account.
     /// - Session cookie `dsd_session`
     /// - Optional `Tailscale-User-Login` header passthrough (find-or-create admin)
-    /// - Before first setup, everything is open (setup flow needs it).
     pub fn authenticate(&self, headers: &axum::http::HeaderMap) -> Option<crate::models::UserInfo> {
+        if self.auth_mode() == "disabled" {
+            return Some(self.ensure_host_user());
+        }
         if self.config.tailscale_auth {
             if let Some(login) = headers.get("tailscale-user-login").or_else(|| headers.get("Tailscale-User-Login")) {
                 if let Ok(login) = login.to_str() {
@@ -109,9 +140,12 @@ impl AppState {
     }
 
     pub fn require(&self, headers: &axum::http::HeaderMap, min_role: &str) -> Result<Option<crate::models::UserInfo>, crate::auth::ApiErr> {
+        if self.auth_mode() == "disabled" {
+            return Ok(Some(self.ensure_host_user()));
+        }
         if self.db.needs_setup() {
-            // Pre-setup bootstrap window: allow everything so the first-run
-            // wizard (and health probes) work before an admin exists.
+            // Pre-setup bootstrap window: allow everything so health probes
+            // and tests work before any DB row exists.
             return Ok(self.authenticate(headers));
         }
         match self.authenticate(headers) {

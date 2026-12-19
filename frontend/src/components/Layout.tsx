@@ -21,7 +21,7 @@ import { useTelemetry } from '../contexts/TelemetryContext';
 import { useStatus } from '../contexts/StatusContext';
 import { classNames } from '../lib/format';
 import { DockerIcon, TailscaleIcon } from './BrandIcons';
-import { IconButton, type IconComponent } from './ui';
+import { type IconComponent } from './ui';
 import { PowerModal } from './PowerModal';
 import { SelfUpdateModal } from './SelfUpdateModal';
 
@@ -53,7 +53,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: 'Admin',
     items: [
-      { to: '/users', label: 'Users & Services', icon: Users },
+      { to: '/users', label: 'Services', icon: Users },
       { to: '/settings', label: 'Settings', icon: Settings2 },
     ],
   },
@@ -83,7 +83,7 @@ function tailscaleSummary(tailscale: ReturnType<typeof useStatus>['tailscale'], 
 
 export function Layout() {
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, authMode, logout } = useAuth();
   const { snapshot } = useTelemetry();
   const { tailscale, tailscaleLoading, activeAlerts } = useStatus();
 
@@ -243,26 +243,23 @@ export function Layout() {
         </div>
       </nav>
 
-      {/* Account footer (no avatar/pfp) */}
-      <div className="shrink-0 border-t border-white/[0.09] p-3">
-        <div
-          className={classNames(
-            'flex items-center gap-2 px-2 py-1',
-            collapsed && 'lg:justify-center lg:px-0',
-          )}
-        >
-          <div className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-            <p className="truncate text-[13px] font-semibold leading-tight text-[#ffffff]">{user?.username}</p>
-            <p className="mt-0.5 truncate text-xs capitalize leading-tight text-[#8c8c8c]">{user?.role ?? 'viewer'}</p>
-          </div>
-          <IconButton
-            label="Sign out"
-            icon={LogOut}
+      {/* Minimal footer (no DSD account/pfp) */}
+      {authMode !== 'disabled' && (
+        <div className="shrink-0 border-t border-white/[0.09] p-3">
+          <button
+            type="button"
             onClick={() => void logout()}
-            className="size-8 hover:bg-[#e5484d]/14 hover:text-[#f59ea0]"
-          />
+            title={collapsed ? 'Log out' : undefined}
+            className={classNames(
+              'flex h-8 w-full items-center gap-2.5 border border-transparent px-2.5 text-[13px] font-medium text-[#b3b3b3] transition-colors duration-120 ease-out hover:bg-[#e5484d]/14 hover:text-[#f59ea0]',
+              collapsed && 'lg:justify-center lg:px-0',
+            )}
+          >
+            <LogOut className="size-4 shrink-0" />
+            <span className={classNames('truncate', collapsed && 'lg:hidden')}>Log out</span>
+          </button>
         </div>
-      </div>
+      )}
     </div>
   );
 
