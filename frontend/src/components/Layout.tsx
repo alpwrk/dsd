@@ -243,23 +243,35 @@ export function Layout() {
         </div>
       </nav>
 
-      {/* Minimal footer (no DSD account/pfp) */}
-      {authMode !== 'disabled' && (
-        <div className="shrink-0 border-t border-white/[0.09] p-3">
-          <button
-            type="button"
-            onClick={() => void logout()}
-            title={collapsed ? 'Log out' : undefined}
+      {/* Minimal footer (host account name + Log out, no role/pfp) */}
+      <div className="shrink-0 border-t border-white/[0.09] p-3">
+        <div
+          className={classNames(
+            'flex items-center gap-2 px-2 py-1',
+            collapsed && 'lg:justify-center lg:px-0',
+          )}
+        >
+          <p
             className={classNames(
-              'flex h-8 w-full items-center gap-2.5 border border-transparent px-2.5 text-[13px] font-medium text-[#b3b3b3] transition-colors duration-120 ease-out hover:bg-[#e5484d]/14 hover:text-[#f59ea0]',
-              collapsed && 'lg:justify-center lg:px-0',
+              'min-w-0 flex-1 truncate text-[13px] font-semibold text-[#ffffff]',
+              collapsed && 'lg:hidden',
             )}
           >
-            <LogOut className="size-4 shrink-0" />
-            <span className={classNames('truncate', collapsed && 'lg:hidden')}>Log out</span>
-          </button>
+            {user?.username}
+          </p>
+          {authMode !== 'disabled' && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              title="Log out"
+              aria-label="Log out"
+              className="flex size-8 shrink-0 items-center justify-center text-[#b3b3b3] transition-colors duration-120 ease-out hover:bg-[#e5484d]/14 hover:text-[#f59ea0]"
+            >
+              <LogOut className="size-4" />
+            </button>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 
