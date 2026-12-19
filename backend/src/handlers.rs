@@ -482,15 +482,93 @@ fn urlencode(s: &str) -> String {
 pub async fn updates(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     state.require(&headers, "viewer")?;
     let containers = collectors::updates::build_updates(&state, false).await;
-    let hp = collectors::updates::host_packages(&state).await;
-    Ok(ok_json(json!({ "containers": containers, "host_packages": hp })))
+    let hp = collectors::updates::host_packages_cached(&state);
+    Ok(ok_json(json!({
+        "containers": containers,
+        "host_packages": hp,
+        "check_interval_hours": collectors::updates::update_interval_hours(&state),
+        "last_checked_at": collectors::updates::last_check_at(&state),
+        "next_check_at": collectors::updates::next_check_at(&state),
+    })))
 }
 
 pub async fn updates_check(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     state.require(&headers, "operator")?;
-    let containers = collectors::updates::build_updates(&state, true).await;
-    let hp = collectors::updates::host_packages(&state).await;
-    Ok(ok_json(json!({ "containers": containers, "host_packages": hp })))
+    let (containers, hp) = collectors::updates::run_full_check(&state).await;
+    Ok(ok_json(json!({
+        "containers": containers,
+        "host_packages": hp,
+        "check_interval_hours": collectors::updates::update_interval_hours(&state),
+        "last_checked_at": collectors::updates::last_check_at(&state),
+        "next_check_at": collectors::updates::next_check_at(&state),
+    })))
+}
+
+// ---------------- Settings ----------------
+
+pub async fn settings_get(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({
+        "update_check_interval_hours": collectors::updates::update_interval_hours(&state),
+        "terminal_idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(&state),
+        "last_update_check_at": collectors::updates::last_check_at(&state),
+        "next_update_check_at": collectors::updates::next_check_at(&state),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct SettingsUpdate {
+    pub update_check_interval_hours: Option<u64>,
+    pub terminal_idle_timeout_minutes: Option<u64>,
+}
+
+pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<SettingsUpdate>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if let Some(h) = b.update_check_interval_hours {
+        if h > 168 {
+            return Err(ApiErr::bad("update_check_interval_hours must be between 0 and 168"));
+        }
+        state.db.setting_set("update_check_interval_hours", &h.to_string());
+    }
+    if let Some(m) = b.terminal_idle_timeout_minutes {
+        if !(1..=1440).contains(&m) {
+            return Err(ApiErr::bad("terminal_idle_timeout_minutes must be between 1 and 1440"));
+        }
+        state.db.setting_set("terminal_idle_timeout_minutes", &m.to_string());
+    }
+    state.settings_changed.notify_waiters();
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "settings-update", "");
+    }
+    Ok(ok_json(json!({
+        "ok": true,
+        "update_check_interval_hours": collectors::updates::update_interval_hours(&state),
+        "terminal_idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(&state),
+        "last_update_check_at": collectors::updates::last_check_at(&state),
+        "next_update_check_at": collectors::updates::next_check_at(&state),
+    })))
+}
+
+// ---------------- Persistent Terminals ----------------
+
+pub async fn terminals_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let sessions = state.terminals.list().await;
+    Ok(ok_json(json!({
+        "sessions": sessions,
+        "idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(&state),
+    })))
+}
+
+pub async fn terminal_delete(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    if !state.terminals.remove(&id).await {
+        return Err(ApiErr::not_found("terminal session not found"));
+    }
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "terminal-close", &id);
+    }
+    Ok(ok_json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

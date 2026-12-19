@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import {
+  Clock,
   Container,
   Plus,
   RefreshCw,
@@ -13,10 +14,11 @@ import {
 } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
 import { wsUrl } from '../lib/ws';
-import { classNames, shortId } from '../lib/format';
+import { classNames } from '../lib/format';
 import { isContainerRunning } from '../lib/container';
 import type { ContainerInfo } from '../types';
 import { useTelemetry } from '../contexts/TelemetryContext';
+import { useTerminals, type TerminalTarget } from '../contexts/TerminalContext';
 import {
   Badge,
   Button,
@@ -29,122 +31,94 @@ import {
   StatusDot,
 } from '../components/ui';
 
-interface TerminalTarget {
-  key: string;
-  mode: 'host' | 'container';
-  runtimeId?: string;
-  containerId?: string;
-  label: string;
-  sublabel: string;
-}
-
-const HOST_TARGET: TerminalTarget = {
-  key: 'host',
-  mode: 'host',
-  label: 'Host Shell',
-  sublabel: 'root@host',
-};
-
-function makeContainerTarget(runtimeId: string, containerId: string, name?: string | null): TerminalTarget {
-  return {
-    key: `container:${runtimeId}:${containerId}`,
-    mode: 'container',
-    runtimeId,
-    containerId,
-    label: name?.trim() || `container ${shortId(containerId, 8)}`,
-    sublabel: `${runtimeId} · ${shortId(containerId, 10)}`,
-  };
-}
-
 type ConnStatus = 'connecting' | 'open' | 'closed';
+
+function formatIdleLimit(mins: number): string {
+  if (mins >= 60 && mins % 60 === 0) return `${mins / 60}h`;
+  return `${mins}m`;
+}
 
 export function TerminalPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { snapshot } = useTelemetry();
+  const {
+    targets,
+    activeKey,
+    idleTimeoutMinutes,
+    setActiveKey,
+    openContainer,
+    openContainerParams,
+    closeTab,
+    refreshSessions,
+  } = useTerminals();
 
-  const initialTarget = useMemo<TerminalTarget | null>(() => {
-    const mode = searchParams.get('mode');
-    const runtimeId = searchParams.get('runtime_id');
-    const containerId = searchParams.get('container_id');
-    if (mode === 'container' && runtimeId && containerId) {
-      return makeContainerTarget(runtimeId, containerId, searchParams.get('name'));
-    }
-    return null;
-    // Initial URL is consumed once on mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const [targets, setTargets] = useState<TerminalTarget[]>(() =>
-    initialTarget ? [HOST_TARGET, initialTarget] : [HOST_TARGET],
-  );
-  const [activeKey, setActiveKey] = useState<string>(() => initialTarget?.key ?? HOST_TARGET.key);
   const [pickerOpen, setPickerOpen] = useState(false);
   const paramsClearedRef = useRef(false);
 
   useEffect(() => {
+    void refreshSessions();
+  }, [refreshSessions]);
+
+  useEffect(() => {
     if (paramsClearedRef.current) return;
     paramsClearedRef.current = true;
+    const mode = searchParams.get('mode');
+    const runtimeId = searchParams.get('runtime_id');
+    const containerId = searchParams.get('container_id');
+    if (mode === 'container' && runtimeId && containerId) {
+      openContainerParams(runtimeId, containerId, searchParams.get('name'));
+    }
     if (searchParams.toString()) {
       setSearchParams({}, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const hostTarget = useMemo<TerminalTarget>(
-    () => ({
-      ...HOST_TARGET,
-      sublabel: snapshot?.hostname ? `root@${snapshot.hostname}` : 'root@host',
-    }),
+  const resolveHost = useCallback(
+    (target: TerminalTarget): TerminalTarget =>
+      target.mode === 'host'
+        ? {
+            ...target,
+            sublabel: snapshot?.hostname ? `root@${snapshot.hostname}` : target.sublabel,
+          }
+        : target,
     [snapshot?.hostname],
   );
 
-  const openContainer = useCallback((c: ContainerInfo) => {
-    const target = makeContainerTarget(c.runtime_id, c.id, c.name);
-    setTargets((prev) => (prev.some((t) => t.key === target.key) ? prev : [...prev, target]));
-    setActiveKey(target.key);
-    setPickerOpen(false);
-  }, []);
-
-  const closeTab = useCallback((key: string) => {
-    setTargets((prev) => {
-      const next = prev.filter((t) => t.key !== key);
-      if (next.length === 0) return [HOST_TARGET];
-      setActiveKey((cur) => {
-        if (cur !== key) return cur;
-        const idx = prev.findIndex((t) => t.key === key);
-        const fallback = next[Math.min(idx, next.length - 1)] ?? HOST_TARGET;
-        return fallback.key;
-      });
-      return next;
-    });
-  }, []);
+  const handleOpenContainer = useCallback(
+    (c: ContainerInfo) => {
+      openContainer(c);
+      setPickerOpen(false);
+    },
+    [openContainer],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#06080c]">
       {/* Top bar */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.07] bg-[#0a0d12] px-3 py-2 sm:px-4">
         <div className="flex items-center gap-2 pr-1">
-          <div className="flex size-8 items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
+          <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-neutral-200">
             <SquareTerminal className="size-4" />
           </div>
           <div className="hidden sm:block">
             <p className="text-xs font-semibold leading-tight text-zinc-100">Terminal</p>
-            <p className="text-[10px] leading-tight text-zinc-500">Host &amp; container shells</p>
+            <p className="text-[10px] leading-tight text-zinc-500">Persistent host &amp; container shells</p>
           </div>
         </div>
 
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {targets.map((target) => {
-            const resolved = target.key === HOST_TARGET.key ? hostTarget : target;
+            const resolved = resolveHost(target);
             const isActive = activeKey === target.key;
-            const isHost = target.key === HOST_TARGET.key;
+            const isHost = target.key === 'host';
             return (
               <div
                 key={target.key}
                 className={classNames(
                   'group inline-flex max-w-[220px] shrink-0 items-center gap-1 rounded-lg border pl-2.5 pr-1 text-xs font-medium transition-colors',
                   isActive
-                    ? 'border-emerald-500/30 bg-emerald-500/[0.1] text-emerald-100'
+                    ? 'border-[#5b72f5]/45 bg-[#5b72f5]/15 text-[#f1f3f7]'
                     : 'border-white/[0.07] bg-white/[0.025] text-zinc-400 hover:border-white/15 hover:bg-white/[0.05] hover:text-zinc-200',
                 )}
               >
@@ -154,20 +128,20 @@ export function TerminalPage() {
                   className="inline-flex min-w-0 items-center gap-1.5 py-1.5"
                   title={`${resolved.label} — ${resolved.sublabel}`}
                 >
-                  {isHost ? (
-                    <SquareTerminal className={classNames('size-3.5 shrink-0', isActive ? 'text-emerald-300' : 'text-zinc-500')} />
+                  {target.mode === 'host' ? (
+                    <SquareTerminal className={classNames('size-3.5 shrink-0', isActive ? 'text-blue-300' : 'text-zinc-500')} />
                   ) : (
-                    <Container className={classNames('size-3.5 shrink-0', isActive ? 'text-cyan-300' : 'text-zinc-500')} />
+                    <Container className={classNames('size-3.5 shrink-0', isActive ? 'text-blue-300' : 'text-zinc-500')} />
                   )}
                   <span className="truncate">{resolved.label}</span>
                 </button>
                 {!isHost && (
                   <button
                     type="button"
-                    onClick={() => closeTab(target.key)}
+                    onClick={() => void closeTab(target.key)}
                     className="rounded-md p-1 text-zinc-500 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
                     aria-label={`Close ${resolved.label} tab`}
-                    title="Close tab"
+                    title="Close and terminate session"
                   >
                     <X className="size-3" />
                   </button>
@@ -178,13 +152,22 @@ export function TerminalPage() {
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-lg border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition-colors hover:border-emerald-500/35 hover:bg-emerald-500/[0.08] hover:text-emerald-200"
+            className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-lg border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition-colors hover:border-[#5b72f5]/50 hover:bg-[#5b72f5]/10 hover:text-[#f1f3f7]"
             title="Open a container shell in a new tab"
           >
             <Plus className="size-3.5" />
             Container shell
           </button>
         </div>
+
+        <Link
+          to="/alerts?tab=settings"
+          className="hidden items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10px] text-neutral-400 transition-colors hover:border-white/20 hover:text-neutral-200 md:inline-flex"
+          title="Change terminal inactivity timeout in Settings"
+        >
+          <Clock className="size-3" />
+          Idle timeout: {formatIdleLimit(idleTimeoutMinutes)}
+        </Link>
 
         <span className="hidden font-mono text-[10px] text-zinc-600 lg:block">
           {targets.length} session{targets.length === 1 ? '' : 's'}
@@ -194,10 +177,10 @@ export function TerminalPage() {
       {/* Panes */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {targets.map((target) => {
-          const resolved = target.key === HOST_TARGET.key ? hostTarget : target;
+          const resolved = resolveHost(target);
           return (
             <TerminalPane
-              key={resolved.key}
+              key={resolved.sessionId}
               target={resolved}
               active={resolved.key === activeKey}
             />
@@ -206,7 +189,7 @@ export function TerminalPage() {
       </div>
 
       {pickerOpen && (
-        <ContainerShellPicker onClose={() => setPickerOpen(false)} onPick={openContainer} />
+        <ContainerShellPicker onClose={() => setPickerOpen(false)} onPick={handleOpenContainer} />
       )}
     </div>
   );
@@ -345,7 +328,15 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
     }
     setStatus('connecting');
 
-    const params = new URLSearchParams({ mode: target.mode });
+    const params = new URLSearchParams({
+      mode: target.mode,
+      session_id: target.sessionId,
+      label: target.label,
+    });
+    if (term.cols > 0 && term.rows > 0) {
+      params.set('cols', String(term.cols));
+      params.set('rows', String(term.rows));
+    }
     if (target.mode === 'container' && target.runtimeId && target.containerId) {
       params.set('runtime_id', target.runtimeId);
       params.set('container_id', target.containerId);
@@ -384,6 +375,17 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
       if (!t) return;
       const data: unknown = ev.data;
       if (typeof data === 'string') {
+        try {
+          const parsed = JSON.parse(data) as { type?: string; reattached?: boolean };
+          if (parsed && parsed.type === 'session') {
+            if (parsed.reattached) {
+              t.clear();
+            }
+            return;
+          }
+        } catch {
+          // plain terminal text
+        }
         t.write(data);
       } else if (data instanceof ArrayBuffer) {
         t.write(new TextDecoder().decode(data));

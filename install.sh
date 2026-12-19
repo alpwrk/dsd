@@ -833,7 +833,7 @@ log "            (on your LAN / over Tailscale, use this machine's IP/hostname w
 log "  First run: create the admin account in the browser setup wizard."
 log ""
 log "  Manage:   systemctl {status|restart|stop} dsd   (service installs)"
-log "  Uninstall: re-run this script with --uninstall"
+log "  Uninstall: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --uninstall"
 if [ "$DRY_RUN" = 1 ]; then
     log ""
     log "DRY RUN complete - nothing was changed."

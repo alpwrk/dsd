@@ -23,13 +23,15 @@ pub struct AppState {
     pub sampler: Arc<std::sync::Mutex<Sampler>>,
     pub jobs: Arc<Mutex<HashMap<String, InstallJob>>>,
     pub runtimes_cache: Arc<Mutex<Vec<crate::models::RuntimeInfo>>>,
+    pub terminals: Arc<crate::terminal::TerminalManager>,
+    pub settings_changed: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
     pub fn new(db: Arc<Db>, config: Config) -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
-            .user_agent("DSD/0.1.0")
+            .user_agent(format!("DSD/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_default();
         let (tx, _) = broadcast::channel(256);
@@ -39,6 +41,8 @@ impl AppState {
             sampler: Arc::new(std::sync::Mutex::new(Sampler::new())),
             jobs: Arc::new(Mutex::new(HashMap::new())),
             runtimes_cache: Arc::new(Mutex::new(Vec::new())),
+            terminals: Arc::new(crate::terminal::TerminalManager::new()),
+            settings_changed: Arc::new(tokio::sync::Notify::new()),
         }
     }
 

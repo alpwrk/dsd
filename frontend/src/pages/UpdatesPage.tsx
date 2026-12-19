@@ -55,6 +55,9 @@ export function UpdatesPage() {
       setData({
         containers: res.containers ?? [],
         host_packages: res.host_packages ?? { manager: null, pending_count: 0, checked_at: null },
+        check_interval_hours: res.check_interval_hours,
+        last_checked_at: res.last_checked_at ?? null,
+        next_check_at: res.next_check_at ?? null,
       });
       setError(null);
     } catch (err) {
@@ -76,6 +79,9 @@ export function UpdatesPage() {
         setData({
           containers: res.containers,
           host_packages: res.host_packages ?? { manager: null, pending_count: 0, checked_at: null },
+          check_interval_hours: res.check_interval_hours,
+          last_checked_at: res.last_checked_at ?? null,
+          next_check_at: res.next_check_at ?? null,
         });
       } else {
         await load(true);
@@ -128,12 +134,13 @@ export function UpdatesPage() {
   const updatesAvailable = useMemo(() => containers.filter((c) => c.update_available).length, [containers]);
   const hostPkgs = data?.host_packages;
   const lastChecked = useMemo(() => {
-    const candidates = [hostPkgs?.checked_at, ...containers.map((c) => c.checked_at)].filter(
+    const candidates = [data?.last_checked_at, hostPkgs?.checked_at, ...containers.map((c) => c.checked_at)].filter(
       (v): v is string => Boolean(v),
     );
     if (candidates.length === 0) return null;
     return candidates.sort().slice(-1)[0];
-  }, [containers, hostPkgs]);
+  }, [data?.last_checked_at, containers, hostPkgs]);
+  const intervalHours = data?.check_interval_hours ?? 6;
 
   return (
     <div className="space-y-5">
@@ -223,7 +230,14 @@ export function UpdatesPage() {
           <div className="min-w-0">
             <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Last checked</p>
             <p className="mt-0.5 truncate text-sm font-semibold text-white" title={lastChecked ? formatDateTime(lastChecked) : undefined}>
-              {lastChecked ? formatRelative(lastChecked) : 'Not checked yet'}
+              {lastChecked ? formatRelative(lastChecked) : 'Never checked'}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+              {intervalHours > 0 ? `Auto every ${intervalHours}h` : 'Manual only'}
+              {' · '}
+              <Link to="/alerts?tab=settings" className="text-blue-400 hover:underline">
+                Configure
+              </Link>
             </p>
           </div>
         </Card>

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-19
+### Added
+- **Settings tab** (`Alerts & Settings -> Settings`, `/api/settings`) to configure automatic update check interval (default **6 hours**, `0` = manual only) and persistent terminal inactivity timeout (default **180 minutes / 3 hours**).
+- **Persistent Web Terminals** (`backend/src/terminal.rs`, `TerminalContext.tsx`, `GET /api/terminals`, `DELETE /api/terminals/:id`): shells stay alive across tab/route switches and browser reloads with 256 KB scrollback replay, rootless Podman `exec` user switching, and automatic idle reaping.
+- **Direct Podman/Docker compose fallback** in `compose.rs`: deploying, editing/redeploying, and removing stacks works on pure Podman hosts (e.g. Rocky Linux 10 / Podman 6) even when `podman-compose`/`docker-compose` is not installed.
+
+### Fixed
+- **Host package updates:** Added real `dnf check-update -q` (and `apk`) detection with `LC_ALL=C` parsing; removed fake `"just now"` `checked_at` timestamp — now persisted in SQLite and updated only by real checks or the 6-hour background scheduler.
+- **Container image updates:** Inspected image `RepoDigests` / `Digest` instead of local config ID, matched multi-arch platform manifest digests to eliminate false positives, and fixed `apply_update`'s broken `fromImage` parsing (`rsplit(':').next()` previously pulled `latest` as the repo name!).
+- **Installer UX:** Printed exact piped `| sh -s -- --uninstall` command.
+
 ## [0.1.4] - 2026-12-19
 ### Added
 - POSIX `sh` prebuilt-binary installer (`install.sh`), offline test suite (`tests/install_test.sh`), and GitHub Actions static musl release workflow (`.github/workflows/release.yml` for `x86_64`, `aarch64`, and `armv7`).

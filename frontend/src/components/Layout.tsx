@@ -345,9 +345,9 @@ export function Layout() {
             </Link>
             {user?.role === 'admin' && (
               <Link
-                to="/alerts"
+                to="/alerts?tab=settings"
                 className="hidden h-7 w-7 items-center justify-center rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7] sm:inline-flex"
-                title="Alerts & settings"
+                title="Settings"
               >
                 <Settings2 className="size-3.5" />
               </Link>

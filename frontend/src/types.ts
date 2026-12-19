@@ -215,6 +215,29 @@ export interface HostPackages {
 export interface UpdatesResponse {
   containers: ContainerUpdate[];
   host_packages: HostPackages;
+  check_interval_hours?: number;
+  last_checked_at?: string | null;
+  next_check_at?: string | null;
+}
+
+export interface SettingsResponse {
+  update_check_interval_hours: number;
+  terminal_idle_timeout_minutes: number;
+  last_update_check_at: string | null;
+  next_update_check_at: string | null;
+}
+
+export interface TerminalSessionInfo {
+  id: string;
+  mode: 'host' | 'container';
+  runtime_id: string | null;
+  container_id: string | null;
+  label: string;
+  sublabel: string;
+  created_at: number;
+  last_activity: number;
+  idle_secs: number;
+  alive: boolean;
 }
 
 export interface TailscaleNode {

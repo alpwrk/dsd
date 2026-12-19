@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bell,
@@ -14,6 +15,9 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Save,
+  Settings2,
+  SquareTerminal,
   Timer,
   Trash2,
   Webhook,
@@ -41,11 +45,13 @@ import type {
   AlertRule,
   AlertsResponse,
   Bookmark,
+  SettingsResponse,
   WebhookConfig,
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useStatus } from '../contexts/StatusContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
+import { useTerminals } from '../contexts/TerminalContext';
 import { BookmarkModal } from '../components/BookmarkModal';
 import {
   Badge,
@@ -68,7 +74,7 @@ import {
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
 
-type AlertsTab = 'events' | 'rules' | 'webhooks' | 'bookmarks';
+type AlertsTab = 'events' | 'rules' | 'webhooks' | 'bookmarks' | 'settings';
 type EventFilter = 'all' | 'active' | 'resolved';
 
 function eventTimestamp(e: AlertEvent): number {
@@ -100,7 +106,23 @@ export function AlertsPage() {
   const { alertEvents, lastAlert } = useTelemetry();
   const canOperate = user?.role === 'admin' || user?.role === 'operator';
 
-  const [tab, setTab] = useState<AlertsTab>('events');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = ((): AlertsTab => {
+    const t = searchParams.get('tab');
+    if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks' || t === 'settings') return t;
+    return 'events';
+  })();
+  const [tab, setTab] = useState<AlertsTab>(initialTab);
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks' || t === 'settings') {
+      setTab(t);
+    }
+  }, [searchParams]);
+  const changeTab = (next: AlertsTab) => {
+    setTab(next);
+    setSearchParams(next === 'events' ? {} : { tab: next }, { replace: true });
+  };
   const [data, setData] = useState<AlertsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -199,9 +221,10 @@ export function AlertsPage() {
           { id: 'rules', label: 'Alert Rules', icon: Gauge, count: rules.length },
           { id: 'webhooks', label: 'Webhook Channels', icon: Webhook, count: webhooks.length },
           { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkIcon },
+          { id: 'settings', label: 'Settings', icon: Settings2 },
         ]}
         active={tab}
-        onChange={setTab}
+        onChange={changeTab}
       />
 
       {error && !data && (
@@ -246,6 +269,8 @@ export function AlertsPage() {
       )}
 
       {tab === 'bookmarks' && <BookmarksTab canOperate={canOperate} />}
+
+      {tab === 'settings' && <SettingsTab isAdmin={user?.role === 'admin'} />}
     </div>
   );
 }
@@ -1721,5 +1746,229 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
         />
       )}
     </div>
+  );
+}
+
+/* ================================================================== */
+/* System settings                                                     */
+/* ================================================================== */
+
+function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
+  const toast = useToast();
+  const { setIdleTimeoutMinutes, targets } = useTerminals();
+
+  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [intervalHours, setIntervalHours] = useState<string>('6');
+  const [idleMinutes, setIdleMinutes] = useState<string>('180');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api<SettingsResponse>('/api/settings');
+      setSettings(res);
+      setIntervalHours(String(res.update_check_interval_hours));
+      setIdleMinutes(String(res.terminal_idle_timeout_minutes));
+      setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
+      setError(null);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [setIdleTimeoutMinutes]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    const h = Number(intervalHours);
+    const m = Number(idleMinutes);
+    if (!Number.isInteger(h) || h < 0 || h > 168) {
+      toast.error('Invalid update interval', 'Enter a whole number of hours between 0 (manual) and 168.');
+      return;
+    }
+    if (!Number.isInteger(m) || m < 1 || m > 1440) {
+      toast.error('Invalid terminal timeout', 'Enter a whole number of minutes between 1 and 1440.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api<SettingsResponse>('/api/settings', {
+        method: 'PUT',
+        body: {
+          update_check_interval_hours: h,
+          terminal_idle_timeout_minutes: m,
+        },
+      });
+      setSettings(res);
+      setIntervalHours(String(res.update_check_interval_hours));
+      setIdleMinutes(String(res.terminal_idle_timeout_minutes));
+      setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
+      toast.success('Settings saved', 'Update scheduler and terminal reaper updated.');
+    } catch (err) {
+      toast.error('Could not save settings', getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading && !settings) {
+    return (
+      <Card className="space-y-3 p-5">
+        <Skeleton className="h-6 w-48" />
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-20 w-full" />
+      </Card>
+    );
+  }
+
+  return (
+    <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      {error && <Notice tone="rose">{error}</Notice>}
+      {!isAdmin && (
+        <Notice tone="amber">Only administrators can change system settings.</Notice>
+      )}
+
+      <Card className="p-5 space-y-4">
+        <SectionTitle
+          title="Update checks"
+          description="Control how often DSD checks OCI registries and the host package manager (dnf/apt/pacman/apk). Default is every 6 hours."
+          icon={RefreshCw}
+        />
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Check interval (hours)"
+            hint="Set to 0 to disable automatic background checks (manual only). Max 168h (7 days)."
+          >
+            <input
+              type="number"
+              min={0}
+              max={168}
+              step={1}
+              className="input mono"
+              value={intervalHours}
+              disabled={!isAdmin}
+              onChange={(e) => setIntervalHours(e.target.value)}
+            />
+          </Field>
+
+          <div className="space-y-2">
+            <p className="label">Presets</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'Manual', v: '0' },
+                { label: '1h', v: '1' },
+                { label: '6h', v: '6' },
+                { label: '12h', v: '12' },
+                { label: '24h', v: '24' },
+              ].map((p) => (
+                <button
+                  key={p.v}
+                  type="button"
+                  disabled={!isAdmin}
+                  onClick={() => setIntervalHours(p.v)}
+                  className={classNames(
+                    'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
+                    intervalHours === p.v
+                      ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
+                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200',
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-black/25 px-3.5 py-2.5 text-xs text-neutral-400">
+          <span>
+            Last checked:{' '}
+            <span className="mono text-neutral-200">
+              {settings?.last_update_check_at ? `${formatRelative(settings.last_update_check_at)} (${formatDateTime(settings.last_update_check_at)})` : 'Never checked'}
+            </span>
+          </span>
+          <span>
+            Next scheduled:{' '}
+            <span className="mono text-neutral-200">
+              {settings?.next_update_check_at ? formatDateTime(settings.next_update_check_at) : 'Manual only'}
+            </span>
+          </span>
+        </div>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <SectionTitle
+          title="Persistent web terminals"
+          description="Terminal tabs stay alive on the server when you switch tabs or reload the page. Sessions are automatically closed after this period of inactivity (default: 3 hours)."
+          icon={SquareTerminal}
+          actions={
+            <Link to="/terminal" className="text-xs text-blue-400 hover:underline">
+              {targets.length} open tab{targets.length === 1 ? '' : 's'} →
+            </Link>
+          }
+        />
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Inactivity timeout (minutes)"
+            hint="1 to 1440 minutes (24h). Default is 180 minutes (3 hours)."
+          >
+            <input
+              type="number"
+              min={1}
+              max={1440}
+              step={1}
+              className="input mono"
+              value={idleMinutes}
+              disabled={!isAdmin}
+              onChange={(e) => setIdleMinutes(e.target.value)}
+            />
+          </Field>
+
+          <div className="space-y-2">
+            <p className="label">Presets</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: '30m', v: '30' },
+                { label: '1h', v: '60' },
+                { label: '3h', v: '180' },
+                { label: '6h', v: '360' },
+                { label: '12h', v: '720' },
+              ].map((p) => (
+                <button
+                  key={p.v}
+                  type="button"
+                  disabled={!isAdmin}
+                  onClick={() => setIdleMinutes(p.v)}
+                  className={classNames(
+                    'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
+                    idleMinutes === p.v
+                      ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
+                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200',
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {isAdmin && (
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" icon={Save} loading={saving}>
+            Save Settings
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }

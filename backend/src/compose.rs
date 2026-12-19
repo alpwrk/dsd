@@ -144,7 +144,158 @@ pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owne
         run_direct(&bin, &arg_refs).await
     };
     let _ = state;
-    if ok { (out, true) } else { (format!("{out}{err}"), false) }
+    if ok {
+        return (out, true);
+    }
+    let combined = format!("{out}{err}");
+    // Pure Podman (e.g. Rocky Linux 10 / Podman 6 without podman-compose or docker-compose)
+    // fails with "looking up compose provider failed". Fall back cleanly to direct
+    // `<engine> run` / `<engine> rm` for services defined in compose.yaml.
+    let missing_compose = combined.contains("looking up compose provider failed")
+        || combined.contains("is not a docker command")
+        || combined.contains("unknown shorthand flag")
+        || combined.contains("compose: command not found")
+        || combined.contains("No such file or directory");
+    if missing_compose && util::which(&bin).is_some() {
+        let stack_name = dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "stack".into());
+        let yaml = std::fs::read_to_string(&file).unwrap_or_default();
+        if let Some(res) = direct_compose_fallback(&bin, owner, &stack_name, &yaml, args).await {
+            return res;
+        }
+    }
+    (combined, false)
+}
+
+async fn run_for_owner(bin: &str, owner: &str, args: &[String]) -> (String, String, bool) {
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    if owner != "root" && util::current_uid() != util::uid_for_user(owner).unwrap_or(u32::MAX) {
+        if let (Some(uid), Some(sudo)) = (util::uid_for_user(owner), util::which("sudo")) {
+            let mut c = tokio::process::Command::new(sudo);
+            c.arg("-n")
+                .arg("-u")
+                .arg(owner)
+                .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"))
+                .env("HOME", format!("/home/{owner}"))
+                .arg(bin)
+                .args(&arg_refs);
+            return util::run_capture(&mut c, 180).await;
+        }
+    }
+    let mut c = tokio::process::Command::new(bin);
+    c.args(&arg_refs);
+    util::run_capture(&mut c, 180).await
+}
+
+async fn direct_compose_fallback(
+    bin: &str,
+    owner: &str,
+    stack_name: &str,
+    yaml: &str,
+    args: &[&str],
+) -> Option<(String, bool)> {
+    let doc: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
+    let services = doc.get("services")?.as_mapping()?;
+    let cmd = args.first().copied().unwrap_or("");
+    let mut log = Vec::new();
+    match cmd {
+        "up" => {
+            for (svc_key, svc_val) in services {
+                let svc_name = svc_val
+                    .get("container_name")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| svc_key.as_str())
+                    .unwrap_or(stack_name);
+                let image = match svc_val.get("image").and_then(|v| v.as_str()) {
+                    Some(i) if !i.is_empty() => i,
+                    _ => return Some((format!("service '{svc_name}' is missing an image field"), false)),
+                };
+                // Pull image first (best-effort so local images still work).
+                let (po, pe, pok) = run_for_owner(bin, owner, &["pull".into(), image.into()]).await;
+                if !pok {
+                    log.push(format!("pull warning for {image}: {po}{pe}"));
+                }
+                // Remove existing container of the same name so edits/redeploys replace cleanly.
+                let _ = run_for_owner(bin, owner, &["rm".into(), "-f".into(), svc_name.into()]).await;
+                let mut run_args: Vec<String> = vec![
+                    "run".into(),
+                    "-d".into(),
+                    "--name".into(),
+                    svc_name.into(),
+                    "--label".into(),
+                    format!("com.docker.compose.project={stack_name}"),
+                ];
+                if let Some(restart) = svc_val.get("restart").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    run_args.push("--restart".into());
+                    run_args.push(restart.into());
+                }
+                if let Some(ports) = svc_val.get("ports").and_then(|v| v.as_sequence()) {
+                    for p in ports {
+                        if let Some(ps) = p.as_str() {
+                            run_args.push("-p".into());
+                            run_args.push(ps.into());
+                        } else if let Some(pm) = p.as_mapping() {
+                            let target = pm.get("target").and_then(|x| x.as_u64());
+                            let published = pm.get("published").and_then(|x| x.as_u64().or_else(|| x.as_str()?.parse().ok()));
+                            let proto = pm.get("protocol").and_then(|x| x.as_str()).unwrap_or("tcp");
+                            if let (Some(pubp), Some(tgt)) = (published, target) {
+                                run_args.push("-p".into());
+                                run_args.push(format!("{pubp}:{tgt}/{proto}"));
+                            }
+                        }
+                    }
+                }
+                if let Some(vols) = svc_val.get("volumes").and_then(|v| v.as_sequence()) {
+                    for v in vols {
+                        if let Some(vs) = v.as_str() {
+                            run_args.push("-v".into());
+                            run_args.push(vs.into());
+                        }
+                    }
+                }
+                if let Some(env_val) = svc_val.get("environment") {
+                    if let Some(map) = env_val.as_mapping() {
+                        for (k, val) in map {
+                            if let Some(ks) = k.as_str() {
+                                let vs = val.as_str().map(|s| s.to_string()).unwrap_or_else(|| serde_yaml::to_string(val).unwrap_or_default().trim().to_string());
+                                run_args.push("-e".into());
+                                run_args.push(format!("{ks}={vs}"));
+                            }
+                        }
+                    } else if let Some(seq) = env_val.as_sequence() {
+                        for item in seq {
+                            if let Some(s) = item.as_str() {
+                                run_args.push("-e".into());
+                                run_args.push(s.into());
+                            }
+                        }
+                    }
+                }
+                run_args.push(image.into());
+                let (ro, re, rok) = run_for_owner(bin, owner, &run_args).await;
+                if !rok {
+                    return Some((format!("{}{}", log.join("\n"), format!("\n{ro}{re}")).trim().to_string(), false));
+                }
+                log.push(format!("started {svc_name} via {bin} run ({})", ro.trim()));
+            }
+            Some((log.join("\n"), true))
+        }
+        "down" => {
+            for (svc_key, svc_val) in services {
+                let svc_name = svc_val
+                    .get("container_name")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| svc_key.as_str())
+                    .unwrap_or(stack_name);
+                let _ = run_for_owner(bin, owner, &["rm".into(), "-f".into(), svc_name.into()]).await;
+                log.push(format!("removed {svc_name}"));
+            }
+            Some((log.join("\n"), true))
+        }
+        _ => None,
+    }
 }
 
 async fn run_direct(bin: &str, args: &[&str]) -> (String, String, bool) {

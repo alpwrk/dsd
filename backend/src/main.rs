@@ -6,6 +6,7 @@ mod db;
 mod handlers;
 mod models;
 mod state;
+mod terminal;
 mod util;
 mod ws;
 
@@ -172,7 +173,11 @@ fn build_router(state: AppState) -> Router {
         .route("/api/alerts/rules/{id}", delete(handlers::alert_rule_delete))
         .route("/api/alerts/webhooks", post(handlers::webhook_create))
         .route("/api/alerts/webhooks/{id}", delete(handlers::webhook_delete))
+        // Settings
+        .route("/api/settings", get(handlers::settings_get).put(handlers::settings_put))
         // Terminal
+        .route("/api/terminals", get(handlers::terminals_list))
+        .route("/api/terminals/{id}", delete(handlers::terminal_delete))
         .route("/api/ws/terminal", get(ws::ws_terminal))
         // SPA / static
         .route("/", get(root))
@@ -201,6 +206,8 @@ async fn main() {
     }
     tokio::spawn(collectors::system::run_sampler(state.clone()));
     tokio::spawn(handlers::run_bookmark_prober(state.clone()));
+    tokio::spawn(collectors::updates::run_update_scheduler(state.clone()));
+    tokio::spawn(terminal::run_terminal_reaper(state.clone()));
 
     let app = build_router(state);
     let addr = format!("{}:{}", cfg.host, cfg.port);

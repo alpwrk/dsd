@@ -1,4 +1,4 @@
-use crate::collectors::{containers as cont, system as syscoll};
+use crate::collectors::containers as cont;
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State, WebSocketUpgrade},
@@ -7,10 +7,7 @@ use axum::{
 };
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
-use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::Deserialize;
-use std::io::{Read, Write};
-use std::sync::mpsc as std_mpsc;
 
 pub async fn ws_telemetry(
     State(state): State<AppState>,
@@ -144,9 +141,13 @@ pub async fn ws_container_logs(
 
 #[derive(Deserialize)]
 pub struct TerminalQuery {
+    pub session_id: Option<String>,
     pub mode: Option<String>,
     pub runtime_id: Option<String>,
     pub container_id: Option<String>,
+    pub label: Option<String>,
+    pub cols: Option<u16>,
+    pub rows: Option<u16>,
 }
 
 pub async fn ws_terminal(
@@ -158,88 +159,92 @@ pub async fn ws_terminal(
     if state.require(&headers, "operator").is_err() {
         return axum::response::IntoResponse::into_response(crate::auth::ApiErr::unauth());
     }
+    let session_id = q.session_id.clone();
     let mode = q.mode.clone().unwrap_or_else(|| "host".into());
     let runtime_id = q.runtime_id.clone();
     let container_id = q.container_id.clone();
+    let label = q.label.clone();
+    let cols = q.cols.unwrap_or(120);
+    let rows = q.rows.unwrap_or(32);
     ws.on_upgrade(move |socket| async move {
-        handle_terminal(socket, &state, &mode, runtime_id.as_deref(), container_id.as_deref()).await;
+        handle_terminal(
+            socket,
+            &state,
+            session_id.as_deref(),
+            &mode,
+            runtime_id.as_deref(),
+            container_id.as_deref(),
+            label.as_deref(),
+            cols,
+            rows,
+        )
+        .await;
     })
 }
 
-async fn handle_terminal(socket: WebSocket, _state: &AppState, mode: &str, runtime_id: Option<&str>, container_id: Option<&str>) {
+async fn handle_terminal(
+    socket: WebSocket,
+    state: &AppState,
+    session_id: Option<&str>,
+    mode: &str,
+    runtime_id: Option<&str>,
+    container_id: Option<&str>,
+    label: Option<&str>,
+    cols: u16,
+    rows: u16,
+) {
     let (mut sender, mut receiver) = socket.split();
 
-    let pty_system = native_pty_system();
-    let pair = match pty_system.openpty(PtySize { rows: 32, cols: 120, pixel_width: 0, pixel_height: 0 }) {
-        Ok(p) => p,
-        Err(e) => { let _ = sender.send(Message::Text(format!("failed to open pty: {e}").into())).await; return; }
+    let (sess, reattached) = match state
+        .terminals
+        .get_or_create(state, session_id, mode, runtime_id, container_id, label, cols, rows)
+        .await
+    {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = sender.send(Message::Text(format!("{e}\r\n").into())).await;
+            return;
+        }
     };
 
-    let mut cmd: CommandBuilder = if mode == "container" {
-        let engine = runtime_id.map(|r| if r.starts_with("podman") { "podman" } else { "docker" }).unwrap_or("docker");
-        let cid = container_id.unwrap_or("");
-        let mut c = CommandBuilder::new(engine);
-        c.arg("exec");
-        c.arg("-it");
-        c.arg(cid);
-        c.arg("sh");
-        c
-    } else {
-        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty() && std::path::Path::new(s).exists())
-            .unwrap_or_else(|| if std::path::Path::new("/bin/bash").exists() { "/bin/bash".into() } else { "/bin/sh".into() });
-        let mut c = CommandBuilder::new(shell);
-        c.arg("-i");
-        c
-    };
-    cmd.env("TERM", "xterm-256color");
+    // Inform client of the canonical session ID (for persistence across tabs/reloads).
+    let meta = serde_json::json!({
+        "type": "session",
+        "session_id": sess.id,
+        "reattached": reattached,
+        "alive": sess.alive.load(std::sync::atomic::Ordering::Relaxed),
+    });
+    if sender.send(Message::Text(meta.to_string().into())).await.is_err() {
+        return;
+    }
 
-    let mut child = match pair.slave.spawn_command(cmd) {
-        Ok(c) => c,
-        Err(e) => { let _ = sender.send(Message::Text(format!("failed to spawn shell: {e}").into())).await; return; }
-    };
+    // Subscribe BEFORE snapshotting scrollback to minimize lost bytes.
+    let mut rx = sess.output_tx.subscribe();
+    if reattached {
+        let hist = sess.snapshot_scrollback();
+        if !hist.is_empty() {
+            if sender.send(Message::Binary(hist.into())).await.is_err() {
+                return;
+            }
+        }
+    }
 
-    let mut reader = match pair.master.try_clone_reader() {
-        Ok(r) => r,
-        Err(e) => { let _ = sender.send(Message::Text(format!("pty reader failed: {e}").into())).await; return; }
-    };
-    let mut writer = match pair.master.take_writer() {
-        Ok(w) => w,
-        Err(e) => { let _ = sender.send(Message::Text(format!("pty writer failed: {e}").into())).await; return; }
-    };
-
-    let (tx, rx) = std_mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 4096];
+    // PTY broadcast -> WS task
+    let writer_task = tokio::spawn(async move {
         loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => { if tx.send(buf[..n].to_vec()).is_err() { break; } }
+            match rx.recv().await {
+                Ok(data) => {
+                    if sender.send(Message::Binary(data.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             }
         }
     });
 
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        while let Ok(data) = rx.recv() {
-            if out_tx.send(data).is_err() { break; }
-        }
-    });
-
-    // PTY -> WS task
-    let writer_task = tokio::spawn(async move {
-        while let Some(data) = out_rx.recv().await {
-            let text = String::from_utf8_lossy(&data).into_owned();
-            // Send as binary to preserve escape sequences reasonably; WS text also works.
-            if sender.send(Message::Binary(data.into())).await.is_err() {
-                let _ = text;
-                break;
-            }
-        }
-    });
-
-    // WS -> PTY loop
-    let master_for_resize = pair.master;
+    // WS -> PTY loop (disconnecting NEVER kills the PTY — it stays alive until explicit close or idle timeout).
     while let Some(Ok(msg)) = receiver.next().await {
         match msg {
             Message::Text(t) => {
@@ -247,23 +252,25 @@ async fn handle_terminal(socket: WebSocket, _state: &AppState, mode: &str, runti
                     if v.get("type").and_then(|x| x.as_str()) == Some("resize") {
                         let cols = v.get("cols").and_then(|x| x.as_u64()).unwrap_or(120) as u16;
                         let rows = v.get("rows").and_then(|x| x.as_u64()).unwrap_or(32) as u16;
-                        let _ = master_for_resize.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+                        sess.resize(cols, rows);
+                        sess.touch();
                         continue;
                     }
                 }
-                let _ = writer.write_all(t.as_bytes());
-                let _ = writer.flush();
+                if sess.write_input(t.as_bytes()).is_err() {
+                    break;
+                }
             }
             Message::Binary(b) => {
-                let _ = writer.write_all(&b);
-                let _ = writer.flush();
+                if sess.write_input(&b).is_err() {
+                    break;
+                }
             }
             Message::Close(_) => break,
             _ => {}
         }
     }
 
-    let _ = child.kill();
+    sess.touch();
     writer_task.abort();
-    let _ = syscoll::total_rx; // keep import used in release builds where needed
 }

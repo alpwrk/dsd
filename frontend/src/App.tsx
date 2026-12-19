@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { TelemetryProvider } from './contexts/TelemetryContext';
 import { StatusProvider } from './contexts/StatusContext';
+import { TerminalProvider } from './contexts/TerminalContext';
 import { ConfirmProvider } from './components/Confirm';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
@@ -60,22 +61,24 @@ function AppRoutes() {
   return (
     <TelemetryProvider>
       <StatusProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route index element={<OverviewPage />} />
-              <Route path="containers" element={<ContainersPage />} />
-              <Route path="appstore" element={<AppStorePage />} />
-              <Route path="updates" element={<UpdatesPage />} />
-              <Route path="tailscale" element={<TailscalePage />} />
-              <Route path="users" element={<UsersPage />} />
-              <Route path="infrastructure" element={<InfrastructurePage />} />
-              <Route path="terminal" element={<TerminalPage />} />
-              <Route path="alerts" element={<AlertsPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
+        <TerminalProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<Layout />}>
+                <Route index element={<OverviewPage />} />
+                <Route path="containers" element={<ContainersPage />} />
+                <Route path="appstore" element={<AppStorePage />} />
+                <Route path="updates" element={<UpdatesPage />} />
+                <Route path="tailscale" element={<TailscalePage />} />
+                <Route path="users" element={<UsersPage />} />
+                <Route path="infrastructure" element={<InfrastructurePage />} />
+                <Route path="terminal" element={<TerminalPage />} />
+                <Route path="alerts" element={<AlertsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </TerminalProvider>
       </StatusProvider>
     </TelemetryProvider>
   );
