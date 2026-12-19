@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-19
+### Added
+- **Host-password login & auth modes** (`backend/src/auth.rs`, `backend/src/state.rs`, `backend/src/handlers.rs`, `AuthContext.tsx`, `SettingsPage.tsx`): password-only login verified against the Linux account DSD runs under, plus a **Settings → Login** mode selector (**Every open** session cookie + per-tab gate, **Once per device** 1-year cookie, or **Never ask**).
+- **Installer QR code** (`install.sh`): prints a scannable UTF-8 QR code (via `qrencode`) for the Tailscale IP (or LAN/localhost fallback) after install.
+- **Bundled SF Mono fonts** (`frontend/public/fonts/SFMono-*.otf`, `frontend/src/index.css`): added `@font-face` declarations for weights 400–700.
+
+### Changed
+- **Minimal Log in screen** (`LoginPage.tsx`): centered transparent `dsd` logo above `Log in to dsd` in SF Mono Semibold, password-only input with inline `wrong password! try again #N` placeholder (no error banner), no subtitle or version footer, and caption `password is the one of the account dsd has been installed on.`
+- **Removed DSD accounts UI** (`App.tsx`, `Layout.tsx`, `UsersPage.tsx`): removed `SetupPage.tsx` and the `DSD Users & Audit Log` tab, renamed `Users & Services` to **Services**, showed the installed host account name next to **Log out** in the sidebar footer (no role label), and moved the sidebar collapse toggle next to **Monitor**.
+- **README credits** (`README.md`): credited Apple for SF Mono.
+
+### Fixed
+- **Tailscale HTTPS Serve** (`backend/src/collectors/tailscale.rs`): uses `maybe_sudo`, streams stdout + stderr instead of dropping stdout, detects `https://login.tailscale.com/...` immediately without hanging 20s, and returns the exact enablement URL.
+
 ## [0.1.11] - 2026-12-19
 ### Added
 - **Sidebar Power popup** (`Layout.tsx`, `PowerModal.tsx`): added a **Power** item inside the **System** group that opens a 2x2 popup without moving the active navigation indicator.
