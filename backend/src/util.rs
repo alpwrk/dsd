@@ -135,3 +135,37 @@ pub fn uid_for_user(username: &str) -> Option<u32> {
 pub fn home_for_user(username: &str) -> Option<String> {
     parse_passwd().into_iter().find(|e| e.username == username).map(|e| e.home)
 }
+
+/// Run a program with root privileges. As root: direct. Otherwise `sudo`,
+/// feeding the password on stdin (`-S`, never argv); with no password uses `-n`.
+pub async fn run_privileged(program: &str, args: &[&str], sudo_password: Option<&str>, timeout_secs: u64) -> (String, String, bool) {
+    use tokio::io::AsyncWriteExt;
+    let mut c;
+    let mut feed: Option<String> = None;
+    if is_root() {
+        c = Command::new(program);
+        c.args(args);
+    } else {
+        let sudo = which("sudo").unwrap_or_else(|| "sudo".into());
+        c = Command::new(sudo);
+        match sudo_password.filter(|p| !p.is_empty()) {
+            Some(pw) => { c.args(["-S", "-k", "-p", ""]); feed = Some(format!("{pw}\n")); }
+            None => { c.arg("-n"); }
+        }
+        c.arg(program).args(args);
+    }
+    c.env("LC_ALL", "C")
+        .stdin(if feed.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match c.spawn() { Ok(ch) => ch, Err(e) => return (String::new(), e.to_string(), false) };
+    if let (Some(data), Some(mut stdin)) = (feed, child.stdin.take()) {
+        let _ = stdin.write_all(data.as_bytes()).await;
+        let _ = stdin.flush().await;
+        drop(stdin);
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs.max(1)), child.wait_with_output()).await {
+        Ok(Ok(o)) => (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.success()),
+        Ok(Err(e)) => (String::new(), e.to_string(), false),
+        Err(_) => (String::new(), "command timed out".into(), false),
+    }
+}

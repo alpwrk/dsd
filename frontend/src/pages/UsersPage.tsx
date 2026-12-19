@@ -8,6 +8,7 @@ import {
   Search,
   Server,
   Terminal,
+  Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import type {
   ContainerInfo,
   HostUser,
   HostUserServices,
+  ShellOption,
   SystemdUnit,
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,6 +42,8 @@ import {
   Toggle,
 } from '../components/ui';
 import { useToast } from '../components/Toast';
+import { useConfirm } from '../components/Confirm';
+import { SudoPasswordModal } from '../components/SudoPasswordModal';
 
 export function UsersPage() {
   return (
@@ -54,7 +58,13 @@ export function UsersPage() {
 /* Host Linux users                                                    */
 /* ================================================================== */
 
-const SHELL_OPTIONS = ['/bin/bash', '/bin/zsh', '/bin/fish', '/bin/sh', '/usr/sbin/nologin'];
+const FALLBACK_SHELLS: ShellOption[] = ['/bin/bash', '/bin/zsh', '/bin/fish', '/bin/sh', '/usr/sbin/nologin'].map((p) => ({
+  name: p.split('/').pop() ?? p,
+  path: p,
+  installed: true,
+  installable: false,
+  package: '',
+}));
 
 function HostUsersTab() {
   const toast = useToast();
@@ -67,14 +77,19 @@ function HostUsersTab() {
   const [addOpen, setAddOpen] = useState(false);
   const [servicesUser, setServicesUser] = useState<HostUser | null>(null);
   const [query, setQuery] = useState('');
+  const [privileged, setPrivileged] = useState(false);
+  const [currentUid, setCurrentUid] = useState<number | null>(null);
+  const [deleteUser, setDeleteUser] = useState<HostUser | null>(null);
 
   const isAdmin = me?.role === 'admin';
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const res = await api<{ users: HostUser[] }>('/api/users/host');
+      const res = await api<{ users: HostUser[]; privileged?: boolean; current_uid?: number }>('/api/users/host');
       setUsers(res.users ?? []);
+      setPrivileged(Boolean(res.privileged));
+      setCurrentUid(res.current_uid ?? null);
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -119,6 +134,8 @@ function HostUsersTab() {
       });
     }
   };
+
+  const canDelete = (u: HostUser) => u.uid >= 1000 && u.uid !== currentUid;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -268,9 +285,14 @@ function HostUsersTab() {
                         </div>
                       </td>
                       <td className="px-3 py-3 text-right align-top">
-                        <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
-                          Inspect
-                        </Button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
+                            Inspect
+                          </Button>
+                          {isAdmin && canDelete(u) && (
+                            <IconButton label={`Delete ${u.username}`} icon={Trash2} tone="danger" onClick={() => setDeleteUser(u)} />
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -290,9 +312,14 @@ function HostUsersTab() {
                       uid {u.uid} · gid {u.gid}
                     </p>
                   </div>
-                  <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
-                    Inspect
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
+                      Inspect
+                    </Button>
+                    {isAdmin && canDelete(u) && (
+                      <IconButton label={`Delete ${u.username}`} icon={Trash2} tone="danger" onClick={() => setDeleteUser(u)} />
+                    )}
+                  </div>
                 </div>
                 <p className="mt-2 truncate font-mono text-[11px] text-[#8c8c8c]">{u.home}</p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -328,6 +355,17 @@ function HostUsersTab() {
         <AddHostUserModal
           onClose={() => setAddOpen(false)}
           onCreated={() => {
+            void load(true);
+          }}
+        />
+      )}
+
+      {deleteUser && (
+        <DeleteHostUserModal
+          user={deleteUser}
+          privileged={privileged}
+          onClose={() => setDeleteUser(null)}
+          onDeleted={() => {
             void load(true);
           }}
         />
@@ -376,6 +414,59 @@ function AddHostUserModal({
   const [enableLinger, setEnableLinger] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const confirm = useConfirm();
+  const [shells, setShells] = useState<ShellOption[]>(FALLBACK_SHELLS);
+  const [privileged, setPrivileged] = useState(false);
+  const [installTarget, setInstallTarget] = useState<ShellOption | null>(null);
+
+  const loadShells = useCallback(async () => {
+    try {
+      const res = await api<{ shells: ShellOption[]; privileged?: boolean }>('/api/users/host/shells');
+      if (res.shells?.length) {
+        setShells(res.shells);
+        setShell((cur) => (res.shells.some((x) => x.path === cur) ? cur : (res.shells.find((x) => x.name === 'bash')?.path ?? res.shells[0].path)));
+      }
+      setPrivileged(Boolean(res.privileged));
+    } catch {
+      // keep the static fallback list
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadShells();
+  }, [loadShells]);
+
+  const createUser = async (name: string, groups: string[], sudoPassword?: string) => {
+    setSaving(true);
+    try {
+      await api('/api/users/host', {
+        method: 'POST',
+        suppressUnauthorized: true,
+        body: { username: name, shell: shell || null, groups, enable_linger: enableLinger, sudo_password: sudoPassword || undefined },
+      });
+      toast.success(`Linux user "${name}" created`, enableLinger ? 'Linger enabled for boot-time services.' : undefined);
+      onCreated();
+      onClose();
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setError(msg);
+      toast.error('Could not create Linux user', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const installShell = async (target: ShellOption, sudoPassword?: string) => {
+    const res = await api<{ path: string }>('/api/users/host/shells/install', {
+      method: 'POST',
+      suppressUnauthorized: true,
+      body: { shell: target.name, sudo_password: sudoPassword || undefined },
+    });
+    toast.success(`${target.name} installed`, res.path);
+    setShell(res.path);
+    await loadShells();
+    return res.path;
+  };
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -397,23 +488,41 @@ function AddHostUserModal({
           .filter(Boolean),
       ),
     );
-    setSaving(true);
-    try {
-      await api('/api/users/host', {
-        method: 'POST',
-        body: { username: name, shell: shell || null, groups, enable_linger: enableLinger },
-      });
-      toast.success(`Linux user "${name}" created`, enableLinger ? 'Linger enabled for boot-time services.' : undefined);
-      onCreated();
-      onClose();
-    } catch (err) {
-      const msg = getErrorMessage(err);
-      setError(msg);
-      toast.error('Could not create Linux user', msg);
-    } finally {
-      setSaving(false);
+    const selected = shells.find((x) => x.path === shell);
+    if (selected && !selected.installed) {
+      if (!selected.installable) {
+        setError(`${selected.path} is not installed and cannot be installed from DSD`);
+        return;
+      }
+      if (privileged) {
+        const ok = await confirm({
+          title: `Install ${selected.name}?`,
+          description: `${selected.path} is not installed on this host. Install the "${selected.package}" package now?`,
+          confirmLabel: `Install ${selected.name}`,
+        });
+        if (!ok) return;
+        setSaving(true);
+        try {
+          await installShell(selected);
+        } catch (err) {
+          const msg = getErrorMessage(err);
+          setError(msg);
+          toast.error(`Could not install ${selected.name}`, msg);
+          setSaving(false);
+          return;
+        }
+        setSaving(false);
+        await createUser(name, groups);
+      } else {
+        setInstallTarget(selected);
+      }
+      return;
     }
+    await createUser(name, groups);
   };
+
+  const parsedGroups = () =>
+    Array.from(new Set(groupsText.split(',').map((g) => g.trim()).filter(Boolean)));
 
   return (
     <Modal
@@ -455,9 +564,10 @@ function AddHostUserModal({
               onChange={(e) => setShell(e.target.value)}
               disabled={saving}
             >
-              {SHELL_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
+              {shells.map((s) => (
+                <option key={s.path} value={s.path}>
+                  {s.path}
+                  {s.installed ? '' : ' (not installed)'}
                 </option>
               ))}
             </select>
@@ -489,6 +599,134 @@ function AddHostUserModal({
           <span className="font-mono text-[#d4d4d4]">passwd {username.trim() || '<user>'}</span>.
         </Notice>
 
+        {error && <Notice tone="rose">{error}</Notice>}
+      </form>
+
+      <SudoPasswordModal
+        open={installTarget !== null}
+        title={`Install ${installTarget?.name ?? 'shell'}?`}
+        description={`${installTarget?.path ?? 'This shell'} is not installed on this host. Enter the sudo password to install the "${installTarget?.package ?? ''}" package, then the user will be created.`}
+        confirmLabel="Install and create user"
+        onClose={() => setInstallTarget(null)}
+        onSubmit={async (pw) => {
+          if (!installTarget) return;
+          await installShell(installTarget, pw);
+          setInstallTarget(null);
+          await createUser(username.trim(), parsedGroups(), pw);
+        }}
+      />
+    </Modal>
+  );
+}
+
+function DeleteHostUserModal({
+  user,
+  privileged,
+  onClose,
+  onDeleted,
+}: {
+  user: HostUser;
+  privileged: boolean;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const toast = useToast();
+  const needsPassword = !privileged || Boolean(user.is_sudoer);
+  const [password, setPassword] = useState('');
+  const [removeHome, setRemoveHome] = useState(false);
+  const [confirmName, setConfirmName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (confirmName.trim() !== user.username) {
+      setError('Type the username to confirm');
+      return;
+    }
+    if (needsPassword && !password) {
+      setError('Enter the sudo password');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/users/host/${encodeURIComponent(user.username)}/delete`, {
+        method: 'POST',
+        suppressUnauthorized: true,
+        body: { sudo_password: password || undefined, remove_home: removeHome },
+      });
+      setPassword('');
+      toast.success(`Linux user "${user.username}" deleted`, removeHome ? 'Home directory removed.' : 'Home directory kept.');
+      onDeleted();
+      onClose();
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setError(msg);
+      toast.error('Could not delete Linux user', msg);
+    } finally {
+      setBusy(false);
+      setPassword('');
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Delete ${user.username}`}
+      icon={Trash2}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="danger" type="submit" form="delete-host-user-form" loading={busy}>
+            Delete user
+          </Button>
+        </>
+      }
+    >
+      <form id="delete-host-user-form" onSubmit={(e) => void submit(e)} className="space-y-4">
+        <p className="text-xs text-[#b3b3b3]">
+          This removes the Linux account <span className="font-mono text-[#ffffff]">{user.username}</span> (uid {user.uid}),
+          ends its sessions and disables linger. Its rootless containers will stop.
+        </p>
+        {user.is_sudoer && (
+          <Notice tone="amber">This account has sudo rights ({(user.groups ?? []).filter((g) => ['sudo', 'wheel', 'admin'].includes(g)).join(', ')}).</Notice>
+        )}
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
+          <div>
+            <p className="text-sm font-semibold text-[#ffffff]">Delete home directory</p>
+            <p className="mt-0.5 text-xs text-[#8c8c8c]">Permanently removes {user.home}</p>
+          </div>
+          <Toggle checked={removeHome} onChange={setRemoveHome} label="Delete home directory" disabled={busy} />
+        </div>
+        {needsPassword && (
+          <Field label="Sudo password" htmlFor="delete-sudo-password" hint="Required to remove this account">
+            <input
+              id="delete-sudo-password"
+              type="password"
+              className="input"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              disabled={busy}
+            />
+          </Field>
+        )}
+        <Field label={`Type "${user.username}" to confirm`} htmlFor="delete-confirm-name">
+          <input
+            id="delete-confirm-name"
+            className="input mono"
+            value={confirmName}
+            onChange={(e) => setConfirmName(e.target.value)}
+            autoComplete="off"
+            disabled={busy}
+          />
+        </Field>
         {error && <Notice tone="rose">{error}</Notice>}
       </form>
     </Modal>

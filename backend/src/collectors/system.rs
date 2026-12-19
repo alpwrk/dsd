@@ -100,6 +100,7 @@ impl Sampler {
         SystemSnapshot {
             timestamp: now_ts(),
             hostname: System::host_name().unwrap_or_else(|| "server".into()),
+            os_id: os_release_id(),
             os,
             kernel: System::kernel_version().unwrap_or_default(),
             uptime_secs: System::uptime(),
@@ -760,4 +761,19 @@ Handle 0x0011, DMI type 17, 84 bytes\nMemory Device\n\tSize: 16 GB\n\tForm Facto
         assert!(gpu_name_from_pci_ids("0x1002", "0x67df").contains("AMD"));
         assert!(gpu_name_from_pci_ids("0x10de", "0x1c8d").contains("NVIDIA"));
     }
+}
+
+/// `ID=` from /etc/os-release (e.g. "debian", "rocky"), cached for the process.
+fn os_release_id() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let txt = std::fs::read_to_string("/etc/os-release")
+            .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+            .unwrap_or_default();
+        txt.lines()
+            .find_map(|l| l.strip_prefix("ID="))
+            .map(|v| v.trim().trim_matches('"').trim_matches('\'').to_lowercase())
+            .unwrap_or_default()
+    })
+    .clone()
 }

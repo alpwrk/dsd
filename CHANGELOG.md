@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-20
+### Added
+- **Browser notifications** (`lib/notifications.ts`, `NotificationControl.tsx`, `Toast.tsx`, `Layout.tsx`, `SettingsPage.tsx`): header bell + **Settings → System notifications** request notification access and send system notifications for alerts, warnings and errors while the tab is in the background (requires https/localhost).
+- **Delete Linux users** (`POST /api/users/host/{username}/delete`, `UsersPage.tsx`): admin-only, type-to-confirm dialog with optional home removal; asks for the sudo password when the account has sudo rights (or DSD is unprivileged). Refuses root, system accounts (uid < 1000) and the account DSD runs as.
+- **Shell install prompt** (`GET /api/users/host/shells`, `POST /api/users/host/shells/install`): the create-user shell picker marks shells that are not installed and offers to install them (apt/dnf/pacman/apk/zypper) before creating the user.
+
+- **Distro logo** (`distros.ts`, `Layout.tsx`, `system.rs`): the top bar shows the host distro's logo (Rocky, Debian, Fedora, Ubuntu, NixOS, openSUSE, Arch, RHEL) next to the hostname, read from `/etc/os-release`; no logo for other distros.
+
+### Changed
+- **Sidebar collapse button** (`Layout.tsx`): wider hit area when the sidebar is open.
+
+### Fixed
+- **Docker/Podman deploys**: short image names are fully qualified (`docker.io/...`), fixing Podman's "short-name resolution enforced but cannot prompt without a TTY"; Docker deploys now retry via `sudo -n` on socket permission errors, fall back to `docker-compose` / `docker run` when the compose plugin is missing, and allow up to 10 min for image pulls.
+
 ## [0.1.12] - 2026-12-19
 ### Added
 - **Host-password login & auth modes** (`backend/src/auth.rs`, `backend/src/state.rs`, `backend/src/handlers.rs`, `AuthContext.tsx`, `SettingsPage.tsx`): password-only login verified against the Linux account DSD runs under, plus a **Settings → Login** mode selector (**Every open** session cookie + per-tab gate, **Once per device** 1-year cookie, or **Never ask**).

@@ -168,6 +168,9 @@ fn build_router(state: AppState) -> Router {
         .route("/api/tailscale/serve", post(handlers::tailscale_serve))
         // Users
         .route("/api/users/host", get(handlers::host_users_list).post(handlers::host_user_create))
+        .route("/api/users/host/shells", get(handlers::host_shells))
+        .route("/api/users/host/shells/install", post(handlers::host_shell_install))
+        .route("/api/users/host/{username}/delete", post(handlers::host_user_delete))
         .route("/api/users/host/{username}/linger", post(handlers::host_user_linger))
         .route("/api/users/host/{username}/services", get(handlers::host_user_services))
         .route("/api/users/dsd", get(handlers::dsd_users).post(handlers::dsd_user_create))
@@ -670,5 +673,77 @@ mod tests {
                 assert!(n["speed_mbps"].is_null() || n["speed_mbps"].is_number());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn host_shells_list_and_install_validation() {
+        let (app, state) = fresh_app();
+        state.set_test_sudo_password(Some("test-secret".into()));
+        let (admin, viewer, _op) = setup_users(&app).await;
+        let (status, _h, v) = call(&app, "GET", "/api/users/host/shells", Some(&viewer), None).await;
+        assert_eq!(status, HttpStatus::OK);
+        let shells = v["shells"].as_array().unwrap();
+        assert!(shells.iter().any(|s| s["name"] == "bash"));
+        assert!(shells.iter().all(|s| s["installed"].is_boolean() && s["path"].as_str().unwrap().starts_with('/')));
+        // Viewers can't install; unknown shells are rejected before anything runs.
+        let (status, _h, _v) = call(&app, "POST", "/api/users/host/shells/install", Some(&viewer),
+            Some(serde_json::json!({ "shell": "zsh" }))).await;
+        assert_eq!(status, HttpStatus::FORBIDDEN);
+        let (status, _h, _v) = call(&app, "POST", "/api/users/host/shells/install", Some(&admin),
+            Some(serde_json::json!({ "shell": "/bin/evil; rm -rf /" }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn host_user_create_rejects_missing_shell_and_bad_names() {
+        let (app, _state) = fresh_app();
+        let (admin, _v, _o) = setup_users(&app).await;
+        let (status, _h, v) = call(&app, "POST", "/api/users/host", Some(&admin),
+            Some(serde_json::json!({ "username": "dsdtest", "shell": "/usr/bin/definitely-not-a-shell" }))).await;
+        assert_eq!(status, HttpStatus::CONFLICT);
+        assert!(v["error"].as_str().unwrap().starts_with("shell_not_installed"));
+        let (status, _h, _v) = call(&app, "POST", "/api/users/host", Some(&admin),
+            Some(serde_json::json!({ "username": "Bad Name;" }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn host_user_delete_guards() {
+        let (app, state) = fresh_app();
+        state.set_test_sudo_password(Some("test-secret".into()));
+        let (admin, viewer, _op) = setup_users(&app).await;
+        let (status, _h, _v) = call(&app, "POST", "/api/users/host/someone/delete", Some(&viewer),
+            Some(serde_json::json!({}))).await;
+        assert_eq!(status, HttpStatus::FORBIDDEN);
+        let (status, _h, _v) = call(&app, "POST", "/api/users/host/no-such-user-xyz/delete", Some(&admin),
+            Some(serde_json::json!({}))).await;
+        assert_eq!(status, HttpStatus::NOT_FOUND);
+        // root and the account DSD runs as are protected.
+        let (status, _h, _v) = call(&app, "POST", "/api/users/host/root/delete", Some(&admin),
+            Some(serde_json::json!({ "sudo_password": "test-secret" }))).await;
+        assert_eq!(status, HttpStatus::FORBIDDEN);
+        let me = crate::util::parse_passwd().into_iter().find(|e| e.uid == crate::util::current_uid());
+        if let Some(me) = me {
+            let (status, _h, _v) = call(&app, "POST", &format!("/api/users/host/{}/delete", me.username), Some(&admin),
+                Some(serde_json::json!({ "sudo_password": "test-secret" }))).await;
+            assert_eq!(status, HttpStatus::FORBIDDEN);
+        }
+    }
+
+    #[test]
+    fn shell_helpers_and_guards() {
+        use crate::collectors::users as u;
+        assert!(u::valid_username("media-1") && u::valid_username("_svc"));
+        assert!(!u::valid_username("Bad") && !u::valid_username("1abc") && !u::valid_username("a b") && !u::valid_username(""));
+        assert!(u::delete_block_reason("root", 0, 1000).is_some());
+        assert!(u::delete_block_reason("daemon", 2, 1000).is_some());
+        assert!(u::delete_block_reason("me", 1000, 1000).is_some());
+        assert!(u::delete_block_reason("other", 1001, 1000).is_none());
+        let (p, a) = u::install_command("apt-get", "zsh").unwrap();
+        assert_eq!((p.as_str(), a.last().unwrap().as_str()), ("apt-get", "zsh"));
+        assert!(a.contains(&"-y".to_string()));
+        assert!(u::install_command("dnf", "fish").unwrap().1.contains(&"install".to_string()));
+        assert!(u::install_command("nope", "zsh").is_none());
+        assert!(u::shell_options().iter().any(|s| s["name"] == "nologin"));
     }
 }

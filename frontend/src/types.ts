@@ -46,6 +46,7 @@ export interface TempInfo {
 export interface SystemSnapshot {
   timestamp: number;
   hostname: string;
+  os_id?: string;
   os: string;
   kernel: string;
   uptime_secs: number;
@@ -394,6 +395,15 @@ export interface HostUser {
   linger: boolean;
   has_podman_socket: boolean;
   ssh_keys_count: number;
+  is_sudoer?: boolean;
+}
+
+export interface ShellOption {
+  name: string;
+  path: string;
+  installed: boolean;
+  installable: boolean;
+  package: string;
 }
 
 export interface SystemdUnit {

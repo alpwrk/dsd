@@ -30,6 +30,16 @@ pub fn validate_stack_name(name: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Fully qualify short image names (e.g. `caddy` -> `docker.io/library/caddy`)
+/// so Podman doesn't need to prompt for a registry (fails without a TTY).
+pub fn qualify_image(image: &str) -> String {
+    let image = image.trim();
+    let first = image.split('/').next().unwrap_or("");
+    let has_registry = image.contains('/') && (first.contains('.') || first.contains(':') || first == "localhost");
+    if has_registry { return image.to_string(); }
+    if image.contains('/') { format!("docker.io/{image}") } else { format!("docker.io/library/{image}") }
+}
+
 pub fn generate_compose_yaml(
     name: &str,
     image: &str,
@@ -39,7 +49,7 @@ pub fn generate_compose_yaml(
     restart_policy: &str,
 ) -> String {
     let mut service = serde_yaml::Mapping::new();
-    service.insert(sv("image"), sv(image));
+    service.insert(sv("image"), sv(&qualify_image(image)));
     let rp = if restart_policy.trim().is_empty() { "unless-stopped" } else { restart_policy };
     service.insert(sv("restart"), sv(rp));
     if !ports.is_empty() {
@@ -123,7 +133,7 @@ pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owne
                     .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"))
                     .env("HOME", format!("/home/{owner}"))
                     .arg(&bin).args(&arg_refs);
-                util::run_capture(&mut c, 120).await
+                util::run_capture(&mut c, 600).await
             } else {
                 run_direct(&bin, &arg_refs).await
             }
@@ -137,7 +147,7 @@ pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owne
                     .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"))
                     .env("HOME", format!("/home/{owner}"))
                     .arg(&bin).args(&arg_refs);
-                util::run_capture(&mut c, 120).await
+                util::run_capture(&mut c, 600).await
             } else { run_direct(&bin, &arg_refs).await }
         } else { run_direct(&bin, &arg_refs).await }
     } else {
@@ -147,12 +157,37 @@ pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owne
     if ok {
         return (out, true);
     }
-    let combined = format!("{out}{err}");
+    let mut combined = format!("{out}{err}");
+    let lower = combined.to_lowercase();
+    // Docker without socket access (user not in the `docker` group): retry via `sudo -n`.
+    if bin == "docker" && !util::is_root() && lower.contains("permission denied")
+        && (lower.contains("docker daemon socket") || lower.contains("docker.sock"))
+    {
+        if let Some(sudo) = util::which("sudo") {
+            let mut c = tokio::process::Command::new(sudo);
+            c.arg("-n").arg("docker").args(&arg_refs);
+            let (o2, e2, ok2) = util::run_capture(&mut c, 600).await;
+            if ok2 { return (o2, true); }
+            combined = format!("{combined}\n[sudo retry] {o2}{e2}");
+        }
+    }
+    // Legacy standalone docker-compose (v1) when the `docker compose` plugin is missing.
+    if bin == "docker" && util::which("docker-compose").is_some()
+        && (lower.contains("is not a docker command") || lower.contains("unknown command")
+            || lower.contains("unknown shorthand flag"))
+    {
+        let mut c = tokio::process::Command::new("docker-compose");
+        c.args(&arg_refs[1..]);
+        let (o2, e2, ok2) = util::run_capture(&mut c, 600).await;
+        if ok2 { return (o2, true); }
+        combined = format!("{combined}\n[docker-compose retry] {o2}{e2}");
+    }
     // Pure Podman (e.g. Rocky Linux 10 / Podman 6 without podman-compose or docker-compose)
     // fails with "looking up compose provider failed". Fall back cleanly to direct
     // `<engine> run` / `<engine> rm` for services defined in compose.yaml.
     let missing_compose = combined.contains("looking up compose provider failed")
         || combined.contains("is not a docker command")
+        || combined.contains("unknown command")
         || combined.contains("unknown shorthand flag")
         || combined.contains("compose: command not found")
         || combined.contains("No such file or directory");
@@ -181,7 +216,7 @@ async fn run_for_owner(bin: &str, owner: &str, args: &[String]) -> (String, Stri
                 .env("HOME", format!("/home/{owner}"))
                 .arg(bin)
                 .args(&arg_refs);
-            return util::run_capture(&mut c, 180).await;
+            return util::run_capture(&mut c, 600).await;
         }
     }
     let mut c = tokio::process::Command::new(bin);
@@ -213,7 +248,7 @@ async fn direct_compose_fallback(
                     _ => return Some((format!("service '{svc_name}' is missing an image field"), false)),
                 };
                 // Pull image first (best-effort so local images still work).
-                let (po, pe, pok) = run_for_owner(bin, owner, &["pull".into(), image.into()]).await;
+                let (po, pe, pok) = run_for_owner(bin, owner, &["pull".into(), qualify_image(image)]).await;
                 if !pok {
                     log.push(format!("pull warning for {image}: {po}{pe}"));
                 }
@@ -273,7 +308,7 @@ async fn direct_compose_fallback(
                         }
                     }
                 }
-                run_args.push(image.into());
+                run_args.push(qualify_image(image));
                 let (ro, re, rok) = run_for_owner(bin, owner, &run_args).await;
                 if !rok {
                     return Some((format!("{}{}", log.join("\n"), format!("\n{ro}{re}")).trim().to_string(), false));
@@ -301,7 +336,7 @@ async fn direct_compose_fallback(
 async fn run_direct(bin: &str, args: &[&str]) -> (String, String, bool) {
     let mut c = tokio::process::Command::new(bin);
     c.args(args);
-    util::run_capture(&mut c, 120).await
+    util::run_capture(&mut c, 600).await
 }
 
 pub async fn list_stacks(state: &AppState) -> Vec<StackInfo> {
@@ -340,6 +375,14 @@ pub async fn list_stacks(state: &AppState) -> Vec<StackInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qualifies_short_image_names() {
+        assert_eq!(qualify_image("caddy:latest"), "docker.io/library/caddy:latest");
+        assert_eq!(qualify_image("jellyfin/jellyfin:latest"), "docker.io/jellyfin/jellyfin:latest");
+        assert_eq!(qualify_image("ghcr.io/immich-app/immich-server:release"), "ghcr.io/immich-app/immich-server:release");
+        assert_eq!(qualify_image("localhost/foo:1"), "localhost/foo:1");
+        assert_eq!(qualify_image("registry:5000/foo"), "registry:5000/foo");
+    }
     #[test]
     fn generate_valid_yaml() {
         let y = generate_compose_yaml("jellyfin", "lscr.io/linuxserver/jellyfin:latest",

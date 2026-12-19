@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { distroKey, DISTRO_LOGOS } from '../lib/distros';
+import { NotificationBell } from './NotificationControl';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BellRing,
@@ -148,7 +150,7 @@ export function Layout() {
                   <button
                     type="button"
                     onClick={() => setCollapsed((c) => !c)}
-                    className="hidden size-6 shrink-0 items-center justify-center text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:inline-flex"
+                    className="hidden h-6 w-16 shrink-0 items-center justify-end pr-1.5 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:inline-flex"
                     title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                     aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                   >
@@ -309,9 +311,11 @@ export function Layout() {
             <Menu className="size-4" />
           </button>
 
+          <DistroLogo osId={snapshot?.os_id} />
           <span className="mono min-w-0 truncate text-xs font-semibold text-[#ffffff]">
             {snapshot?.hostname || 'DSD'}
           </span>
+          <NotificationBell />
         </header>
 
         {isTerminal ? (
@@ -333,5 +337,16 @@ export function Layout() {
         <SelfUpdateModal isAdmin={user.role === 'admin'} />
       )}
     </div>
+  );
+}
+
+function DistroLogo({ osId }: { osId?: string }) {
+  const key = distroKey(osId);
+  if (!key) return null;
+  const logo = DISTRO_LOGOS[key];
+  return (
+    <svg viewBox="0 0 24 24" className="size-[18px] shrink-0" fill={logo.color} role="img" aria-label={`${key} logo`}>
+      <path d={logo.path} />
+    </svg>
   );
 }

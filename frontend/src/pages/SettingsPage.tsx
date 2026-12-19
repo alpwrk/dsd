@@ -21,6 +21,7 @@ import {
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
 import { applySelfUpdate, formatVersion } from '../components/SelfUpdateModal';
+import { NotificationSettings } from '../components/NotificationControl';
 import { SudoPasswordModal } from '../components/SudoPasswordModal';
 
 export function SettingsPage() {
@@ -340,6 +341,16 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
       {!isAdmin && (
         <Notice tone="amber">Only administrators can change system settings</Notice>
       )}
+
+      <Card className="p-5 space-y-4">
+        <SectionTitle
+          title="System notifications"
+        />
+        <p className="text-xs text-[#b3b3b3]">
+          Get browser notifications for alerts, warnings and errors while DSD is in the background.
+        </p>
+        <NotificationSettings />
+      </Card>
 
       <Card className="p-5 space-y-4">
         <SectionTitle

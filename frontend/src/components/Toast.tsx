@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { createPortal } from 'react-dom';
 import { CheckCircle2, Info, TriangleAlert, X, XCircle } from 'lucide-react';
 import { classNames } from '../lib/format';
+import { sendSystemNotification } from '../lib/notifications';
 
 type ToastKind = 'success' | 'error' | 'info' | 'warning';
 
@@ -40,6 +41,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (kind: ToastKind, message: string, description?: string) => {
       const id = idRef.current++;
       setItems((prev) => [...prev.slice(-4), { id, kind, message, description }]);
+      if (kind === 'error' || kind === 'warning') {
+        sendSystemNotification(message, description, { kind });
+      }
       window.setTimeout(() => remove(id), kind === 'error' ? 7000 : 4200);
     },
     [remove],

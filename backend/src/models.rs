@@ -46,6 +46,8 @@ pub struct TempInfo {
 pub struct SystemSnapshot {
     pub timestamp: i64,
     pub hostname: String,
+    #[serde(default)]
+    pub os_id: String,
     pub os: String,
     pub kernel: String,
     pub uptime_secs: u64,
@@ -214,6 +216,8 @@ pub struct HostUser {
     pub linger: bool,
     pub has_podman_socket: bool,
     pub ssh_keys_count: usize,
+    #[serde(default)]
+    pub is_sudoer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -23,6 +23,7 @@ pub fn host_users() -> Vec<HostUser> {
         let ssh_keys_count = count_ssh_keys(&e.home);
         out.push(HostUser {
             username: e.username, uid: e.uid, gid: e.gid, home: e.home, shell: e.shell,
+            is_sudoer: groups.iter().any(|g| matches!(g.as_str(), "sudo" | "wheel" | "admin")),
             groups, linger, has_podman_socket: has_podman, ssh_keys_count,
         });
     }
@@ -143,4 +144,77 @@ mod tests {
         let u = parse_json_units(j).unwrap();
         assert_eq!(u[0].name, "a.service");
     }
+}
+
+// ---------------- Login shells ----------------
+
+pub struct ShellDef { pub name: &'static str, pub package: &'static str }
+pub const KNOWN_SHELLS: &[ShellDef] = &[
+    ShellDef { name: "bash", package: "bash" },
+    ShellDef { name: "zsh", package: "zsh" },
+    ShellDef { name: "fish", package: "fish" },
+    ShellDef { name: "dash", package: "dash" },
+    ShellDef { name: "tcsh", package: "tcsh" },
+    ShellDef { name: "sh", package: "" },
+];
+
+/// Resolve an installed binary for a shell name, searching standard locations.
+pub fn find_shell(name: &str) -> Option<String> {
+    for dir in ["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin"] {
+        let p = format!("{dir}/{name}");
+        if std::path::Path::new(&p).exists() { return Some(p); }
+    }
+    None
+}
+
+/// Shell list for the create-user dialog: installed state + resolved path.
+pub fn shell_options() -> Vec<serde_json::Value> {
+    let mut v: Vec<serde_json::Value> = KNOWN_SHELLS.iter().map(|d| {
+        let found = find_shell(d.name);
+        serde_json::json!({
+            "name": d.name,
+            "path": found.clone().unwrap_or_else(|| format!("/usr/bin/{}", d.name)),
+            "installed": found.is_some(),
+            "installable": !d.package.is_empty(),
+            "package": d.package,
+        })
+    }).collect();
+    let nologin = find_shell("nologin");
+    v.push(serde_json::json!({
+        "name": "nologin",
+        "path": nologin.clone().unwrap_or_else(|| "/usr/sbin/nologin".into()),
+        "installed": nologin.is_some(), "installable": false, "package": "",
+    }));
+    v
+}
+
+/// Install-command (program, args) for a package on the given package manager.
+pub fn install_command(manager: &str, package: &str) -> Option<(String, Vec<String>)> {
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut args = match manager {
+        "apt-get" | "apt" => a(&["install", "-y"]),
+        "dnf" => a(&["install", "-y"]),
+        "pacman" => a(&["-S", "--noconfirm", "--needed"]),
+        "apk" => a(&["add"]),
+        "zypper" => a(&["-n", "install"]),
+        _ => return None,
+    };
+    args.push(package.to_string());
+    Some((manager.to_string(), args))
+}
+
+/// Whether a username is valid for `useradd` (matches the UI rule).
+pub fn valid_username(name: &str) -> bool {
+    let mut ch = name.chars();
+    match ch.next() { Some(c) if c.is_ascii_lowercase() || c == '_' => {}, _ => return false }
+    name.len() <= 32 && ch.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Reasons a host user must not be deleted (None = allowed).
+pub fn delete_block_reason(username: &str, uid: u32, current_uid: u32) -> Option<String> {
+    if uid == 0 { return Some("the root account cannot be deleted".into()); }
+    if uid < 1000 { return Some("system accounts cannot be deleted".into()); }
+    if uid == current_uid { return Some("this is the account DSD itself runs as".into()); }
+    let _ = username;
+    None
 }

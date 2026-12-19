@@ -992,7 +992,7 @@ pub async fn tailscale_serve(State(state): State<AppState>, headers: HeaderMap, 
 
 pub async fn host_users_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     state.require(&headers, "viewer")?;
-    Ok(ok_json(json!({ "users": hostusers::host_users() })))
+    Ok(ok_json(json!({ "users": hostusers::host_users(), "privileged": util::is_root(), "current_uid": util::current_uid() })))
 }
 
 #[derive(Deserialize)]
@@ -1001,30 +1001,117 @@ pub struct HostUserCreate {
     pub shell: Option<String>,
     pub groups: Option<Vec<String>>,
     pub enable_linger: Option<bool>,
+    pub sudo_password: Option<String>,
 }
 
 pub async fn host_user_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<HostUserCreate>) -> ApiResult<Response> {
     let user = state.require(&headers, "admin")?;
     if b.username.trim().is_empty() { return Err(ApiErr::bad("username required")); }
-    let shell = b.shell.clone().unwrap_or_else(|| "/bin/bash".into());
+    if !hostusers::valid_username(b.username.trim()) { return Err(ApiErr::bad("invalid username")); }
+    if util::uid_for_user(b.username.trim()).is_some() { return Err(ApiErr(format!("user '{}' already exists", b.username.trim()), 409)); }
+    let shell = b.shell.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/bash".into());
+    if !shell.starts_with('/') || shell.contains(char::is_whitespace) || shell.contains("..") {
+        return Err(ApiErr::bad("shell must be an absolute path"));
+    }
+    if !std::path::Path::new(&shell).exists() {
+        return Err(ApiErr(format!("shell_not_installed: {shell} is not installed on this host"), 409));
+    }
+    let pw = b.sudo_password.as_deref().filter(|p| !p.is_empty());
+    if let Some(pw) = pw { state.verify_sudo_password(pw).await?; }
     let mut args: Vec<String> = vec!["-m".into(), "-s".into(), shell];
     if let Some(groups) = &b.groups {
         if !groups.is_empty() { args.push("-G".into()); args.push(groups.join(",")); }
     }
-    args.push(b.username.clone());
+    args.push(b.username.trim().to_string());
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let mut cmd = util::maybe_sudo("useradd", &arg_refs);
-    let (_o, e, ok) = util::run_capture(&mut cmd, 15).await;
+    let (_o, e, ok) = util::run_privileged("useradd", &arg_refs, pw, 30).await;
     if !ok && util::uid_for_user(&b.username).is_none() {
-        return Err(ApiErr::internal(format!("useradd failed: {e}")));
+        return Err(ApiErr::internal(format!("useradd failed: {}", e.trim())));
     }
     if b.enable_linger.unwrap_or(false) {
-        let mut c = util::maybe_sudo("loginctl", &["enable-linger", &b.username]);
-        let _ = util::run_capture(&mut c, 10).await;
+        let _ = util::run_privileged("loginctl", &["enable-linger", &b.username], pw, 10).await;
     }
     if let Some(u) = &user { state.db.audit(&u.username, "host-user-create", &b.username); }
     let created = hostusers::host_users().into_iter().find(|u| u.username == b.username);
     Ok((StatusCode::CREATED, Json(json!({ "ok": true, "user": created }))).into_response())
+}
+
+pub async fn host_shells(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({
+        "shells": hostusers::shell_options(),
+        "package_manager": collectors::updates::detect_package_manager(),
+        "privileged": util::is_root(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ShellInstall { pub shell: String, pub sudo_password: Option<String> }
+
+pub async fn host_shell_install(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ShellInstall>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let name = b.shell.trim().rsplit('/').next().unwrap_or("").to_string();
+    let def = hostusers::KNOWN_SHELLS.iter().find(|d| d.name == name && !d.package.is_empty())
+        .ok_or_else(|| ApiErr::bad("this shell cannot be installed from DSD"))?;
+    if let Some(path) = hostusers::find_shell(def.name) {
+        return Ok(ok_json(json!({ "ok": true, "path": path, "already_installed": true })));
+    }
+    let pw = b.sudo_password.as_deref().filter(|p| !p.is_empty());
+    if !util::is_root() {
+        state.verify_sudo_password(pw.unwrap_or("")).await?;
+    }
+    let manager = collectors::updates::detect_package_manager()
+        .ok_or_else(|| ApiErr::bad("no supported package manager detected"))?;
+    let (prog, args) = hostusers::install_command(&manager, def.package)
+        .ok_or_else(|| ApiErr::bad("unsupported package manager"))?;
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let (o, e, ok) = util::run_privileged(&prog, &arg_refs, pw, 600).await;
+    let found = hostusers::find_shell(def.name);
+    if let Some(u) = &user { state.db.audit(&u.username, "host-shell-install", def.name); }
+    match (ok, found) {
+        (true, Some(path)) => Ok(ok_json(json!({ "ok": true, "path": path, "manager": manager }))),
+        _ => {
+            let tail: String = format!("{o}\n{e}").lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+            Err(ApiErr::internal(format!("installing {} failed: {}", def.package, tail.trim())))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HostUserDelete { pub sudo_password: Option<String>, pub remove_home: Option<bool> }
+
+pub async fn host_user_delete(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(username): Path<String>, Json(b): Json<HostUserDelete>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let entry = util::parse_passwd().into_iter().find(|e| e.username == username)
+        .ok_or_else(|| ApiErr(format!("user '{username}' not found"), 404))?;
+    if let Some(reason) = hostusers::delete_block_reason(&entry.username, entry.uid, util::current_uid()) {
+        return Err(ApiErr(format!("Cannot delete '{username}': {reason}"), 403));
+    }
+    let target = hostusers::host_users().into_iter().find(|u| u.username == username);
+    let target_is_sudoer = target.as_ref().map(|u| u.is_sudoer).unwrap_or(false);
+    let pw = b.sudo_password.as_deref().filter(|p| !p.is_empty());
+    // A sudo password is mandatory for sudoer accounts, and whenever DSD itself is unprivileged.
+    if pw.is_none() && (target_is_sudoer || !util::is_root()) {
+        return Err(ApiErr::bad("sudo password is required to delete this account"));
+    }
+    if let Some(p) = pw { state.verify_sudo_password(p).await?; }
+
+    // Best-effort: disable linger and end any live sessions first.
+    let _ = util::run_privileged("loginctl", &["disable-linger", &username], pw, 10).await;
+    let _ = util::run_privileged("loginctl", &["terminate-user", &username], pw, 10).await;
+    let remove_home = b.remove_home.unwrap_or(false);
+    let mut args = vec!["-f"];
+    if remove_home { args.push("-r"); }
+    args.push(&username);
+    let (_o, e, ok) = util::run_privileged("userdel", &args, pw, 60).await;
+    if !ok && util::uid_for_user(&username).is_some() {
+        return Err(ApiErr::internal(format!("userdel failed: {}", e.trim())));
+    }
+    if let Some(u) = &user { state.db.audit(&u.username, "host-user-delete", &username); }
+    Ok(ok_json(json!({ "ok": true, "removed_home": remove_home })))
 }
 
 #[derive(Deserialize)]
