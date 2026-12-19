@@ -137,12 +137,14 @@ fn build_router(state: AppState) -> Router {
         .route("/api/pods", get(handlers::pods_list).post(handlers::pod_create))
         .route("/api/pods/{runtime_id}/{name}", put(handlers::pod_update))
         .route("/api/pods/{runtime_id}/{name}/{action}", post(handlers::pod_action))
-        // DSD self-update & system power (reboot only — no shutdown endpoint)
+        // DSD self-update & system power (admin only)
         .route("/api/self-update/status", get(handlers::self_update_status))
         .route("/api/self-update/check", post(handlers::self_update_check))
         .route("/api/self-update/skip", post(handlers::self_update_skip))
         .route("/api/self-update/apply", post(handlers::self_update_apply))
         .route("/api/system/reboot", post(handlers::system_reboot))
+        .route("/api/system/poweroff", post(handlers::system_poweroff))
+        .route("/api/system/restart-dsd", post(handlers::system_restart_dsd))
         .route("/api/system/hardware", get(handlers::system_hardware))
         // Stacks
         .route("/api/stacks", get(handlers::stacks).post(handlers::create_stack))
@@ -420,7 +422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reboot_requires_admin_and_no_shutdown_route() {
+    async fn power_routes_require_admin() {
         let (app, _state) = fresh_app();
         // Setup admin, create + login a viewer.
         let (status, h, _v) = call(&app, "POST", "/api/auth/setup", None,
@@ -435,13 +437,15 @@ mod tests {
         assert_eq!(status, HttpStatus::OK);
         let viewer_cookie = cookie_of(&h);
         // Unauthenticated -> 401, viewer -> 403. (Admin success is intentionally
-        // not exercised here: it would reboot the host running the tests.)
-        let (status, _h, _v) = call(&app, "POST", "/api/system/reboot", None, None).await;
-        assert_eq!(status, HttpStatus::UNAUTHORIZED);
-        let (status, _h, _v) = call(&app, "POST", "/api/system/reboot", Some(&viewer_cookie), None).await;
-        assert_eq!(status, HttpStatus::FORBIDDEN);
-        // There must be no shutdown/poweroff route at all.
-        for uri in ["/api/system/shutdown", "/api/system/poweroff", "/api/system/halt"] {
+        // not exercised here: it would reboot, power off, or restart the server.)
+        for uri in ["/api/system/reboot", "/api/system/poweroff", "/api/system/restart-dsd"] {
+            let (status, _h, _v) = call(&app, "POST", uri, None, None).await;
+            assert_eq!(status, HttpStatus::UNAUTHORIZED, "{uri} must require auth");
+            let (status, _h, _v) = call(&app, "POST", uri, Some(&viewer_cookie), None).await;
+            assert_eq!(status, HttpStatus::FORBIDDEN, "{uri} must require admin");
+        }
+        // Alias routes remain unmapped.
+        for uri in ["/api/system/shutdown", "/api/system/halt"] {
             let (status, _h, _v) = call(&app, "POST", uri, Some(&admin_cookie), None).await;
             assert_eq!(status, HttpStatus::NOT_FOUND, "{uri} must not exist");
         }

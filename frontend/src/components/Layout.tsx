@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Power,
   RefreshCw,
   Server,
   Settings2,
@@ -21,6 +22,7 @@ import { useStatus } from '../contexts/StatusContext';
 import { classNames } from '../lib/format';
 import { DockerIcon, TailscaleIcon } from './BrandIcons';
 import { IconButton, type IconComponent } from './ui';
+import { PowerModal } from './PowerModal';
 import { SelfUpdateModal } from './SelfUpdateModal';
 
 interface NavItem {
@@ -93,6 +95,7 @@ export function Layout() {
     }
   });
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [powerOpen, setPowerOpen] = useState(false);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -115,28 +118,12 @@ export function Layout() {
 
   const sidebar = (
     <div className="flex h-full min-h-0 flex-col bg-[#000000]">
-      {/* Top collapse bar */}
-      <div
-        className={classNames(
-          'flex h-14 shrink-0 items-center border-b border-white/[0.09] px-3',
-          collapsed ? 'lg:justify-center lg:px-0' : 'justify-end',
-        )}
-      >
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          className="hidden h-8 items-center justify-center gap-1.5 px-2 text-xs font-semibold text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.05] hover:text-[#ffffff] lg:inline-flex"
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
-          {!collapsed && 'Collapse'}
-        </button>
-
+      {/* Mobile-only close header */}
+      <div className="flex h-14 shrink-0 items-center justify-end border-b border-white/[0.09] px-3 lg:hidden">
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="p-1.5 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:hidden"
+          className="p-1.5 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff]"
           aria-label="Close navigation"
         >
           <X className="size-4" />
@@ -211,6 +198,23 @@ export function Layout() {
                     </NavLink>
                   );
                 })}
+                {group.label === 'System' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      setPowerOpen(true);
+                    }}
+                    title={collapsed ? 'Power' : undefined}
+                    className={classNames(
+                      'group flex h-8 w-full items-center gap-2.5 border border-transparent px-2.5 text-[13px] font-medium text-[#b3b3b3] transition-[background-color,border-color,color] duration-120 ease-out hover:bg-white/[0.04] hover:text-[#ffffff]',
+                      collapsed && 'lg:justify-center lg:px-0',
+                    )}
+                  >
+                    <Power className="size-4 shrink-0 text-[#8c8c8c] transition-colors duration-120 ease-out group-hover:text-[#ffffff]" />
+                    <span className={classNames('truncate', collapsed && 'lg:hidden')}>Power</span>
+                  </button>
+                )}
               </div>
             </div>
           ))}
@@ -236,6 +240,20 @@ export function Layout() {
             className="size-8 hover:bg-[#e5484d]/14 hover:text-[#f59ea0]"
           />
         </div>
+
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          className={classNames(
+            'mt-2 hidden h-8 w-full items-center gap-2 px-2 text-xs font-semibold text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.05] hover:text-[#ffffff] lg:flex',
+            collapsed ? 'justify-center px-0' : 'justify-start',
+          )}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+          {!collapsed && 'Collapse'}
+        </button>
       </div>
     </div>
   );
@@ -291,6 +309,8 @@ export function Layout() {
           </main>
         )}
       </div>
+
+      <PowerModal open={powerOpen} onClose={() => setPowerOpen(false)} />
 
       {(user?.role === 'admin' || user?.role === 'operator') && (
         <SelfUpdateModal isAdmin={user.role === 'admin'} />

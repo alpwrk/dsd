@@ -304,6 +304,21 @@ check "uninstall --dry-run exits 0" test "$_rc" = 0
 check "uninstall dry-run targets the binary" has "$TMP/p9/dsd" "$TMP/t18.out"
 check "uninstall dry-run removed nothing" test -x "$TMP/p9/dsd"
 
+# T19: Tailscale IP printed in summary (both plain and pixel mode)
+env DSD_TAILSCALE_IP=100.64.12.34 DSD_PIXEL=1 \
+    sh "$INSTALLER" --dry-run --no-service --port 8440 --prefix "$TMP/p19" --state-dir "$TMP/s19" >"$TMP/t19.out" 2>&1; _rc=$?
+check "pixel mode dry-run exits 0" test "$_rc" = 0
+check "pixel mode prints Tailscale URL" has "http://100.64.12.34:8440" "$TMP/t19.out"
+check_not "pixel mode does not leak raw variable placeholders" grep -qF '${_' "$TMP/t19.out"
+
+# T20: mocked tailscale binary IP detection works in plain mode
+TSBIN="$TMP/tsbin"; mkdir -p "$TSBIN"
+printf '#!/bin/sh\nif [ "$1" = "ip" ] && [ "$2" = "-4" ]; then echo 100.88.77.66; exit 0; fi\nexit 1\n' > "$TSBIN/tailscale"
+chmod +x "$TSBIN/tailscale"
+env PATH="$TSBIN:$PATH" \
+    sh "$INSTALLER" --dry-run --no-service --port 9000 --prefix "$TMP/p20" --state-dir "$TMP/s20" >"$TMP/t20.out" 2>&1; _rc=$?
+check "tailscale binary IP printed in summary" sh -c "test $_rc -eq 0 && grep -qF 'http://100.88.77.66:9000' '$TMP/t20.out'"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then
     printf 'failed checks:%s\n' "$FAILED"

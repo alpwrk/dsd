@@ -70,25 +70,154 @@ Environment:
 EOF
 }
 
-log()  { printf '%s\n' "$*"; }
-warn() { printf 'warning: %s\n' "$*" >&2; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+# ----------------------------------------------------------------- palette
+# Pure ASCII source emitting UTF-8 block/box glyphs matching DSD's squared
+# monochrome + blue design language. Non-TTY output falls back to plain ASCII
+# unless DSD_PIXEL=1 is set.
+USE_COLOR=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then USE_COLOR=1; fi
+USE_PIXEL=$USE_COLOR
+if [ "${DSD_PIXEL:-}" = "1" ]; then USE_PIXEL=1; fi
+if [ "${DSD_PIXEL:-}" = "0" ]; then USE_PIXEL=0; fi
+
+_BLK='\342\226\210'   # U+2588 FULL BLOCK
+_SHD='\342\226\223'   # U+2593 DARK SHADE
+_MED='\342\226\222'   # U+2592 MEDIUM SHADE
+_LIT='\342\226\221'   # U+2591 LIGHT SHADE
+_SQ='\342\226\240'    # U+25A0 BLACK SQUARE
+_SQE='\342\226\241'   # U+25A1 WHITE SQUARE
+_PX_H='\342\224\200'  # U+2500 BOX HORIZONTAL
+_PX_V='\342\224\202'  # U+2502 BOX VERTICAL
+_PX_TL='\342\224\214' # U+250C BOX TOP-LEFT
+_PX_TR='\342\224\220' # U+2510 BOX TOP-RIGHT
+_PX_BL='\342\224\224' # U+2514 BOX BOTTOM-LEFT
+_PX_BR='\342\224\230' # U+2518 BOX BOTTOM-RIGHT
+_PX_ML='\342\224\234' # U+251C BOX MID-LEFT
+_PX_MR='\342\224\244' # U+2524 BOX MID-RIGHT
+
+if [ "$USE_COLOR" = 1 ]; then
+    _W='\033[38;2;255;255;255m'
+    _LT='\033[38;2;239;239;239m'
+    _LG='\033[38;2;204;204;204m'
+    _LD='\033[38;2;65;65;65m'
+    _SUB='\033[38;2;179;179;179m'
+    _DIM='\033[38;2;140;140;140m'
+    _RULE='\033[38;2;58;58;58m'
+    _BLUE='\033[38;2;37;99;235m'
+    _BLUE_HI='\033[38;2;96;165;250m'
+    _GREEN='\033[38;2;62;163;118m'
+    _AMBER='\033[38;2;224;165;66m'
+    _RED='\033[38;2;229;72;77m'
+    _R='\033[0m'
+else
+    _W=''; _LT=''; _LG=''; _LD=''; _SUB=''; _DIM=''; _RULE=''
+    _BLUE=''; _BLUE_HI=''; _GREEN=''; _AMBER=''; _RED=''; _R=''
+fi
+
+repeat_ch() {  # $1 = glyph/escape, $2 = count
+    _rc_g=$1; _rc_n=$2; _rc_out=""
+    while [ "$_rc_n" -gt 0 ]; do _rc_out="${_rc_out}${_rc_g}"; _rc_n=$((_rc_n - 1)); done
+    printf '%s' "$_rc_out"
+}
+
+px_rule() {  # $1 = width (default 62)
+    _pw=${1:-62}
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_RULE}%b${_R}\n" "$(repeat_ch "$_PX_H" "$_pw")"
+    else
+        printf '%s\n' "$(repeat_ch '-' "$_pw")"
+    fi
+}
+
+px_box_top() {  # $1 = inner width (default 60)
+    _bw=${1:-60}
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_RULE}${_PX_TL}%b${_PX_TR}${_R}\n" "$(repeat_ch "$_PX_H" "$_bw")"
+    fi
+}
+
+px_box_mid() {  # $1 = inner width (default 60)
+    _bw=${1:-60}
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_RULE}${_PX_ML}%b${_PX_MR}${_R}\n" "$(repeat_ch "$_PX_H" "$_bw")"
+    fi
+}
+
+px_box_bot() {  # $1 = inner width (default 60)
+    _bw=${1:-60}
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_RULE}${_PX_BL}%b${_PX_BR}${_R}\n" "$(repeat_ch "$_PX_H" "$_bw")"
+    fi
+}
+
+log()  {
+    if [ "$USE_PIXEL" = 1 ]; then
+        case $1 in
+            "  "*) printf "${_RULE}${_PX_V}${_R} ${_SUB}%s${_R}\n" "${1#  }" ;;
+            "")    printf '\n' ;;
+            *)     printf "${_W}%s${_R}\n" "$*" ;;
+        esac
+    else
+        printf '%s\n' "$*"
+    fi
+}
+warn() {
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_AMBER}${_SQ}${_R} ${_AMBER}warning:${_R} %s\n" "$*" >&2
+    else
+        printf 'warning: %s\n' "$*" >&2
+    fi
+}
+die()  {
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_RED}${_SQ}${_R} ${_RED}error:${_R} %s\n" "$*" >&2
+    else
+        printf 'error: %s\n' "$*" >&2
+    fi
+    exit 1
+}
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# ------------------------------------------------------------- tailscale ip
+detect_tailscale_ip() {
+    _ts_ip=""
+    if [ -n "${DSD_TAILSCALE_IP:-}" ]; then
+        _ts_ip=$DSD_TAILSCALE_IP
+    elif have tailscale; then
+        _ts_ip=$(tailscale ip -4 2>/dev/null | head -n 1 | tr -d ' \t\r\n') || _ts_ip=""
+    fi
+    if [ -z "$_ts_ip" ] && have ip; then
+        _ts_ip=$(ip -4 addr show dev tailscale0 2>/dev/null | awk '/inet / {sub(/\/.*/, "", $2); print $2; exit}') || _ts_ip=""
+    fi
+    case $_ts_ip in
+        [0-9]*.[0-9]*.[0-9]*.[0-9]*) printf '%s' "$_ts_ip" ;;
+        *) return 1 ;;
+    esac
+}
+
 # ---------------------------------------------------------------- progress
 bar_str() {  # $1 = filled cells, $2 = empty cells
-    _f=$1; _e=$2; _out=""
-    while [ "$_f" -gt 0 ]; do _out="${_out}#"; _f=$((_f - 1)); done
-    while [ "$_e" -gt 0 ]; do _out="${_out}-"; _e=$((_e - 1)); done
-    printf '%s' "$_out"
+    if [ "$USE_PIXEL" = 1 ]; then
+        printf "${_BLUE}%b${_RULE}%b${_R}" "$(repeat_ch "$_BLK" "$1")" "$(repeat_ch "$_LIT" "$2")"
+    else
+        _f=$1; _e=$2; _out=""
+        while [ "$_f" -gt 0 ]; do _out="${_out}#"; _f=$((_f - 1)); done
+        while [ "$_e" -gt 0 ]; do _out="${_out}-"; _e=$((_e - 1)); done
+        printf '%s' "$_out"
+    fi
 }
 
 step() {  # $1 = label
     STEP_NO=$((STEP_NO + 1))
     _filled=$((STEP_NO * 20 / TOTAL_STEPS))
     _empty=$((20 - _filled))
-    printf '[%s] %d/%d %s\n' "$(bar_str "$_filled" "$_empty")" "$STEP_NO" "$TOTAL_STEPS" "$1"
+    if [ "$USE_PIXEL" = 1 ]; then
+        _pad_no=$(printf '%02d' "$STEP_NO")
+        printf "\n%b ${_DIM}%s/%d${_R} ${_W}%s${_R}\n" "$(bar_str "$_filled" "$_empty")" "$_pad_no" "$TOTAL_STEPS" "$1"
+    else
+        printf '[%s] %d/%d %s\n' "$(bar_str "$_filled" "$_empty")" "$STEP_NO" "$TOTAL_STEPS" "$1"
+    fi
 }
 
 # ---------------------------------------------------------------- commands
@@ -543,39 +672,45 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 
 # ===================================================================== main
 print_logo() {
-    # Pure ASCII source emitting UTF-8 block glyphs matching assets/icon.png
-    _B='\342\226\210'  # U+2588 FULL BLOCK
-    _M='\342\226\223'  # U+2593 DARK SHADE
-    _S='\342\226\222'  # U+2592 MEDIUM SHADE
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-        _W='\033[38;2;239;239;239m'
-        _G='\033[38;2;204;204;204m'
-        _D='\033[38;2;65;65;65m'
-        _R='\033[0m'
+    # Pure ASCII source emitting UTF-8 block glyphs matching assets/logo.png
+    if [ "$USE_PIXEL" = 1 ]; then
+        if [ "$USE_COLOR" = 1 ]; then
+            _C1=$_BLK; _C2=$_BLK; _C3=$_BLK
+        else
+            _C1=$_BLK; _C2=$_SHD; _C3=$_MED
+        fi
         printf '\n'
-        printf "  ${_W}      ${_B}${_B}                  ${_B}${_B}${_R}\n"
-        printf "  ${_W}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_R}\n"
-        printf "  ${_W}${_B}${_B}    ${_B}${_B}  ${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_W}    ${_B}${_B}    ${_B}${_B}${_R}\n"
-        printf "  ${_G}${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}  ${_B}${_B}${_W}${_B}${_B}${_B}${_B}${_B}${_B}  ${_G}${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}${_R}\n"
-        printf "  ${_G}${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}    ${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}  ${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}${_R}\n"
-        printf "  ${_G}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_R}\n"
-        printf '\n'
+        px_box_top 60
+        printf "${_RULE}${_PX_V}${_R}                                                            ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}  ${_LT}      ${_C1}${_C1}                  ${_C1}${_C1}${_R}                              ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}  ${_LT}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}  ${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}  ${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}${_R}                              ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}  ${_LT}${_C1}${_C1}    ${_C1}${_C1}  ${_C1}${_C1}${_LD}${_C3}${_C3}${_C3}${_C3}${_LT}    ${_C1}${_C1}    ${_C1}${_C1}${_R}    ${_W}Dank Server Dashboard${_R}     ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}  ${_LG}${_C2}${_C2}${_LD}${_C3}${_C3}${_C3}${_C3}${_LG}${_C2}${_C2}  ${_C2}${_C2}${_LT}${_C1}${_C1}${_C1}${_C1}${_C1}${_C1}  ${_LG}${_C2}${_C2}${_LD}${_C3}${_C3}${_C3}${_C3}${_LG}${_C2}${_C2}${_R}    ${_DIM}static musl installer${_R}     ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}  ${_LG}${_C2}${_C2}${_LD}${_C3}${_C3}${_C3}${_C3}${_LG}${_C2}${_C2}    ${_LD}${_C3}${_C3}${_C3}${_C3}${_LG}${_C2}${_C2}  ${_C2}${_C2}${_LD}${_C3}${_C3}${_C3}${_C3}${_LG}${_C2}${_C2}${_R}                              ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}  ${_LG}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}  ${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}  ${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_C2}${_R}                              ${_RULE}${_PX_V}${_R}\n"
+        printf "${_RULE}${_PX_V}${_R}                                                            ${_RULE}${_PX_V}${_R}\n"
+        px_box_mid 60
+        printf "${_RULE}${_PX_V}${_R}  ${_BLUE}${_SQ}${_R} ${_DIM}repo${_R} ${_W}%-18s${_R}  ${_BLUE}${_SQ}${_R} ${_DIM}arch${_R} %-10s  ${_BLUE}${_SQ}${_R} ${_DIM}port${_R} %-5s  ${_RULE}${_PX_V}${_R}\n" "$REPO" "$ASSET_ARCH" "$PORT"
+        if [ "$DRY_RUN" = 1 ]; then
+            printf "${_RULE}${_PX_V}${_R}  ${_AMBER}${_SQ}${_R} ${_AMBER}mode${_R} ${_DIM}DRY RUN (no changes will be written)${_R}               ${_RULE}${_PX_V}${_R}\n"
+        fi
+        px_box_bot 60
     else
         printf '\n'
-        printf "        ${_B}${_B}                  ${_B}${_B}\n"
-        printf "  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}\n"
-        printf "  ${_B}${_B}    ${_B}${_B}  ${_B}${_B}${_S}${_S}${_S}${_S}    ${_B}${_B}    ${_B}${_B}\n"
-        printf "  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}  ${_M}${_M}${_B}${_B}${_B}${_B}${_B}${_B}  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}\n"
-        printf "  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}    ${_S}${_S}${_S}${_S}${_M}${_M}  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}\n"
-        printf "  ${_M}${_M}${_M}${_M}${_M}${_M}${_M}${_M}  ${_M}${_M}${_M}${_M}${_M}${_M}${_M}${_M}  ${_M}${_M}${_M}${_M}${_M}${_M}${_M}${_M}\n"
+        printf "        ${_BLK}${_BLK}                  ${_BLK}${_BLK}\n"
+        printf "  ${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}  ${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}  ${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}\n"
+        printf "  ${_BLK}${_BLK}    ${_BLK}${_BLK}  ${_BLK}${_BLK}${_MED}${_MED}${_MED}${_MED}    ${_BLK}${_BLK}    ${_BLK}${_BLK}\n"
+        printf "  ${_SHD}${_SHD}${_MED}${_MED}${_MED}${_MED}${_SHD}${_SHD}  ${_SHD}${_SHD}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}${_BLK}  ${_SHD}${_SHD}${_MED}${_MED}${_MED}${_MED}${_SHD}${_SHD}\n"
+        printf "  ${_SHD}${_SHD}${_MED}${_MED}${_MED}${_MED}${_SHD}${_SHD}    ${_MED}${_MED}${_MED}${_MED}${_SHD}${_SHD}  ${_SHD}${_SHD}${_MED}${_MED}${_MED}${_MED}${_SHD}${_SHD}\n"
+        printf "  ${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}  ${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}  ${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}${_SHD}\n"
         printf '\n'
+        log "DSD installer - single static binary, no compilation"
+        log "  repo: $REPO   arch: $ARCH_RAW -> $ASSET_ARCH   port: $PORT"
+        [ "$DRY_RUN" = 1 ] && log "  mode: DRY RUN (nothing will be changed)"
     fi
 }
 
 print_logo
-log "DSD installer - single static binary, no compilation"
-log "  repo: $REPO   arch: $ARCH_RAW -> $ASSET_ARCH   port: $PORT"
-[ "$DRY_RUN" = 1 ] && log "  mode: DRY RUN (nothing will be changed)"
 
 step "Checking dependencies"
 ensure_deps
@@ -850,22 +985,55 @@ else
 fi
 
 step "Done"
-log ""
-log "DSD is installed."
-if [ "$INSTALLED_SERVICE" = 1 ]; then
-    log "  Service:  dsd.service  (systemctl status dsd)"
-    log "  Binary:   $PREFIX/dsd"
+TS_IP=$(detect_tailscale_ip || true)
+if [ "$USE_PIXEL" = 1 ]; then
+    printf '\n'
+    px_box_top 60
+    printf "${_RULE}${_PX_V}${_R}  ${_GREEN}${_SQ}${_R} ${_W}DSD is installed${_R}                                        ${_RULE}${_PX_V}${_R}\n"
+    px_box_mid 60
+    if [ "$INSTALLED_SERVICE" = 1 ]; then
+        printf "${_RULE}${_PX_V}${_R}  ${_DIM}Service${_R}    ${_W}%-46s${_R} ${_RULE}${_PX_V}${_R}\n" "dsd.service  (systemctl status dsd)"
+    fi
+    printf "${_RULE}${_PX_V}${_R}  ${_DIM}Binary${_R}     ${_SUB}%-46s${_R} ${_RULE}${_PX_V}${_R}\n" "$PREFIX/dsd"
+    printf "${_RULE}${_PX_V}${_R}  ${_DIM}Data${_R}       ${_SUB}%-46s${_R} ${_RULE}${_PX_V}${_R}\n" "$STATE_DIR"
+    px_box_mid 60
+    printf "${_RULE}${_PX_V}${_R}  ${_BLUE}${_SQ}${_R} ${_DIM}Local${_R}      ${_BLUE_HI}%-44s${_R} ${_RULE}${_PX_V}${_R}\n" "http://localhost:$PORT"
+    if [ -n "$TS_IP" ]; then
+        printf "${_RULE}${_PX_V}${_R}  ${_GREEN}${_SQ}${_R} ${_DIM}Tailscale${_R}  ${_BLUE_HI}%-44s${_R} ${_RULE}${_PX_V}${_R}\n" "http://$TS_IP:$PORT"
+    else
+        printf "${_RULE}${_PX_V}${_R}  ${_DIM}${_SQE}${_R} ${_DIM}Tailscale${_R}  ${_DIM}%-44s${_R} ${_RULE}${_PX_V}${_R}\n" "not detected (use host IP with port $PORT)"
+    fi
+    px_box_bot 60
+    printf '\n'
+    printf "  ${_DIM}First run:${_R} ${_SUB}create the admin account in the setup wizard.${_R}\n"
+    printf "  ${_DIM}Manage:${_R}    ${_SUB}systemctl {status|restart|stop} dsd${_R}\n"
+    printf "  ${_DIM}Uninstall:${_R} ${_SUB}curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh -s -- --uninstall${_R}\n" "$REPO"
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '\n'
+        printf "  ${_AMBER}${_SQ}${_R} ${_AMBER}DRY RUN complete${_R} ${_DIM}- nothing was changed.${_R}\n"
+    fi
 else
-    log "  Binary:   $PREFIX/dsd"
-fi
-log "  Data:     $STATE_DIR (dsd.db + stacks/)"
-log "  Open:     http://localhost:$PORT"
-log "            (on your LAN / over Tailscale, use this machine's IP/hostname with port $PORT)"
-log "  First run: create the admin account in the browser setup wizard."
-log ""
-log "  Manage:   systemctl {status|restart|stop} dsd   (service installs)"
-log "  Uninstall: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --uninstall"
-if [ "$DRY_RUN" = 1 ]; then
     log ""
-    log "DRY RUN complete - nothing was changed."
+    log "DSD is installed."
+    if [ "$INSTALLED_SERVICE" = 1 ]; then
+        log "  Service:  dsd.service  (systemctl status dsd)"
+        log "  Binary:   $PREFIX/dsd"
+    else
+        log "  Binary:   $PREFIX/dsd"
+    fi
+    log "  Data:     $STATE_DIR (dsd.db + stacks/)"
+    log "  Open:     http://localhost:$PORT"
+    if [ -n "$TS_IP" ]; then
+        log "  Tailscale: http://$TS_IP:$PORT"
+    else
+        log "            (on your LAN / over Tailscale, use this machine's IP/hostname with port $PORT)"
+    fi
+    log "  First run: create the admin account in the browser setup wizard."
+    log ""
+    log "  Manage:   systemctl {status|restart|stop} dsd   (service installs)"
+    log "  Uninstall: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --uninstall"
+    if [ "$DRY_RUN" = 1 ]; then
+        log ""
+        log "DRY RUN complete - nothing was changed."
+    fi
 fi

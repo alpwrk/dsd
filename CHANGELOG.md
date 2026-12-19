@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-19
+### Added
+- **Sidebar Power popup** (`Layout.tsx`, `PowerModal.tsx`): added a **Power** item inside the **System** group that opens a 2x2 popup without moving the active navigation indicator.
+  - Top row: **Power off** (red icon, 500 ms hold with left-to-right red fill) and **Reboot** (orange icon, 500 ms hold with left-to-right orange fill).
+  - Bottom row: **Restart dsd** (transparent `dsd` logo icon, 500 ms hold with left-to-right blue fill) and **Nothing** (grey `X` icon, instant dismiss).
+  - Uniform grey square boxes, `(500ms)` header label, and `Escape` / backdrop dismiss.
+- **Host poweroff & delayed DSD restart endpoints** (`backend/src/handlers.rs`, `backend/src/main.rs`): added admin-only `POST /api/system/poweroff` and `POST /api/system/restart-dsd` (stops `dsd.service` via a transient `systemd-run` unit, waits 10 seconds, then starts it again; standalone fallback uses `setsid`).
+- **Tailscale IP in installer output** (`install.sh`): detects the host Tailscale IPv4 address (`DSD_TAILSCALE_IP`, `tailscale ip -4`, or `tailscale0` interface) and prints `http://<ip>:<port>` in the final summary.
+
+### Changed
+- **Centered text-only PNG logo & favicon** (`assets/logo.png`, `frontend/public/favicon.png`, `README.md`, `frontend/index.html`): centered the transparent `dsd` wordmark PNG in the README and switched the browser favicon to the square-centered transparent PNG.
+- **Sidebar Collapse position** (`Layout.tsx`): moved the **Collapse** toggle back to the bottom of the sidebar beneath the account row.
+- **Pixel-styled installer UI** (`install.sh`, `tests/install_test.sh`): added squared box-drawn logo/summary frames, truecolor `#2563eb` pixel-block progress bars (`█`/`░`), zero-padded step counters, `■` status squares, and `│` detail gutters (ASCII-only source, plain ASCII fallback when non-TTY unless `DSD_PIXEL=1`).
+
 ## [0.1.10] - 2026-12-19
 ### Changed
 - **Kernel name in Hardware** (`backend/src/collectors/system.rs`, `OverviewPage.tsx`): includes the kernel sysname (e.g. `Kernel Linux 6.12.0-...`) alongside the release version.

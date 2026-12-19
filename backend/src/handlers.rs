@@ -651,8 +651,7 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
     Ok(ok_json(v))
 }
 
-/// Reboot the host (admin only). This is intentionally the *only* power
-/// action exposed: there is no shutdown/poweroff endpoint.
+/// Reboot the host (admin only).
 pub async fn system_reboot(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     let user = state.require(&headers, "admin")?;
     if let Some(u) = &user {
@@ -664,6 +663,76 @@ pub async fn system_reboot(State(state): State<AppState>, headers: HeaderMap) ->
         let _ = cmd.spawn();
     });
     Ok(ok_json(json!({ "ok": true, "message": "Reboot initiated" })))
+}
+
+/// Power off the host (admin only).
+pub async fn system_poweroff(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "system-poweroff", "");
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let mut cmd = util::maybe_sudo("systemctl", &["poweroff"]);
+        let _ = cmd.spawn();
+    });
+    Ok(ok_json(json!({ "ok": true, "message": "Power off initiated" })))
+}
+
+/// Stop DSD completely, wait 10 seconds, then start it again (admin only).
+pub async fn system_restart_dsd(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "system-restart-dsd", "");
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let mut check = tokio::process::Command::new("systemctl");
+        check.args(["is-active", "dsd.service"]);
+        let (_o, _e, active) = util::run_capture(&mut check, 5).await;
+        if active {
+            // Run outside dsd.service's cgroup so stopping the unit does not kill the sleeper.
+            let unit = format!("dsd-delayed-restart-{}", uuid::Uuid::new_v4().simple());
+            let mut cmd = util::maybe_sudo(
+                "systemd-run",
+                &[
+                    "--unit",
+                    &unit,
+                    "--collect",
+                    "--on-active=1s",
+                    "/bin/sh",
+                    "-c",
+                    "systemctl stop dsd.service; sleep 10; systemctl start dsd.service",
+                ],
+            );
+            let (_o, _e, ok) = util::run_capture(&mut cmd, 10).await;
+            if !ok {
+                // Fallback if systemd-run is unavailable so DSD never stays permanently stopped.
+                tracing::warn!("systemd-run unavailable; falling back to systemctl restart dsd.service");
+                let mut fb = util::maybe_sudo("systemctl", &["restart", "dsd.service"]);
+                let _ = fb.spawn();
+            }
+            return;
+        }
+        // Standalone/manual mode fallback: detach, stop current PID, wait 10s, re-exec.
+        if let Ok(exe) = std::env::current_exe() {
+            let pid = std::process::id().to_string();
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let mut cmd = tokio::process::Command::new("setsid");
+            cmd.arg("/bin/sh")
+                .arg("-c")
+                .arg("pid=\"$1\"; shift; kill -TERM \"$pid\" 2>/dev/null || true; sleep 10; exec \"$@\"")
+                .arg("_")
+                .arg(&pid)
+                .arg(exe)
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let _ = cmd.spawn();
+        }
+    });
+    Ok(ok_json(json!({ "ok": true, "message": "Stopping DSD; restarting in 10s" })))
 }
 
 // ---------------- DSD Self-Update ----------------
