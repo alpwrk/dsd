@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-19
+### Fixed
+- **Podman 6 pod inspect & list compatibility** (`backend/src/collectors/pods.rs`): recognized Podman 6's `InfraContainerID` field so safe pod editing no longer misclassifies the infra container as a workload container, parsed `InfraConfig.PortBindings` to display and preserve published pod ports in `GET /api/pods` and `PUT /api/pods`, and supported string-typed `Names` in libpod pod member payloads.
+
 ## [0.1.6] - 2026-12-19
 ### Added
 - **DSD Self-Update system** (`backend/src/self_update.rs`, `SelfUpdateModal.tsx`, `/api/self-update/{status,check,skip,apply}`): checks GitHub Releases automatically and on demand, shows an in-dashboard popup prompting admins to **Update Now** or **Skip**, verifies SHA-256 checksums + `--version` smoke tests before atomically replacing the binary and restarting `dsd.service`, and includes an **Auto-update DSD** toggle in Settings.

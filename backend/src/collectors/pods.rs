@@ -66,10 +66,10 @@ pub fn parse_labels(v: &Value) -> HashMap<String, String> {
     out
 }
 
-/// Container name from libpod payloads: `Name`, or first entry of `Names`
-/// (list responses use the plural form, often with a leading `/`).
+/// Container name from libpod payloads: `Name`, string `Names`, or first
+/// entry of array `Names` (often with a leading `/`).
 fn container_name(v: &Value) -> String {
-    if let Some(s) = str_field(v, &["Name", "name"]) {
+    if let Some(s) = str_field(v, &["Name", "name", "Names", "names"]) {
         return s.trim_start_matches('/').to_string();
     }
     for key in ["Names", "names"] {
@@ -241,7 +241,20 @@ pub async fn list_pods(state: &AppState) -> Vec<PodInfo> {
         if !(200..300).contains(&status) {
             continue;
         }
-        out.extend(parse_pods_json(&body, &rt.id, &rt.owner));
+        let mut pods = parse_pods_json(&body, &rt.id, &rt.owner);
+        // Enrich published ports from per-pod libpod inspect when list payload omits them.
+        for pod in &mut pods {
+            if pod.ports.is_empty() && !pod.name.is_empty() {
+                let enc_name = cont::enc(&pod.name);
+                let path = format!("/v4.0.0/libpod/pods/{enc_name}/json");
+                if let Ok((200..=299, ibody)) = cont::unix_request(&rt.socket, "GET", &path, None).await {
+                    if let Ok(summary) = parse_pod_inspect(&String::from_utf8_lossy(&ibody)) {
+                        pod.ports = summary.ports;
+                    }
+                }
+            }
+        }
+        out.extend(pods);
     }
     out
 }
@@ -360,6 +373,43 @@ fn extract_ports(v: &Value) -> Vec<String> {
             }
         }
     }
+    // Podman 6 inspect stores published ports under InfraConfig.PortBindings:
+    // { "80/tcp": [ { "HostIp": "0.0.0.0", "HostPort": "18090" } ] }
+    let binding_sources = [
+        v.get("InfraConfig").and_then(|ic| ic.get("PortBindings")),
+        v.get("infra_config").and_then(|ic| ic.get("port_bindings")),
+        v.get("PortBindings"),
+        v.get("port_bindings"),
+    ];
+    for src in binding_sources.into_iter().flatten() {
+        if let Some(map) = src.as_object() {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for container_spec in keys {
+                if let Some(arr) = map.get(container_spec).and_then(|x| x.as_array()) {
+                    for binding in arr {
+                        let host_port = ["HostPort", "host_port", "hostPort"]
+                            .iter()
+                            .find_map(|k| binding.get(*k))
+                            .map(scalar_string)
+                            .unwrap_or_default();
+                        let host_ip = ["HostIp", "HostIP", "host_ip", "hostIp"]
+                            .iter()
+                            .find_map(|k| binding.get(*k).and_then(|x| x.as_str()))
+                            .unwrap_or("")
+                            .trim();
+                        if !host_port.is_empty() {
+                            if !host_ip.is_empty() && host_ip != "0.0.0.0" && host_ip != "::" {
+                                push(format!("{host_ip}:{host_port}:{container_spec}"));
+                            } else {
+                                push(format!("{host_port}:{container_spec}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     out
 }
 
@@ -392,7 +442,9 @@ pub fn parse_pod_inspect(body: &str) -> ApiResult<PodInspectSummary> {
         .map(|arr| arr.iter().map(parse_pod_container).collect())
         .unwrap_or_default();
     Ok(PodInspectSummary {
-        infra_id: str_field(&pod, &["InfraId", "InfraID", "infra_id"]).unwrap_or("").to_string(),
+        infra_id: str_field(&pod, &["InfraContainerID", "InfraId", "InfraID", "infra_id", "infraContainerId"])
+            .unwrap_or("")
+            .to_string(),
         labels,
         ports,
         containers,
@@ -646,6 +698,28 @@ mod tests {
         // Array-wrapped inspect output (podman wraps some outputs in [...]).
         let wrapped = format!("[{empty}]");
         assert!(parse_pod_inspect(&wrapped).is_ok());
+
+        // Real Podman 6.1.4 inspect payload: InfraContainerID + InfraConfig.PortBindings.
+        let podman6 = serde_json::json!([{
+            "Id": "965cc23e7b35",
+            "Name": "dsd-qa-pod",
+            "State": "Created",
+            "Labels": {"env": "qa"},
+            "InfraContainerID": "a4b3e5d805ed",
+            "InfraConfig": {
+                "PortBindings": {
+                    "80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18090"}]
+                }
+            },
+            "Containers": [
+                {"Id": "a4b3e5d805ed", "Name": "965cc23e7b35-infra", "State": "created"}
+            ]
+        }])
+        .to_string();
+        let s6 = parse_pod_inspect(&podman6).unwrap();
+        assert_eq!(s6.infra_id, "a4b3e5d805ed");
+        assert!(!s6.has_workload_containers());
+        assert_eq!(s6.ports, vec!["18090:80/tcp".to_string()]);
     }
 
     #[test]
