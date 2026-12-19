@@ -27,13 +27,13 @@ export function LoginPage() {
   };
 
   const placeholder =
-    attempts > 0 ? `wrong password! try again #${attempts}` : 'Password';
+    attempts > 0 ? `wrong password! try again #${attempts}` : 'password';
 
   return (
-    <div className="flex h-screen w-full flex-col items-center justify-center overflow-y-auto px-4 py-10 font-semibold">
+    <div className="flex h-screen w-full flex-col items-center justify-center overflow-y-auto px-4 py-10 font-semibold lowercase">
       <div className="w-full max-w-sm animate-slide-up">
         <div className="mb-7 flex items-center justify-center gap-2.5 text-center">
-          <h1 className="text-lg font-semibold uppercase text-[#ffffff]">Log in to</h1>
+          <h1 className="text-lg font-semibold text-[#ffffff]">log in to</h1>
           <img src="/logo.png" alt="dsd" className="h-5 w-auto translate-y-[0.5px]" />
         </div>
 
@@ -44,24 +44,22 @@ export function LoginPage() {
               <input
                 id="login-password"
                 type={showPassword ? 'text' : 'password'}
-                className={`input pl-9 pr-10 font-semibold ${
-                  attempts > 0
-                    ? 'placeholder:text-[#e5484d] placeholder:uppercase placeholder:text-xs'
-                    : ''
+                className={`input pl-9 pr-10 font-semibold normal-case ${
+                  attempts > 0 ? 'placeholder:text-[#e5484d] placeholder:text-xs' : ''
                 }`}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
                 autoFocus
                 placeholder={placeholder}
-                aria-label="Password"
+                aria-label="password"
                 disabled={submitting}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8c8c8c] hover:text-[#ffffff]"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-label={showPassword ? 'hide password' : 'show password'}
               >
                 {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
@@ -71,15 +69,15 @@ export function LoginPage() {
               type="submit"
               variant="primary"
               loading={submitting}
-              className="w-full font-semibold uppercase"
+              className="w-full font-semibold lowercase"
               icon={submitting ? undefined : LogIn}
             >
-              {submitting ? 'Logging in…' : 'Log in'}
+              {submitting ? 'logging in…' : 'log in'}
             </Button>
           </form>
         </div>
 
-        <p className="mt-5 text-center text-[11px] font-semibold uppercase text-[#8c8c8c]">
+        <p className="mt-5 text-center text-[11px] font-semibold text-[#8c8c8c]">
           password is the one of the account dsd has been installed on.
         </p>
       </div>
