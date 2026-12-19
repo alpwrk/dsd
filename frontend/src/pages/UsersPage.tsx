@@ -104,7 +104,6 @@ function HostUsersTab() {
   const [query, setQuery] = useState('');
 
   const isAdmin = me?.role === 'admin';
-  const canOperate = me?.role === 'admin' || me?.role === 'operator';
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -301,7 +300,7 @@ function HostUsersTab() {
                             size="sm"
                             checked={u.linger}
                             onChange={(next) => void toggleLinger(u, next)}
-                            disabled={!canOperate || Boolean(lingerBusy[u.username])}
+                            disabled={!isAdmin || Boolean(lingerBusy[u.username])}
                             label={`Toggle linger for ${u.username}`}
                           />
                           <span className={classNames('text-[11px]', u.linger ? 'text-emerald-300' : 'text-zinc-500')}>
@@ -361,7 +360,7 @@ function HostUsersTab() {
                     size="sm"
                     checked={u.linger}
                     onChange={(next) => void toggleLinger(u, next)}
-                    disabled={!canOperate || Boolean(lingerBusy[u.username])}
+                    disabled={!isAdmin || Boolean(lingerBusy[u.username])}
                     label={`Toggle linger for ${u.username}`}
                   />
                 </div>
@@ -739,6 +738,10 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
   const isAdmin = currentRole === 'admin';
 
   const load = useCallback(async (silent = false) => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
     if (!silent) setLoading(true);
     try {
       const res = await api<DsdUsersResponse>('/api/users/dsd');
@@ -750,11 +753,21 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (!isAdmin) {
+    return (
+      <Card className="p-6">
+        <Notice tone="amber">
+          Administrator access is required to view and manage DSD accounts and audit logs.
+        </Notice>
+      </Card>
+    );
+  }
 
   const refresh = () => {
     setRefreshing(true);

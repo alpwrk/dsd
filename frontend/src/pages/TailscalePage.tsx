@@ -19,6 +19,7 @@ import { api, getErrorMessage } from '../lib/api';
 import { useInterval, useWebSocket } from '../lib/ws';
 import { classNames, formatRelative } from '../lib/format';
 import type { TailscaleLoginResponse, TailscalePeer } from '../types';
+import { useAuth } from '../contexts/AuthContext';
 import { useStatus } from '../contexts/StatusContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { stripAnsi } from '../components/LogsDrawer';
@@ -43,6 +44,8 @@ type InstallStatus = 'idle' | 'starting' | 'installing' | 'done-success' | 'done
 
 export function TailscalePage() {
   const toast = useToast();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const {
     tailscale,
     tailscaleLoading,
@@ -483,7 +486,8 @@ export function TailscalePage() {
                       variant="primary"
                       icon={Download}
                       loading={installing}
-                      disabled={installing}
+                      disabled={!isAdmin || installing}
+                      title={isAdmin ? undefined : 'Administrator role required'}
                       onClick={() => void startInstall()}
                       className="mt-1 w-full"
                     >
@@ -580,6 +584,8 @@ export function TailscalePage() {
                       variant="primary"
                       icon={Link2}
                       loading={loginBusy}
+                      disabled={!isAdmin || loginBusy}
+                      title={isAdmin ? undefined : 'Administrator role required'}
                       onClick={() => void startLogin()}
                       className="w-full"
                     >
@@ -757,7 +763,7 @@ export function TailscalePage() {
                     <Toggle
                       checked={Boolean(tailscale.serve_enabled)}
                       onChange={(next) => void applyServe(next)}
-                      disabled={serveBusy}
+                      disabled={!isAdmin || serveBusy}
                       label="Enable Tailscale HTTPS serve"
                     />
                   </div>
@@ -777,7 +783,7 @@ export function TailscalePage() {
                             setServePort(e.target.value.replace(/[^\d]/g, ''));
                             setServeError(null);
                           }}
-                          disabled={serveBusy}
+                          disabled={!isAdmin || serveBusy}
                         />
                       </div>
                       <Button
@@ -785,22 +791,18 @@ export function TailscalePage() {
                         size="md"
                         icon={ShieldCheck}
                         loading={serveBusy && Boolean(tailscale.serve_enabled)}
-                        disabled={serveBusy || !tailscale.serve_enabled}
+                        disabled={!isAdmin || serveBusy || !tailscale.serve_enabled}
                         onClick={() => void applyServe(true)}
-                        title={tailscale.serve_enabled ? 'Re-apply tailscale serve with this port' : 'Enable HTTPS first'}
+                        title={
+                          !isAdmin
+                            ? 'Administrator role required'
+                            : tailscale.serve_enabled
+                              ? 'Re-apply tailscale serve with this port'
+                              : 'Enable HTTPS first'
+                        }
                       >
                         Update port
                       </Button>
-                      {tailscale.serve_enabled && (
-                        <Button
-                          variant="danger"
-                          size="md"
-                          loading={serveBusy}
-                          onClick={() => void applyServe(false)}
-                        >
-                          Disable
-                        </Button>
-                      )}
                     </div>
 
                     {serveError && <Notice tone="rose">{serveError}</Notice>}

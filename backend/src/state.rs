@@ -25,6 +25,8 @@ pub struct AppState {
     pub runtimes_cache: Arc<Mutex<Vec<crate::models::RuntimeInfo>>>,
     pub terminals: Arc<crate::terminal::TerminalManager>,
     pub settings_changed: Arc<tokio::sync::Notify>,
+    /// True while a DSD self-update download/replace is in flight.
+    pub updating: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
@@ -43,6 +45,7 @@ impl AppState {
             runtimes_cache: Arc::new(Mutex::new(Vec::new())),
             terminals: Arc::new(crate::terminal::TerminalManager::new()),
             settings_changed: Arc::new(tokio::sync::Notify::new()),
+            updating: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 

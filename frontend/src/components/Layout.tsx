@@ -22,6 +22,7 @@ import { APP_VERSION, classNames, formatUptime } from '../lib/format';
 import { DockerIcon, TailscaleIcon } from './BrandIcons';
 import { Badge, IconButton, RoleBadge, type IconComponent } from './ui';
 import { Logo } from './Logo';
+import { SelfUpdateModal } from './SelfUpdateModal';
 
 interface NavItem {
   to: string;
@@ -163,6 +164,16 @@ export function Layout() {
                     )}
                   />
                   <span className={classNames('truncate', collapsed && 'lg:hidden')}>{item.label}</span>
+                  {item.to === '/tailscale' && (
+                    <span
+                      className={classNames(
+                        'ml-auto size-1.5 shrink-0 rounded-full',
+                        ts.dot,
+                        collapsed && 'lg:hidden',
+                      )}
+                      title={`Tailscale: ${ts.label}`}
+                    />
+                  )}
                   {item.to === '/alerts' && activeAlerts > 0 && (
                     <span
                       className={classNames(
@@ -180,58 +191,8 @@ export function Layout() {
         })}
       </nav>
 
-      {/* Compact status footer */}
+      {/* Compact account & collapse footer */}
       <div className="shrink-0 space-y-1 border-t border-white/[0.08] p-2">
-        <Link
-          to="/tailscale"
-          title={collapsed ? `Tailscale — ${ts.label}` : undefined}
-          className={classNames(
-            'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.05]',
-            collapsed && 'lg:justify-center lg:px-0',
-          )}
-        >
-          <span className="relative flex size-4 shrink-0 items-center justify-center">
-            <TailscaleIcon className={classNames('size-3.5', ts.tone)} />
-            <span className={classNames('absolute -right-0.5 -top-0.5 size-1.5 rounded-full ring-2 ring-black', ts.dot)}>
-              {ts.pulse && (
-                <span className={classNames('absolute inline-flex size-full animate-ping rounded-full opacity-60', ts.dot)} />
-              )}
-            </span>
-          </span>
-          <span className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-            <span className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-neutral-300">Tailscale</span>
-              <span className={classNames('truncate text-[11px]', ts.tone)}>{ts.label}</span>
-            </span>
-          </span>
-        </Link>
-
-        <Link
-          to="/alerts"
-          title={collapsed ? `Active alerts — ${activeAlerts}` : undefined}
-          className={classNames(
-            'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.05]',
-            collapsed && 'lg:justify-center lg:px-0',
-          )}
-        >
-          <span className="relative flex size-4 shrink-0 items-center justify-center">
-            <BellRing className={classNames('size-3.5', activeAlerts > 0 ? 'text-red-400' : 'text-neutral-500')} />
-            {collapsed && activeAlerts > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-red-400 ring-2 ring-black lg:block" />
-            )}
-          </span>
-          <span className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
-            <span className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-neutral-300">Alerts</span>
-              <span className={classNames('text-[11px] tnum', activeAlerts > 0 ? 'text-red-400' : 'text-neutral-500')}>
-                {activeAlerts > 0 ? `${activeAlerts} firing` : 'All clear'}
-              </span>
-            </span>
-          </span>
-        </Link>
-
-        <div className="my-1 h-px bg-white/[0.06]" />
-
         <div
           className={classNames(
             'flex items-center gap-2 rounded-lg px-2 py-1.5',
@@ -335,18 +296,10 @@ export function Layout() {
                 Reconnecting
               </Badge>
             )}
-            <Link
-              to="/terminal"
-              className="inline-flex h-7 items-center gap-1.5 rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] px-2.5 text-xs font-medium text-neutral-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7]"
-              title="Open web terminal"
-            >
-              <SquareTerminal className="size-3.5 text-neutral-400" />
-              <span className="hidden sm:inline">Terminal</span>
-            </Link>
             {user?.role === 'admin' && (
               <Link
                 to="/alerts?tab=settings"
-                className="hidden h-7 w-7 items-center justify-center rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7] sm:inline-flex"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7]"
                 title="Settings"
               >
                 <Settings2 className="size-3.5" />
@@ -367,6 +320,10 @@ export function Layout() {
           </main>
         )}
       </div>
+
+      {(user?.role === 'admin' || user?.role === 'operator') && (
+        <SelfUpdateModal isAdmin={user.role === 'admin'} />
+      )}
     </div>
   );
 }

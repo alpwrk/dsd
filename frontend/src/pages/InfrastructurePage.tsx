@@ -196,7 +196,10 @@ function SystemdTab() {
     setBusy((prev) => ({ ...prev, [key]: action }));
     try {
       const params = new URLSearchParams();
-      if (scope === 'user') params.set('user', activeUser);
+      if (scope === 'user') {
+        params.set('scope', 'user');
+        if (activeUser) params.set('user', activeUser);
+      }
       const qs = params.toString();
       await api(
         `/api/systemd/units/${encodeURIComponent(unit.name)}/${action}${qs ? `?${qs}` : ''}`,
@@ -614,7 +617,10 @@ function UnitLogsModal({
     setLoading(true);
     setError(null);
     const params = new URLSearchParams({ lines: '150' });
-    if (scope === 'user' && user) params.set('user', user);
+    if (scope === 'user') {
+      params.set('scope', 'user');
+      if (user) params.set('user', user);
+    }
     api<{ lines: string[] }>(`/api/systemd/units/${encodeURIComponent(unit.name)}/logs?${params.toString()}`)
       .then((res) => {
         if (cancelled) return;

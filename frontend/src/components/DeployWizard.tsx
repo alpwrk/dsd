@@ -18,7 +18,6 @@ import {
   IconButton,
   Modal,
   Notice,
-  Toggle,
 } from './ui';
 import { TagPicker, hubRepoForTags } from './TagPicker';
 import { useToast } from './Toast';
@@ -581,33 +580,20 @@ export function DeployWizard({
         </div>
 
         {/* Restart policy */}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Restart policy" htmlFor="deploy-restart">
-            <select
-              id="deploy-restart"
-              className="input"
-              value={restartPolicy}
-              onChange={(e) => setRestartPolicy(e.target.value)}
-              disabled={deploying}
-            >
-              <option value="unless-stopped">unless-stopped (recommended)</option>
-              <option value="always">always</option>
-              <option value="on-failure">on-failure</option>
-              <option value="no">no</option>
-            </select>
-          </Field>
-          <div className="flex items-end">
-            <div className="flex h-9 w-full items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3">
-              <span className="text-xs text-zinc-400">Auto-start with engine</span>
-              <Toggle
-                size="sm"
-                checked={restartPolicy !== 'no'}
-                onChange={(next) => setRestartPolicy(next ? 'unless-stopped' : 'no')}
-                label="Auto-start with engine"
-              />
-            </div>
-          </div>
-        </div>
+        <Field label="Restart policy" htmlFor="deploy-restart">
+          <select
+            id="deploy-restart"
+            className="input"
+            value={restartPolicy}
+            onChange={(e) => setRestartPolicy(e.target.value)}
+            disabled={deploying}
+          >
+            <option value="unless-stopped">unless-stopped (recommended)</option>
+            <option value="always">always</option>
+            <option value="on-failure">on-failure</option>
+            <option value="no">no</option>
+          </select>
+        </Field>
 
         {/* Compose preview */}
         <div>

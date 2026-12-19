@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Clock,
+  Download,
   ExternalLink,
   Gauge,
   Globe,
@@ -15,7 +16,9 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCw,
   Save,
+  Server,
   Settings2,
   SquareTerminal,
   Timer,
@@ -45,6 +48,7 @@ import type {
   AlertRule,
   AlertsResponse,
   Bookmark,
+  SelfUpdateStatus,
   SettingsResponse,
   WebhookConfig,
 } from '../types';
@@ -73,6 +77,7 @@ import {
 } from '../components/ui';
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
+import { applySelfUpdate, formatVersion } from '../components/SelfUpdateModal';
 
 type AlertsTab = 'events' | 'rules' | 'webhooks' | 'bookmarks' | 'settings';
 type EventFilter = 'all' | 'active' | 'resolved';
@@ -117,6 +122,8 @@ export function AlertsPage() {
     const t = searchParams.get('tab');
     if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks' || t === 'settings') {
       setTab(t);
+    } else if (!t) {
+      setTab('events');
     }
   }, [searchParams]);
   const changeTab = (next: AlertsTab) => {
@@ -201,12 +208,14 @@ export function AlertsPage() {
   const header = (
     <PageHeader
       title="Alerts & Settings"
-      description="Threshold alerting for CPU, memory, disks and more — delivered to Discord, Telegram, ntfy, Gotify or any webhook, plus bookmark health checks."
+      description="Threshold alerting for CPU, memory, disks and more — delivered to Discord, Telegram, ntfy, Gotify or any webhook, plus DSD system settings."
       icon={BellRing}
       actions={
-        <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={() => void refresh()}>
-          Refresh
-        </Button>
+        tab !== 'settings' && tab !== 'bookmarks' ? (
+          <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={() => void refresh()}>
+            Refresh
+          </Button>
+        ) : undefined
       }
     />
   );
@@ -220,7 +229,6 @@ export function AlertsPage() {
           { id: 'events', label: 'Alert Events', icon: Bell, count: activeCount },
           { id: 'rules', label: 'Alert Rules', icon: Gauge, count: rules.length },
           { id: 'webhooks', label: 'Webhook Channels', icon: Webhook, count: webhooks.length },
-          { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkIcon },
           { id: 'settings', label: 'Settings', icon: Settings2 },
         ]}
         active={tab}
@@ -270,7 +278,9 @@ export function AlertsPage() {
 
       {tab === 'bookmarks' && <BookmarksTab canOperate={canOperate} />}
 
-      {tab === 'settings' && <SettingsTab isAdmin={user?.role === 'admin'} />}
+      {tab === 'settings' && (
+        <SettingsTab isAdmin={user?.role === 'admin'} canOperate={canOperate} />
+      )}
     </div>
   );
 }
@@ -764,10 +774,6 @@ function RulesTab({
                         <span className="inline-flex items-center gap-1.5">
                           <Timer className="size-3.5 text-zinc-600" />
                           for {formatDuration(rule.duration_secs)}
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 font-mono">
-                          <Clock className="size-3.5 text-zinc-600" />
-                          threshold {rule.threshold ?? '—'}
                         </span>
                         {rule.created_at && (
                           <span title={formatDateTime(rule.created_at)}>created {formatRelative(rule.created_at)}</span>
@@ -1753,16 +1759,36 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
 /* System settings                                                     */
 /* ================================================================== */
 
-function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
+function isValidHostname(name: string): boolean {
+  if (!name || name.length > 63) return false;
+  return name
+    .split('.')
+    .every((label) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
+}
+
+function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: boolean }) {
   const toast = useToast();
+  const confirm = useConfirm();
   const { setIdleTimeoutMinutes, targets } = useTerminals();
+  const { refresh: refreshTelemetry } = useTelemetry();
 
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [intervalHours, setIntervalHours] = useState<string>('6');
   const [idleMinutes, setIdleMinutes] = useState<string>('180');
+  const [hostnameDraft, setHostnameDraft] = useState('');
+  const [hostnameError, setHostnameError] = useState<string | null>(null);
+  const [savingHostname, setSavingHostname] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [suStatus, setSuStatus] = useState<SelfUpdateStatus | null>(null);
+  const [suLoading, setSuLoading] = useState(true);
+  const [suChecking, setSuChecking] = useState(false);
+  const [suApplying, setSuApplying] = useState(false);
+  const [suError, setSuError] = useState<string | null>(null);
+  const [autoUpdateSaving, setAutoUpdateSaving] = useState(false);
+  const [rebooting, setRebooting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1771,6 +1797,7 @@ function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
       setSettings(res);
       setIntervalHours(String(res.update_check_interval_hours));
       setIdleMinutes(String(res.terminal_idle_timeout_minutes));
+      setHostnameDraft(res.hostname ?? '');
       setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
       setError(null);
     } catch (err) {
@@ -1808,6 +1835,7 @@ function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
       setSettings(res);
       setIntervalHours(String(res.update_check_interval_hours));
       setIdleMinutes(String(res.terminal_idle_timeout_minutes));
+      setHostnameDraft((prev) => res.hostname ?? prev);
       setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
       toast.success('Settings saved', 'Update scheduler and terminal reaper updated.');
     } catch (err) {
@@ -1816,6 +1844,154 @@ function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
       setSaving(false);
     }
   };
+
+  const loadSelfUpdate = useCallback(
+    async (check = false) => {
+      if (check) setSuChecking(true);
+      else setSuLoading(true);
+      setSuError(null);
+      try {
+        const res = check
+          ? await api<SelfUpdateStatus>('/api/self-update/check', { method: 'POST' })
+          : await api<SelfUpdateStatus>('/api/self-update/status');
+        setSuStatus(res);
+        if (check) {
+          if (res.error) {
+            toast.warning('Update check finished with a warning', res.error);
+          } else if (res.update_available && res.latest_version) {
+            toast.success(
+              'Update available',
+              `${formatVersion(res.current_version)} → ${formatVersion(res.latest_version)}`,
+            );
+          } else {
+            toast.success('DSD is up to date', formatVersion(res.current_version));
+          }
+        }
+        return res;
+      } catch (err) {
+        const msg = getErrorMessage(err);
+        setSuError(msg);
+        if (check) toast.error('Could not check for DSD updates', msg);
+        return null;
+      } finally {
+        setSuLoading(false);
+        setSuChecking(false);
+      }
+    },
+    [toast],
+  );
+
+  useEffect(() => {
+    void loadSelfUpdate();
+  }, [loadSelfUpdate]);
+
+  const saveAutoUpdate = async (next: boolean) => {
+    if (!isAdmin || autoUpdateSaving) return;
+    setAutoUpdateSaving(true);
+    try {
+      const res = await api<SettingsResponse>('/api/settings', {
+        method: 'PUT',
+        body: { dsd_auto_update: next },
+      });
+      setSettings(res);
+      setHostnameDraft((prev) => res.hostname ?? prev);
+      toast.success(
+        next ? 'Auto-update enabled' : 'Auto-update disabled',
+        next
+          ? 'DSD will install new releases automatically and restart.'
+          : 'New DSD releases will no longer install automatically.',
+      );
+    } catch (err) {
+      toast.error('Could not save auto-update setting', getErrorMessage(err));
+    } finally {
+      setAutoUpdateSaving(false);
+    }
+  };
+
+  const applyUpdateNow = async () => {
+    if (!suStatus || suApplying) return;
+    setSuApplying(true);
+    setSuError(null);
+    try {
+      await applySelfUpdate(suStatus.current_version, suStatus.latest_version);
+    } catch (err) {
+      setSuApplying(false);
+      const msg = getErrorMessage(err);
+      setSuError(msg);
+      toast.error('Could not start the DSD update', msg);
+    }
+  };
+
+  const saveHostname = async () => {
+    if (!isAdmin || savingHostname) return;
+    const hostname = hostnameDraft.trim();
+    setHostnameError(null);
+    if (!hostname) {
+      setHostnameError('Enter a server hostname.');
+      return;
+    }
+    if (!isValidHostname(hostname)) {
+      setHostnameError(
+        'Use letters, numbers, dashes and dots only. Each part must start and end with a letter or number (1–63 characters).',
+      );
+      return;
+    }
+    if (settings && hostname === settings.hostname) {
+      toast.info('Hostname unchanged', hostname);
+      return;
+    }
+    setSavingHostname(true);
+    try {
+      const res = await api<SettingsResponse>('/api/settings', {
+        method: 'PUT',
+        body: { hostname },
+      });
+      setSettings(res);
+      setHostnameDraft(res.hostname ?? hostname);
+      toast.success('Server hostname updated', res.hostname ?? hostname);
+      void refreshTelemetry();
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setHostnameError(msg);
+      toast.error('Could not save hostname', msg);
+    } finally {
+      setSavingHostname(false);
+    }
+  };
+
+  const rebootServer = async () => {
+    if (!isAdmin || rebooting) return;
+    const first = await confirm({
+      title: 'Reboot the server?',
+      description:
+        'The whole machine will restart. All services and containers stop and start again with the host, and DSD is unavailable until it comes back.',
+      confirmLabel: 'Continue',
+      danger: true,
+    });
+    if (!first) return;
+    const second = await confirm({
+      title: 'Confirm reboot',
+      description: 'Are you sure you want to reboot this server now?',
+      confirmLabel: 'Reboot Server',
+      danger: true,
+    });
+    if (!second) return;
+    setRebooting(true);
+    try {
+      await api('/api/system/reboot', { method: 'POST' });
+      toast.success(
+        'Reboot initiated',
+        'The server is restarting now. DSD will be back in a moment — reload the page if it does not reconnect on its own.',
+      );
+    } catch (err) {
+      setRebooting(false);
+      toast.error('Could not reboot the server', getErrorMessage(err));
+    }
+  };
+
+  const updateAvailable = Boolean(suStatus?.update_available && suStatus.latest_version);
+  const autoUpdateChecked = settings?.dsd_auto_update ?? suStatus?.auto_update ?? false;
+  const hostnameChanged = Boolean(settings && hostnameDraft.trim() !== settings.hostname);
 
   if (loading && !settings) {
     return (
@@ -1828,6 +2004,7 @@ function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
   }
 
   return (
+    <div className="space-y-4">
     <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
       {error && <Notice tone="rose">{error}</Notice>}
       {!isAdmin && (
@@ -1970,5 +2147,201 @@ function SettingsTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
       )}
     </form>
+
+    <Card className="p-5 space-y-4">
+      <SectionTitle
+        title="DSD Software & Auto-Update"
+        description="Check GitHub for the latest DSD release and install it without leaving the dashboard. DSD restarts itself after updating."
+        icon={Download}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={RefreshCw}
+            loading={suChecking}
+            disabled={!canOperate || suApplying}
+            title={canOperate ? undefined : 'Operator or admin role required'}
+            onClick={() => void loadSelfUpdate(true)}
+          >
+            Check for DSD update
+          </Button>
+        }
+      />
+
+      {suLoading && !suStatus ? (
+        <Skeleton className="h-16 w-full" />
+      ) : suError && !suStatus ? (
+        <Notice
+          tone="rose"
+          action={
+            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => void loadSelfUpdate()}>
+              Retry
+            </Button>
+          }
+        >
+          Could not load DSD update status: {suError}
+        </Notice>
+      ) : suStatus ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mono rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-xs text-neutral-200">
+              {formatVersion(suStatus.current_version)}
+            </span>
+            {suStatus.latest_version && (
+              <>
+                <span className="text-zinc-600">→</span>
+                <span className="mono rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-xs text-neutral-200">
+                  {formatVersion(suStatus.latest_version)}
+                </span>
+              </>
+            )}
+            {updateAvailable ? (
+              <Badge tone="amber" dot pulse>
+                Update available
+              </Badge>
+            ) : (
+              <Badge tone="emerald" dot>
+                Up to date
+              </Badge>
+            )}
+            {suStatus.updating && (
+              <Badge tone="cyan" dot pulse>
+                Updating…
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-black/25 px-3.5 py-2.5 text-xs text-neutral-400">
+            {!suStatus.latest_version && (
+              <span>
+                Latest release: <span className="mono text-neutral-200">Not checked yet</span>
+              </span>
+            )}
+            <span>
+              Last checked:{' '}
+              <span className="mono text-neutral-200">
+                {suStatus.last_checked_at
+                  ? `${formatRelative(suStatus.last_checked_at)} (${formatDateTime(suStatus.last_checked_at)})`
+                  : 'Never'}
+              </span>
+            </span>
+            {suStatus.release_url && (
+              <a
+                href={suStatus.release_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-[#8b9bff] transition-colors hover:text-[#b3bfff] hover:underline"
+              >
+                <ExternalLink className="size-3" />
+                Release notes
+              </a>
+            )}
+          </div>
+
+          {suStatus.error && <Notice tone="rose">{suStatus.error}</Notice>}
+          {suError && <Notice tone="rose">{suError}</Notice>}
+
+          {suApplying || suStatus.updating ? (
+            <Notice tone="cyan" icon={RefreshCw}>
+              Downloading &amp; restarting DSD… This page reloads automatically as soon as the new version is live.
+            </Notice>
+          ) : (
+            updateAvailable && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  icon={Download}
+                  disabled={!isAdmin}
+                  title={isAdmin ? undefined : 'Only administrators can apply updates'}
+                  onClick={() => void applyUpdateNow()}
+                >
+                  Update Now
+                </Button>
+                {!isAdmin && <span className="text-xs text-zinc-500">Only administrators can apply updates.</span>}
+              </div>
+            )
+          )}
+        </>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
+        <div>
+          <p className="text-sm font-medium text-zinc-200">Auto-update DSD</p>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            Automatically download and install new DSD releases, then restart.
+          </p>
+        </div>
+        <Toggle
+          checked={autoUpdateChecked}
+          onChange={(v) => void saveAutoUpdate(v)}
+          label="Auto-update DSD"
+          disabled={!isAdmin || autoUpdateSaving || suApplying}
+        />
+      </div>
+    </Card>
+
+    <Card className="p-5 space-y-4">
+      <SectionTitle
+        title="Server Hostname & Reboot"
+        description="Rename this host as it appears across DSD, or reboot the machine when you need a clean restart."
+        icon={Server}
+      />
+
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <Field
+          label="Server hostname"
+          htmlFor="settings-hostname"
+          hint="Letters, numbers, dashes and dots — e.g. homelab-server. Saved to the host and reflected in DSD right away."
+        >
+          <input
+            id="settings-hostname"
+            className="input mono"
+            value={hostnameDraft}
+            disabled={!isAdmin || savingHostname}
+            onChange={(e) => {
+              setHostnameDraft(e.target.value);
+              setHostnameError(null);
+            }}
+            placeholder="homelab-server"
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </Field>
+        <Button
+          variant="secondary"
+          icon={Save}
+          loading={savingHostname}
+          disabled={!isAdmin || !hostnameChanged || rebooting}
+          onClick={() => void saveHostname()}
+        >
+          Save Hostname
+        </Button>
+      </div>
+
+      {hostnameError && <Notice tone="rose">{hostnameError}</Notice>}
+      {!isAdmin && (
+        <p className="text-xs text-zinc-500">Only administrators can change the hostname or reboot the server.</p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-zinc-200">Reboot Server</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">
+            Restart the whole machine. All services and containers stop and start again with the host.
+          </p>
+        </div>
+        <Button
+          variant="danger"
+          icon={RotateCw}
+          loading={rebooting}
+          disabled={!isAdmin || savingHostname}
+          title={isAdmin ? undefined : 'Only administrators can reboot the server'}
+          onClick={() => void rebootServer()}
+        >
+          {rebooting ? 'Rebooting…' : 'Reboot Server'}
+        </Button>
+      </div>
+    </Card>
+    </div>
   );
 }

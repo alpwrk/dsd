@@ -358,6 +358,32 @@ pub async fn run_update_scheduler(state: AppState) {
             tracing::info!(interval_hours = hours, "running scheduled update check");
             let _ = run_full_check(&state).await;
         }
+        let should_check_self = should_run_now
+            || match state
+                .db
+                .setting_get("dsd_self_update_checked_at")
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            {
+                None => true,
+                Some(dt) => (chrono::Utc::now() - dt.to_utc()).num_seconds() >= interval_secs,
+            };
+        if should_check_self {
+            // DSD self-update: check GitHub for a newer release alongside the
+            // container/host checks, and auto-apply when enabled.
+            let st = crate::self_update::check_latest(&state).await;
+            if let Some(err) = &st.error {
+                tracing::warn!(error = %err, "self-update check failed");
+            } else if crate::self_update::auto_update_enabled(&state)
+                && st.update_available
+                && st.latest_version.as_deref().map(|l| !crate::self_update::is_skipped(&state, l)).unwrap_or(false)
+            {
+                let latest = st.latest_version.clone().unwrap_or_default();
+                tracing::info!(version = %latest, "auto-applying DSD self-update");
+                if let Err(e) = crate::self_update::apply_self_update(&state).await {
+                    tracing::warn!(error = %e.0, "auto self-update failed");
+                }
+            }
+        }
         let sleep_secs = match last_check_at(&state).and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()) {
             Some(dt) => {
                 let elapsed = (chrono::Utc::now() - dt.to_utc()).num_seconds().max(0);

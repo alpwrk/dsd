@@ -15,9 +15,51 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 fn hostname() -> String {
-    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "server".into())
+    if let Ok(s) = std::fs::read_to_string("/etc/hostname") {
+        let s = s.trim().to_string();
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    if let Ok(out) = std::process::Command::new("hostname").output() {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    "server".into()
+}
+
+/// Validate an RFC 1123 hostname: 1..=63 chars of `[a-zA-Z0-9.-]`, starting
+/// and ending with an alphanumeric character, with no empty labels
+/// (no leading/trailing dot, no `..`, no label starting/ending with `-`).
+pub fn validate_hostname(name: &str) -> ApiResult<()> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 63 {
+        return Err(ApiErr::bad("hostname must be between 1 and 63 characters"));
+    }
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return Err(ApiErr::bad("hostname may only contain letters, digits, '.' and '-'"));
+    }
+    if !name.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
+        || !name.chars().last().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
+    {
+        return Err(ApiErr::bad("hostname must start and end with a letter or digit"));
+    }
+    if name.contains("..") {
+        return Err(ApiErr::bad("hostname must not contain empty labels"));
+    }
+    for label in name.split('.') {
+        if label.is_empty()
+            || !label.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !label.ends_with(|c: char| c.is_ascii_alphanumeric())
+        {
+            return Err(ApiErr::bad("each hostname label must start and end with a letter or digit"));
+        }
+    }
+    Ok(())
 }
 
 fn ok_json(v: Value) -> Response { Json(v).into_response() }
@@ -506,47 +548,197 @@ pub async fn updates_check(State(state): State<AppState>, headers: HeaderMap) ->
 
 // ---------------- Settings ----------------
 
+fn settings_value(state: &AppState) -> Value {
+    json!({
+        "update_check_interval_hours": collectors::updates::update_interval_hours(state),
+        "terminal_idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(state),
+        "last_update_check_at": collectors::updates::last_check_at(state),
+        "next_update_check_at": collectors::updates::next_check_at(state),
+        "dsd_auto_update": crate::self_update::auto_update_enabled(state),
+        "hostname": hostname(),
+    })
+}
+
 pub async fn settings_get(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     state.require(&headers, "viewer")?;
-    Ok(ok_json(json!({
-        "update_check_interval_hours": collectors::updates::update_interval_hours(&state),
-        "terminal_idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(&state),
-        "last_update_check_at": collectors::updates::last_check_at(&state),
-        "next_update_check_at": collectors::updates::next_check_at(&state),
-    })))
+    Ok(ok_json(settings_value(&state)))
 }
 
 #[derive(Deserialize)]
 pub struct SettingsUpdate {
     pub update_check_interval_hours: Option<u64>,
     pub terminal_idle_timeout_minutes: Option<u64>,
+    pub dsd_auto_update: Option<bool>,
+    pub hostname: Option<String>,
 }
 
 pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<SettingsUpdate>) -> ApiResult<Response> {
     let user = state.require(&headers, "admin")?;
+    // Validate everything before mutating any setting.
+    let new_hostname = match &b.hostname {
+        Some(h) => {
+            validate_hostname(h)?;
+            Some(h.trim().to_string())
+        }
+        None => None,
+    };
     if let Some(h) = b.update_check_interval_hours {
         if h > 168 {
             return Err(ApiErr::bad("update_check_interval_hours must be between 0 and 168"));
         }
-        state.db.setting_set("update_check_interval_hours", &h.to_string());
     }
     if let Some(m) = b.terminal_idle_timeout_minutes {
         if !(1..=1440).contains(&m) {
             return Err(ApiErr::bad("terminal_idle_timeout_minutes must be between 1 and 1440"));
         }
+    }
+    if let Some(h) = b.update_check_interval_hours {
+        state.db.setting_set("update_check_interval_hours", &h.to_string());
+    }
+    if let Some(m) = b.terminal_idle_timeout_minutes {
         state.db.setting_set("terminal_idle_timeout_minutes", &m.to_string());
+    }
+    if let Some(auto) = b.dsd_auto_update {
+        crate::self_update::set_auto_update(&state, auto);
+    }
+    if let Some(name) = &new_hostname {
+        let mut cmd = util::maybe_sudo("hostnamectl", &["set-hostname", name]);
+        let (_o, e, ok) = util::run_capture(&mut cmd, 15).await;
+        if !ok {
+            // Fall back to the plain `hostname` command.
+            let mut cmd = util::maybe_sudo("hostname", &[name]);
+            let (_o2, e2, ok2) = util::run_capture(&mut cmd, 15).await;
+            if !ok2 {
+                return Err(ApiErr::internal(format!(
+                    "failed to set hostname: {e} / {e2}"
+                )));
+            }
+        }
+        if let Some(u) = &user {
+            state.db.audit(&u.username, "hostname-change", name);
+        }
     }
     state.settings_changed.notify_waiters();
     if let Some(u) = &user {
         state.db.audit(&u.username, "settings-update", "");
     }
-    Ok(ok_json(json!({
-        "ok": true,
-        "update_check_interval_hours": collectors::updates::update_interval_hours(&state),
-        "terminal_idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(&state),
-        "last_update_check_at": collectors::updates::last_check_at(&state),
-        "next_update_check_at": collectors::updates::next_check_at(&state),
-    })))
+    let mut v = settings_value(&state);
+    v.as_object_mut().map(|m| m.insert("ok".into(), json!(true)));
+    Ok(ok_json(v))
+}
+
+/// Reboot the host (admin only). This is intentionally the *only* power
+/// action exposed: there is no shutdown/poweroff endpoint.
+pub async fn system_reboot(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "system-reboot", "");
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let mut cmd = util::maybe_sudo("systemctl", &["reboot"]);
+        let _ = cmd.spawn();
+    });
+    Ok(ok_json(json!({ "ok": true, "message": "Reboot initiated" })))
+}
+
+// ---------------- DSD Self-Update ----------------
+
+pub async fn self_update_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(crate::self_update::status_value(&state)))
+}
+
+pub async fn self_update_check(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "operator")?;
+    let st = crate::self_update::check_latest(&state).await;
+    Ok(ok_json(serde_json::to_value(st).unwrap_or(json!({}))))
+}
+
+#[derive(Deserialize)]
+pub struct SelfUpdateSkip { pub version: String }
+
+pub async fn self_update_skip(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<SelfUpdateSkip>) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let version = b.version.trim();
+    if version.is_empty() {
+        return Err(ApiErr::bad("version required"));
+    }
+    crate::self_update::skip_version(&state, version);
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "self-update-skip", version);
+    }
+    Ok(ok_json(crate::self_update::status_value(&state)))
+}
+
+pub async fn self_update_apply(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    let actor = user.as_ref().map(|u| u.username.as_str()).unwrap_or("system");
+    let v = crate::self_update::apply_self_update_as(&state, actor).await?;
+    Ok(ok_json(v))
+}
+
+// ---------------- Podman Pods ----------------
+
+pub async fn pods_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let pods = collectors::pods::list_pods(&state).await;
+    Ok(ok_json(json!({ "pods": pods })))
+}
+
+#[derive(Deserialize)]
+pub struct PodCreate {
+    pub runtime_id: String,
+    pub name: String,
+    pub ports: Option<Vec<String>>,
+    pub labels: Option<HashMap<String, String>>,
+}
+
+pub async fn pod_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<PodCreate>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let output = collectors::pods::create_pod(&state, &b.runtime_id, &b.name, b.ports, b.labels).await?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "pod-create", &b.name);
+    }
+    Ok(ok_json(json!({ "ok": true, "output": output })))
+}
+
+#[derive(Deserialize)]
+pub struct PodUpdate {
+    pub new_name: Option<String>,
+    /// Alias accepted for clients that send the target name as `name`.
+    pub name: Option<String>,
+    pub ports: Option<Vec<String>>,
+    pub labels: Option<HashMap<String, String>>,
+    pub force: Option<bool>,
+}
+
+pub async fn pod_update(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, name)): Path<(String, String)>,
+    Json(b): Json<PodUpdate>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let final_name = collectors::pods::update_pod(
+        &state, &runtime_id, &name, b.new_name.or(b.name), b.ports, b.labels, b.force.unwrap_or(false),
+    )
+    .await?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "pod-update", &format!("{runtime_id}/{name}"));
+    }
+    Ok(ok_json(json!({ "ok": true, "name": final_name })))
+}
+
+pub async fn pod_action(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, name, action)): Path<(String, String, String)>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    collectors::pods::pod_action(&state, &runtime_id, &name, &action).await?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, &format!("pod-{action}"), &format!("{runtime_id}/{name}"));
+    }
+    Ok(ok_json(json!({ "ok": true })))
 }
 
 // ---------------- Persistent Terminals ----------------
@@ -1073,3 +1265,35 @@ pub async fn webhook_delete(State(state): State<AppState>, headers: HeaderMap, P
 // Keep HashMap import referenced for potential query helpers.
 #[allow(dead_code)]
 fn _unused(_m: HashMap<String, String>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hostname_validation_accepts_rfc1123_names() {
+        assert!(validate_hostname("server").is_ok());
+        assert!(validate_hostname("my-server").is_ok());
+        assert!(validate_hostname("server1").is_ok());
+        assert!(validate_hostname("nas.home.lan").is_ok());
+        assert!(validate_hostname("A-B.c3").is_ok());
+        assert!(validate_hostname(&"a".repeat(63)).is_ok());
+    }
+
+    #[test]
+    fn hostname_validation_rejects_bad_names() {
+        assert!(validate_hostname("").is_err());
+        assert!(validate_hostname(&"a".repeat(64)).is_err());
+        assert!(validate_hostname("-server").is_err());
+        assert!(validate_hostname("server-").is_err());
+        assert!(validate_hostname(".server").is_err());
+        assert!(validate_hostname("server.").is_err());
+        assert!(validate_hostname("my..server").is_err());
+        assert!(validate_hostname("my_server").is_err());
+        assert!(validate_hostname("my server").is_err());
+        assert!(validate_hostname("server!").is_err());
+        assert!(validate_hostname("a.-b").is_err());
+        assert!(validate_hostname("a.b-").is_err());
+        assert!(validate_hostname("-").is_err());
+    }
+}

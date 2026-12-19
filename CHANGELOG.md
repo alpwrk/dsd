@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-19
+### Added
+- **DSD Self-Update system** (`backend/src/self_update.rs`, `SelfUpdateModal.tsx`, `/api/self-update/{status,check,skip,apply}`): checks GitHub Releases automatically and on demand, shows an in-dashboard popup prompting admins to **Update Now** or **Skip**, verifies SHA-256 checksums + `--version` smoke tests before atomically replacing the binary and restarting `dsd.service`, and includes an **Auto-update DSD** toggle in Settings.
+- **Server Hostname & Reboot controls** (`Alerts & Settings -> Settings`, `PUT /api/settings` `hostname`, `POST /api/system/reboot`): RFC-1123 validated hostname updates via `hostnamectl` (with `hostname` fallback) and double-confirmed admin-only **Reboot Server** action (no host shutdown/poweroff action).
+- **Podman Pods management** (`backend/src/collectors/pods.rs`, `Containers -> Podman Pods`, `/api/pods`): list pods across rootful and rootless Podman runtimes, create pods with published ports and labels, start/stop/restart/remove pods, and safely edit pods (with workload-container guard & force-recreate option).
+- **JetBrains Mono SemiBold typography**: bundled local `JetBrainsMono-{Regular,Medium,SemiBold,Bold}.woff2` fonts and set **JetBrains Mono SemiBold (600)** as the default font for both the UI and `xterm.js` web terminal.
+
 ## [0.1.5] - 2026-12-19
 ### Added
 - **Settings tab** (`Alerts & Settings -> Settings`, `/api/settings`) to configure automatic update check interval (default **6 hours**, `0` = manual only) and persistent terminal inactivity timeout (default **180 minutes / 3 hours**).

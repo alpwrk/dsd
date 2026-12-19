@@ -225,7 +225,55 @@ export interface SettingsResponse {
   terminal_idle_timeout_minutes: number;
   last_update_check_at: string | null;
   next_update_check_at: string | null;
+  dsd_auto_update: boolean;
+  hostname: string;
 }
+
+export interface SelfUpdateStatus {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url: string | null;
+  release_notes: string | null;
+  skipped_version: string | null;
+  auto_update: boolean;
+  updating: boolean;
+  last_checked_at: string | null;
+  error: string | null;
+}
+
+export interface SelfUpdateApplyResponse {
+  ok: boolean;
+  restarting: boolean;
+  version: string;
+}
+
+export interface PodContainerInfo {
+  id: string;
+  name: string;
+  status: string;
+  state?: string;
+  image?: string;
+  [key: string]: unknown;
+}
+
+export interface PodInfo {
+  id: string;
+  name: string;
+  status: string;
+  runtime_id: string;
+  owner: string;
+  created: string;
+  infra_id: string;
+  labels: Record<string, string>;
+  containers: (PodContainerInfo | string)[];
+  state?: string;
+  engine?: string;
+  ports?: string[];
+  [key: string]: unknown;
+}
+
+export type PodAction = 'start' | 'stop' | 'restart' | 'remove';
 
 export interface TerminalSessionInfo {
   id: string;

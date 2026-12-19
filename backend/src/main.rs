@@ -5,6 +5,7 @@ mod config;
 mod db;
 mod handlers;
 mod models;
+mod self_update;
 mod state;
 mod terminal;
 mod util;
@@ -132,6 +133,16 @@ fn build_router(state: AppState) -> Router {
         .route("/api/containers/{runtime_id}/{id}/{action}", post(handlers::container_action))
         .route("/api/containers/{runtime_id}/{id}/logs", get(handlers::container_logs))
         .route("/api/ws/containers/{runtime_id}/{id}/logs", get(ws::ws_container_logs))
+        // Podman pods
+        .route("/api/pods", get(handlers::pods_list).post(handlers::pod_create))
+        .route("/api/pods/{runtime_id}/{name}", put(handlers::pod_update))
+        .route("/api/pods/{runtime_id}/{name}/{action}", post(handlers::pod_action))
+        // DSD self-update & system power (reboot only — no shutdown endpoint)
+        .route("/api/self-update/status", get(handlers::self_update_status))
+        .route("/api/self-update/check", post(handlers::self_update_check))
+        .route("/api/self-update/skip", post(handlers::self_update_skip))
+        .route("/api/self-update/apply", post(handlers::self_update_apply))
+        .route("/api/system/reboot", post(handlers::system_reboot))
         // Stacks
         .route("/api/stacks", get(handlers::stacks).post(handlers::create_stack))
         .route("/api/stacks/{name}", put(handlers::update_stack).delete(handlers::delete_stack))
@@ -281,5 +292,155 @@ mod tests {
         assert_eq!(resp.status(), HttpStatus::OK);
         let ct = resp.headers().get("content-type").unwrap().to_str().unwrap().to_string();
         assert!(ct.contains("text/html"));
+    }
+
+    fn fresh_app() -> (axum::Router, AppState) {
+        let db = Arc::new(crate::db::Db::open_in_memory().unwrap());
+        let state = AppState::new(db, crate::config::Config::default());
+        (build_router(state.clone()), state)
+    }
+
+    async fn call(
+        app: &axum::Router,
+        method: &str,
+        uri: &str,
+        cookie: Option<&str>,
+        body: Option<serde_json::Value>,
+    ) -> (HttpStatus, axum::http::HeaderMap, serde_json::Value) {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(c) = cookie {
+            req = req.header("cookie", c);
+        }
+        let body_bytes = match &body {
+            Some(v) => {
+                req = req.header("content-type", "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let resp = app.clone().oneshot(req.body(body_bytes).unwrap()).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, headers, v)
+    }
+
+    fn cookie_of(headers: &axum::http::HeaderMap) -> String {
+        headers.get("set-cookie").unwrap().to_str().unwrap().split(';').next().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn self_update_status_route_and_skip_flow() {
+        let (app, _state) = fresh_app();
+        let (status, _h, v) = call(&app, "GET", "/api/self-update/status", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["current_version"], env!("CARGO_PKG_VERSION"));
+        assert!(v["latest_version"].is_null());
+        assert_eq!(v["update_available"], false);
+        assert!(v["release_url"].is_null());
+        assert!(v["release_notes"].is_null());
+        assert!(v["skipped_version"].is_null());
+        assert_eq!(v["auto_update"], false);
+        assert_eq!(v["updating"], false);
+        assert!(v["last_checked_at"].is_null());
+        assert!(v["error"].is_null());
+        // Skip persists and is reflected in the status payload.
+        let (status, _h, v) = call(&app, "POST", "/api/self-update/skip", None, Some(serde_json::json!({ "version": "v0.1.6" }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["skipped_version"], "0.1.6");
+        let (status, _h, v) = call(&app, "GET", "/api/self-update/status", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["skipped_version"], "0.1.6");
+        // Empty version is rejected and does not clobber the stored skip.
+        let (status, _h, _v) = call(&app, "POST", "/api/self-update/skip", None, Some(serde_json::json!({ "version": "  " }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn self_update_apply_conflict_guard() {
+        let (app, state) = fresh_app();
+        state.updating.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (status, _h, v) = call(&app, "POST", "/api/self-update/apply", None, None).await;
+        assert_eq!(status, HttpStatus::CONFLICT);
+        assert!(v["error"].as_str().unwrap().contains("already in progress"));
+        let (_s, _h, v) = call(&app, "GET", "/api/self-update/status", None, None).await;
+        assert_eq!(v["updating"], true);
+    }
+
+    #[tokio::test]
+    async fn settings_include_auto_update_and_hostname() {
+        let (app, _state) = fresh_app();
+        let (status, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["dsd_auto_update"], false);
+        assert!(!v["hostname"].as_str().unwrap().is_empty());
+        // Toggle auto-update on.
+        let (status, _h, v) = call(&app, "PUT", "/api/settings", None, Some(serde_json::json!({ "dsd_auto_update": true }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["dsd_auto_update"], true);
+        let (_s, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(v["dsd_auto_update"], true);
+        // Invalid hostname is rejected before any setting is mutated.
+        let (status, _h, _v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "hostname": "-bad-", "dsd_auto_update": false }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+        let (_s, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(v["dsd_auto_update"], true);
+    }
+
+    #[tokio::test]
+    async fn pods_routes_shape_and_validation() {
+        let (app, _state) = fresh_app();
+        let (status, _h, v) = call(&app, "GET", "/api/pods", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert!(v["pods"].is_array());
+        if let Some(pods) = v["pods"].as_array() {
+            for p in pods {
+                assert!(p["id"].is_string() && p["name"].is_string() && p["status"].is_string());
+                assert!(p["runtime_id"].is_string() && p["owner"].is_string());
+                assert!(p["created"].is_string() && p["infra_id"].is_string());
+                assert!(p["ports"].is_array());
+                assert!(p["labels"].is_object() && p["containers"].is_array());
+            }
+        }
+        // Invalid pod names / actions are rejected before any runtime is touched.
+        let (status, _h, _v) = call(&app, "POST", "/api/pods", None,
+            Some(serde_json::json!({ "runtime_id": "nope", "name": "bad/name!" }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+        let (status, _h, _v) = call(&app, "POST", "/api/pods/nope/mypod/explode", None, None).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+        // Valid shape against an unknown runtime -> 404.
+        let (status, _h, _v) = call(&app, "POST", "/api/pods", None,
+            Some(serde_json::json!({ "runtime_id": "nope", "name": "good-pod" }))).await;
+        assert_eq!(status, HttpStatus::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn reboot_requires_admin_and_no_shutdown_route() {
+        let (app, _state) = fresh_app();
+        // Setup admin, create + login a viewer.
+        let (status, h, _v) = call(&app, "POST", "/api/auth/setup", None,
+            Some(serde_json::json!({ "username": "admin", "password": "secret123" }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        let admin_cookie = cookie_of(&h);
+        let (status, _h, _v) = call(&app, "POST", "/api/users/dsd", Some(&admin_cookie),
+            Some(serde_json::json!({ "username": "viewer1", "password": "secret123", "role": "viewer" }))).await;
+        assert_eq!(status, HttpStatus::CREATED);
+        let (status, h, _v) = call(&app, "POST", "/api/auth/login", None,
+            Some(serde_json::json!({ "username": "viewer1", "password": "secret123" }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        let viewer_cookie = cookie_of(&h);
+        // Unauthenticated -> 401, viewer -> 403. (Admin success is intentionally
+        // not exercised here: it would reboot the host running the tests.)
+        let (status, _h, _v) = call(&app, "POST", "/api/system/reboot", None, None).await;
+        assert_eq!(status, HttpStatus::UNAUTHORIZED);
+        let (status, _h, _v) = call(&app, "POST", "/api/system/reboot", Some(&viewer_cookie), None).await;
+        assert_eq!(status, HttpStatus::FORBIDDEN);
+        // There must be no shutdown/poweroff route at all.
+        for uri in ["/api/system/shutdown", "/api/system/poweroff", "/api/system/halt"] {
+            let (status, _h, _v) = call(&app, "POST", uri, Some(&admin_cookie), None).await;
+            assert_eq!(status, HttpStatus::NOT_FOUND, "{uri} must not exist");
+        }
     }
 }

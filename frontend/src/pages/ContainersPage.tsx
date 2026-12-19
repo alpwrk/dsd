@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Boxes,
   Container,
   FileCode2,
   Layers,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -44,6 +45,8 @@ import type {
   ContainerAction,
   ContainerInfo,
   Engine,
+  PodAction,
+  PodInfo,
   RuntimeInfo,
   StackInfo,
 } from '../types';
@@ -56,27 +59,29 @@ import {
   EngineBadge,
   Field,
   IconButton,
+  Modal,
   Notice,
   PageHeader,
   Skeleton,
   Spinner,
   StatusDot,
   Tabs,
+  type BadgeTone,
 } from '../components/ui';
 import { LogsDrawer } from '../components/LogsDrawer';
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
 
-type MainTab = 'containers' | 'stacks';
+type MainTab = 'containers' | 'stacks' | 'pods';
 
 export function ContainersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab: MainTab = searchParams.get('tab') === 'stacks' ? 'stacks' : 'containers';
+  const tabParam = searchParams.get('tab');
+  const tab: MainTab = tabParam === 'stacks' ? 'stacks' : tabParam === 'pods' ? 'pods' : 'containers';
 
   const [runtimes, setRuntimes] = useState<RuntimeInfo[] | null>(null);
   const [containers, setContainers] = useState<ContainerInfo[] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (silent = false) => {
@@ -93,7 +98,6 @@ export function ContainersPage() {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
@@ -103,14 +107,13 @@ export function ContainersPage() {
 
   const setTab = (next: MainTab) => {
     const params = new URLSearchParams(searchParams);
-    if (next === 'stacks') params.set('tab', 'stacks');
+    if (next === 'stacks' || next === 'pods') params.set('tab', next);
     else params.delete('tab');
     setSearchParams(params, { replace: true });
     if (next === 'containers') void load(true);
   };
 
   const refresh = () => {
-    setRefreshing(true);
     void load(true);
   };
 
@@ -121,15 +124,10 @@ export function ContainersPage() {
         description="One unified view across Docker, rootful Podman and every rootless Podman socket on the host."
         icon={Boxes}
         actions={
-          <>
-            <Link to="/appstore" className={buttonClasses('secondary', 'md')}>
-              <Store className="size-4" />
-              Docker Hub
-            </Link>
-            <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={refresh}>
-              Refresh
-            </Button>
-          </>
+          <Link to="/appstore" className={buttonClasses('secondary', 'md')}>
+            <Store className="size-4" />
+            Docker Hub
+          </Link>
         }
       />
 
@@ -137,6 +135,7 @@ export function ContainersPage() {
         tabs={[
           { id: 'containers', label: 'Containers', icon: Boxes, count: containers?.length },
           { id: 'stacks', label: 'Compose Stacks', icon: Layers },
+          { id: 'pods', label: 'Podman Pods', icon: Container },
         ]}
         active={tab}
         onChange={setTab}
@@ -151,6 +150,8 @@ export function ContainersPage() {
           onRefresh={refresh}
           onReload={load}
         />
+      ) : tab === 'pods' ? (
+        <PodsTab runtimes={runtimes} />
       ) : (
         <StacksTab runtimes={runtimes} />
       )}
@@ -624,7 +625,7 @@ function ContainerActionButtons({
         <IconButton label="Start" icon={Play} tone="success" onClick={() => onAction(c, 'start')} />
       )}
       <IconButton label="View live logs" icon={ScrollText} onClick={() => onLogs(c)} />
-      <IconButton label="Open shell in Terminal" icon={Terminal} onClick={() => onShell(c)} />
+      {running && <IconButton label="Open shell in Terminal" icon={Terminal} onClick={() => onShell(c)} />}
       <IconButton label="Remove container" icon={Trash2} tone="danger" onClick={() => onAction(c, 'remove')} />
     </div>
   );
@@ -1576,6 +1577,924 @@ function ServiceCard({
         </p>
       )}
     </div>
+  );
+}
+
+/* ================================================================== */
+/* Podman Pods tab                                                     */
+/* ================================================================== */
+
+const POD_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const POD_PORT_RE =
+  /^(\d{1,3}(?:\.\d{1,3}){3}:)?\d{1,5}(?:-\d{1,5})?:\d{1,5}(?:-\d{1,5})?(?:\/(?:tcp|udp|sctp))?$/i;
+const POD_PORT_SINGLE_RE = /^\d{1,5}(?:\/(?:tcp|udp|sctp))?$/i;
+
+const POD_ACTION_LABELS: Record<PodAction, string> = {
+  start: 'started',
+  stop: 'stopped',
+  restart: 'restarted',
+  remove: 'removed',
+};
+
+function isValidPodPort(value: string): boolean {
+  return POD_PORT_RE.test(value) || POD_PORT_SINGLE_RE.test(value);
+}
+
+function podStatusOf(pod: PodInfo): string {
+  return String(pod.state || pod.status || 'unknown').trim() || 'unknown';
+}
+
+function isPodRunning(pod: PodInfo): boolean {
+  return podStatusOf(pod).toLowerCase() === 'running';
+}
+
+function podStatusTone(status: string): BadgeTone {
+  const s = status.toLowerCase();
+  if (s === 'running') return 'emerald';
+  if (s === 'paused') return 'amber';
+  if (s === 'created') return 'cyan';
+  if (s === 'degraded' || s === 'error' || s === 'dead') return 'rose';
+  return 'zinc';
+}
+
+function normalizePodPorts(pod: PodInfo): string[] {
+  const raw = (
+    Array.isArray(pod.ports) ? pod.ports : Array.isArray(pod.published_ports) ? pod.published_ports : []
+  ) as unknown[];
+  return raw
+    .map((p) => {
+      if (typeof p === 'string') return p;
+      if (p && typeof p === 'object') {
+        const rec = p as Record<string, unknown>;
+        const host = rec.host ?? rec.host_port ?? rec.published ?? '';
+        const container = rec.container ?? rec.container_port ?? rec.target ?? '';
+        const proto =
+          typeof rec.proto === 'string' ? rec.proto : typeof rec.protocol === 'string' ? rec.protocol : '';
+        const ip = typeof rec.host_ip === 'string' && rec.host_ip ? `${rec.host_ip}:` : '';
+        const base = host && container ? `${ip}${host}:${container}` : `${host || container}`;
+        return proto && proto.toLowerCase() !== 'tcp' ? `${base}/${proto}` : base;
+      }
+      return String(p ?? '');
+    })
+    .filter(Boolean);
+}
+
+interface PodMember {
+  name: string;
+  state?: string;
+  id?: string;
+}
+
+function podMembers(pod: PodInfo): PodMember[] {
+  const raw: unknown = pod.containers ?? pod.members ?? pod.member_containers ?? [];
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((m): PodMember | null => {
+      if (typeof m === 'string') return { name: m };
+      if (m && typeof m === 'object') {
+        const rec = m as Record<string, unknown>;
+        const name =
+          typeof rec.name === 'string' && rec.name
+            ? rec.name
+            : typeof rec.id === 'string'
+              ? shortId(rec.id, 12)
+              : 'unknown';
+        return {
+          name,
+          state:
+            typeof rec.state === 'string'
+              ? rec.state
+              : typeof rec.status === 'string'
+                ? rec.status
+                : undefined,
+          id: typeof rec.id === 'string' ? rec.id : undefined,
+        };
+      }
+      return m == null ? null : { name: String(m) };
+    })
+    .filter((m): m is PodMember => m !== null && Boolean(m.name))
+    // The infra container belongs to the pod itself, not to the workload.
+    .filter((m) => !(pod.infra_id && m.id && m.id === pod.infra_id));
+}
+
+function podLabelEntries(pod: PodInfo): [string, string][] {
+  const raw: unknown = pod.labels ?? {};
+  if (Array.isArray(raw)) {
+    const out: [string, string][] = [];
+    for (const entry of raw) {
+      if (typeof entry === 'string') {
+        const idx = entry.indexOf('=');
+        out.push(idx >= 0 ? [entry.slice(0, idx), entry.slice(idx + 1)] : [entry, '']);
+      } else if (entry && typeof entry === 'object') {
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.key === 'string' && rec.key) out.push([rec.key, String(rec.value ?? '')]);
+      }
+    }
+    return out;
+  }
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw as Record<string, unknown>).map(
+      ([k, v]) => [k, v == null ? '' : String(v)] as [string, string],
+    );
+  }
+  return [];
+}
+
+interface LabelRow {
+  key: string;
+  value: string;
+}
+
+function labelsToRecord(rows: LabelRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (key) out[key] = row.value.trim();
+  }
+  return out;
+}
+
+function PodPortsEditor({
+  ports,
+  onChange,
+  disabled,
+  hint,
+}: {
+  ports: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+  hint?: string;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Published ports</span>
+        <Button
+          size="xs"
+          variant="ghost"
+          icon={Plus}
+          disabled={disabled}
+          onClick={() => onChange([...ports, ''])}
+        >
+          Add
+        </Button>
+      </div>
+      {ports.length === 0 ? (
+        <p className="text-[11px] text-zinc-600">No published ports. The pod is reachable only inside its network.</p>
+      ) : (
+        <div className="space-y-1.5">
+          {ports.map((port, i) => (
+            <div key={i} className="flex items-center gap-1">
+              <input
+                className="input mono h-8 min-w-0 flex-1 px-2 text-xs"
+                value={port}
+                placeholder="8080:80"
+                onChange={(e) => onChange(ports.map((v, idx) => (idx === i ? e.target.value : v)))}
+                disabled={disabled}
+                spellCheck={false}
+                aria-label={`Published port ${i + 1}`}
+              />
+              <IconButton
+                label="Remove port"
+                icon={X}
+                tone="danger"
+                disabled={disabled}
+                onClick={() => onChange(ports.filter((_, idx) => idx !== i))}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="mt-1.5 text-[11px] text-zinc-600">
+        {hint ?? 'Format: host:container, e.g. 8080:80 or 8443:443/udp.'}
+      </p>
+    </div>
+  );
+}
+
+function PodLabelsEditor({
+  labels,
+  onChange,
+  disabled,
+}: {
+  labels: LabelRow[];
+  onChange: (next: LabelRow[]) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Labels</span>
+        <Button
+          size="xs"
+          variant="ghost"
+          icon={Plus}
+          disabled={disabled}
+          onClick={() => onChange([...labels, { key: '', value: '' }])}
+        >
+          Add
+        </Button>
+      </div>
+      {labels.length === 0 ? (
+        <p className="text-[11px] text-zinc-600">No labels.</p>
+      ) : (
+        <div className="space-y-1.5">
+          {labels.map((row, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <input
+                className="input mono h-8 min-w-0 flex-1 px-2 text-xs"
+                value={row.key}
+                placeholder="key"
+                onChange={(e) =>
+                  onChange(labels.map((r, idx) => (idx === i ? { ...r, key: e.target.value } : r)))
+                }
+                disabled={disabled}
+                spellCheck={false}
+                aria-label={`Label key ${i + 1}`}
+              />
+              <span className="text-zinc-600">=</span>
+              <input
+                className="input mono h-8 min-w-0 flex-[1.5] px-2 text-xs"
+                value={row.value}
+                placeholder="value"
+                onChange={(e) =>
+                  onChange(labels.map((r, idx) => (idx === i ? { ...r, value: e.target.value } : r)))
+                }
+                disabled={disabled}
+                spellCheck={false}
+                aria-label={`Label value ${i + 1}`}
+              />
+              <IconButton
+                label="Remove label"
+                icon={X}
+                tone="danger"
+                disabled={disabled}
+                onClick={() => onChange(labels.filter((_, idx) => idx !== i))}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PodMemberChips({ pod }: { pod: PodInfo }) {
+  const members = podMembers(pod);
+  if (members.length === 0) return <span className="text-xs text-zinc-600">No member containers</span>;
+  const shown = members.slice(0, 3);
+  const rest = members.length - shown.length;
+  return (
+    <div
+      className="flex flex-wrap gap-1"
+      title={members.map((m) => (m.state ? `${m.name} (${m.state})` : m.name)).join('\n')}
+    >
+      {shown.map((m, i) => (
+        <span
+          key={`${m.name}-${i}`}
+          className="inline-flex max-w-full items-center gap-1.5 truncate rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+        >
+          <StatusDot
+            status={m.state?.toLowerCase() === 'running' ? 'up' : 'unknown'}
+            pulse={m.state?.toLowerCase() === 'running'}
+          />
+          <span className="truncate">{m.name}</span>
+          {m.state && <span className="text-zinc-600">{m.state}</span>}
+        </span>
+      ))}
+      {rest > 0 && (
+        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+          +{rest}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function PodLabelChips({ pod }: { pod: PodInfo }) {
+  const entries = podLabelEntries(pod);
+  if (entries.length === 0) return <span className="text-xs text-zinc-600">—</span>;
+  const shown = entries.slice(0, 2);
+  const rest = entries.length - shown.length;
+  return (
+    <div className="flex flex-wrap gap-1" title={entries.map(([k, v]) => `${k}=${v}`).join('\n')}>
+      {shown.map(([k, v]) => (
+        <span
+          key={k}
+          className="max-w-full truncate rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+        >
+          {k}={v}
+        </span>
+      ))}
+      {rest > 0 && (
+        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+          +{rest}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function PodBadges({ pod }: { pod: PodInfo }) {
+  const ports = normalizePodPorts(pod);
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <span title={pod.runtime_id}>
+        <Badge tone="zinc" className="font-mono">
+          <User className="size-2.5" />
+          {pod.owner || 'root'}
+        </Badge>
+      </span>
+      {ports.map((p) => (
+        <span
+          key={p}
+          className="rounded border border-white/[0.08] bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+        >
+          {p}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function PodActionButtons({
+  pod,
+  busy,
+  onAction,
+  onEdit,
+}: {
+  pod: PodInfo;
+  busy: boolean;
+  onAction: (pod: PodInfo, action: PodAction) => void;
+  onEdit: (pod: PodInfo) => void;
+}) {
+  if (busy) {
+    return (
+      <span className="flex size-8 items-center justify-center">
+        <Spinner className="size-4" />
+      </span>
+    );
+  }
+  const running = isPodRunning(pod);
+  return (
+    <div className="flex items-center justify-end gap-0.5">
+      {running ? (
+        <>
+          <IconButton label="Restart pod" icon={RotateCw} onClick={() => onAction(pod, 'restart')} />
+          <IconButton label="Stop pod" icon={Square} tone="danger" onClick={() => onAction(pod, 'stop')} />
+        </>
+      ) : (
+        <IconButton label="Start pod" icon={Play} tone="success" onClick={() => onAction(pod, 'start')} />
+      )}
+      <IconButton label="Edit pod" icon={Pencil} onClick={() => onEdit(pod)} />
+      <IconButton label="Remove pod" icon={Trash2} tone="danger" onClick={() => onAction(pod, 'remove')} />
+    </div>
+  );
+}
+
+function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+
+  const [pods, setPods] = useState<PodInfo[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingPod, setEditingPod] = useState<PodInfo | null>(null);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await api<{ pods: PodInfo[] }>('/api/pods');
+      setPods(res.pods ?? []);
+      setError(null);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const refresh = () => {
+    setRefreshing(true);
+    void load(true);
+  };
+
+  const keyOf = (p: PodInfo) => `${p.runtime_id}:${p.name}`;
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (pods ?? []).filter((pod) => {
+      if (!q) return true;
+      const haystack = [
+        pod.name,
+        pod.status,
+        pod.state ?? '',
+        pod.owner,
+        pod.runtime_id,
+        pod.id ?? '',
+        ...podMembers(pod).map((m) => m.name),
+        ...normalizePodPorts(pod),
+        ...podLabelEntries(pod).map(([k, v]) => `${k}=${v}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [pods, query]);
+
+  const doAction = async (pod: PodInfo, action: PodAction) => {
+    if (action === 'remove') {
+      const ok = await confirm({
+        title: `Remove pod "${pod.name}"?`,
+        description:
+          'This removes the pod together with its member containers. Images and volumes are left untouched.',
+        confirmLabel: 'Remove Pod',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    const key = keyOf(pod);
+    setBusy((prev) => ({ ...prev, [key]: true }));
+    try {
+      await api(`/api/pods/${encodeURIComponent(pod.runtime_id)}/${encodeURIComponent(pod.name)}/${action}`, {
+        method: 'POST',
+      });
+      toast.success(`Pod "${pod.name}" ${POD_ACTION_LABELS[action]}`, `${pod.owner || 'root'} · ${pod.runtime_id}`);
+      await load(true);
+    } catch (err) {
+      toast.error(`Could not ${action} pod "${pod.name}"`, getErrorMessage(err));
+      await load(true);
+    } finally {
+      setBusy((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card className="p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+            <input
+              className="input h-9 pl-8 text-xs"
+              placeholder="Search pods, members, labels, ports…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search pods"
+            />
+          </div>
+          <span className="font-mono text-[11px] text-zinc-500 tnum">
+            {filtered.length} of {pods?.length ?? 0} pods
+          </span>
+          <IconButton label="Reload pods" icon={RefreshCw} loading={refreshing} onClick={refresh} />
+          <Button variant="primary" size="sm" icon={Plus} onClick={() => setCreateOpen(true)}>
+            Create Pod
+          </Button>
+        </div>
+      </Card>
+
+      {error && !pods && (
+        <Notice
+          tone="rose"
+          action={
+            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={refresh}>
+              Retry
+            </Button>
+          }
+        >
+          Could not load pods: {error}
+        </Notice>
+      )}
+
+      {loading && !pods ? (
+        <Card className="space-y-3 p-5">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-14 w-full" />
+          ))}
+        </Card>
+      ) : !pods || pods.length === 0 ? (
+        <EmptyState
+          icon={Container}
+          title="No Podman pods found"
+          description="No pods were reported by Podman. Create a pod to publish shared ports and group containers that should start and stop together."
+          action={
+            <Button variant="primary" size="sm" icon={Plus} onClick={() => setCreateOpen(true)}>
+              Create Pod
+            </Button>
+          }
+        />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={Search}
+          title="No pods match your search"
+          description={`Nothing matched “${query}”.`}
+          action={
+            <Button variant="secondary" size="sm" icon={X} onClick={() => setQuery('')}>
+              Clear search
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          <Card className="hidden overflow-hidden md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1020px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                    <th className="px-4 py-2.5 font-semibold">Pod</th>
+                    <th className="px-3 py-2.5 font-semibold">Status</th>
+                    <th className="px-3 py-2.5 font-semibold">Member containers</th>
+                    <th className="px-3 py-2.5 font-semibold">Labels</th>
+                    <th className="px-3 py-2.5 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05]">
+                  {filtered.map((pod) => {
+                    const status = podStatusOf(pod);
+                    const running = isPodRunning(pod);
+                    return (
+                      <tr key={keyOf(pod)} className="transition-colors hover:bg-white/[0.025]">
+                        <td className="max-w-[260px] px-4 py-3 align-top">
+                          <span className="truncate font-medium text-zinc-100">{pod.name}</span>
+                          <PodBadges pod={pod} />
+                          {pod.id && (
+                            <p className="mt-1 font-mono text-[10px] text-zinc-600" title={pod.id}>
+                              {shortId(pod.id, 12)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 align-top">
+                          <Badge tone={podStatusTone(status)} dot pulse={running}>
+                            <span className="capitalize">{status}</span>
+                          </Badge>
+                          {pod.status && pod.status !== status && (
+                            <p className="mt-1 truncate text-[11px] text-zinc-500">{pod.status}</p>
+                          )}
+                        </td>
+                        <td className="max-w-[260px] px-3 py-3 align-top">
+                          <PodMemberChips pod={pod} />
+                        </td>
+                        <td className="max-w-[220px] px-3 py-3 align-top">
+                          <PodLabelChips pod={pod} />
+                        </td>
+                        <td className="px-3 py-3 align-top">
+                          <PodActionButtons
+                            pod={pod}
+                            busy={Boolean(busy[keyOf(pod)])}
+                            onAction={(p, a) => void doAction(p, a)}
+                            onEdit={setEditingPod}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <div className="space-y-3 md:hidden">
+            {filtered.map((pod) => {
+              const status = podStatusOf(pod);
+              const running = isPodRunning(pod);
+              return (
+                <Card key={keyOf(pod)} className="p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="truncate text-sm font-semibold text-zinc-100">{pod.name}</span>
+                      <PodBadges pod={pod} />
+                    </div>
+                    <Badge tone={podStatusTone(status)} dot pulse={running}>
+                      <span className="capitalize">{status}</span>
+                    </Badge>
+                  </div>
+                  <div className="mt-3 space-y-2.5">
+                    <div>
+                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+                        Member containers
+                      </p>
+                      <PodMemberChips pod={pod} />
+                    </div>
+                    {podLabelEntries(pod).length > 0 && (
+                      <div>
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">Labels</p>
+                        <PodLabelChips pod={pod} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-3 flex items-center justify-end gap-1 border-t border-white/[0.06] pt-2.5">
+                    <PodActionButtons
+                      pod={pod}
+                      busy={Boolean(busy[keyOf(pod)])}
+                      onAction={(p, a) => void doAction(p, a)}
+                      onEdit={setEditingPod}
+                    />
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {createOpen && (
+        <CreatePodModal
+          runtimes={runtimes}
+          onClose={() => setCreateOpen(false)}
+          onCreated={() => {
+            setCreateOpen(false);
+            void load(true);
+          }}
+        />
+      )}
+
+      {editingPod && (
+        <EditPodModal
+          key={keyOf(editingPod)}
+          pod={editingPod}
+          onClose={() => setEditingPod(null)}
+          onSaved={() => {
+            setEditingPod(null);
+            void load(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function CreatePodModal({
+  runtimes,
+  onClose,
+  onCreated,
+}: {
+  runtimes: RuntimeInfo[] | null;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const toast = useToast();
+  const podmanRuntimes = (runtimes ?? []).filter((r) => r.engine === 'podman');
+  const [runtimeId, setRuntimeId] = useState<string>(
+    () => (podmanRuntimes.find((r) => r.available) ?? podmanRuntimes[0])?.id ?? '',
+  );
+  const [name, setName] = useState('');
+  const [ports, setPorts] = useState<string[]>(['']);
+  const [labels, setLabels] = useState<LabelRow[]>([{ key: '', value: '' }]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleanName = name.trim();
+    if (!runtimeId) {
+      setError('No Podman runtime is available. Pick an available Podman socket first.');
+      return;
+    }
+    if (!cleanName || !POD_NAME_RE.test(cleanName)) {
+      setError('Pod names may only contain letters, numbers, dots, dashes and underscores, and must start with a letter or number.');
+      return;
+    }
+    const cleanPorts = ports.map((p) => p.trim()).filter(Boolean);
+    const badPort = cleanPorts.find((p) => !isValidPodPort(p));
+    if (badPort) {
+      setError(`"${badPort}" is not a valid published port. Use host:container, e.g. 8080:80.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api('/api/pods', {
+        method: 'POST',
+        body: { runtime_id: runtimeId, name: cleanName, ports: cleanPorts, labels: labelsToRecord(labels) },
+      });
+      toast.success(`Pod "${cleanName}" created`);
+      onCreated();
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setError(msg);
+      toast.error('Could not create pod', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      icon={Container}
+      title="Create Pod"
+      description="A pod shares one network namespace: publish its ports once and add member containers to it."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" form="pod-create-form" loading={saving}>
+            Create Pod
+          </Button>
+        </>
+      }
+    >
+      <form id="pod-create-form" onSubmit={onSubmit} className="space-y-4">
+        <Field label="Podman runtime" htmlFor="pod-create-runtime" hint="Rootful runs as root; rootless runs as the socket owner.">
+          {podmanRuntimes.length === 0 ? (
+            <Notice tone="amber">No Podman runtimes detected. Install Podman (rootful or rootless), then refresh.</Notice>
+          ) : (
+            <select
+              id="pod-create-runtime"
+              className="input h-9"
+              value={runtimeId}
+              onChange={(e) => setRuntimeId(e.target.value)}
+              disabled={saving}
+            >
+              {podmanRuntimes.map((r) => (
+                <option key={r.id} value={r.id} disabled={!r.available}>
+                  {r.scope === 'rootless' ? `Rootless Podman · ${r.owner}` : 'Rootful Podman'}
+                  {r.available ? '' : ' (unavailable)'}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+
+        <Field label="Pod name" htmlFor="pod-create-name">
+          <input
+            id="pod-create-name"
+            className="input mono"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError(null);
+            }}
+            placeholder="media-pod"
+            autoFocus
+            disabled={saving}
+            spellCheck={false}
+          />
+        </Field>
+
+        <PodPortsEditor ports={ports} onChange={setPorts} disabled={saving} />
+        <PodLabelsEditor labels={labels} onChange={setLabels} disabled={saving} />
+
+        {error && <Notice tone="rose">{error}</Notice>}
+      </form>
+    </Modal>
+  );
+}
+
+function EditPodModal({
+  pod,
+  onClose,
+  onSaved,
+}: {
+  pod: PodInfo;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const toast = useToast();
+  const [name, setName] = useState(pod.name);
+  const [ports, setPorts] = useState<string[]>(() => {
+    const current = normalizePodPorts(pod);
+    return current.length > 0 ? current : [''];
+  });
+  const [labels, setLabels] = useState<LabelRow[]>(() => {
+    const entries = podLabelEntries(pod);
+    return entries.length > 0 ? entries.map(([key, value]) => ({ key, value })) : [{ key: '', value: '' }];
+  });
+  // The pod list does not include published ports, so only send them when the
+  // user actually changed the rows — otherwise the backend keeps the current ones.
+  const [portsTouched, setPortsTouched] = useState(false);
+  const [force, setForce] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleanName = name.trim();
+    if (!cleanName || !POD_NAME_RE.test(cleanName)) {
+      setError('Pod names may only contain letters, numbers, dots, dashes and underscores, and must start with a letter or number.');
+      return;
+    }
+    const cleanPorts = ports.map((p) => p.trim()).filter(Boolean);
+    const badPort = cleanPorts.find((p) => !isValidPodPort(p));
+    if (badPort) {
+      setError(`"${badPort}" is not a valid published port. Use host:container, e.g. 8080:80.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api(`/api/pods/${encodeURIComponent(pod.runtime_id)}/${encodeURIComponent(pod.name)}`, {
+        method: 'PUT',
+        body: {
+          new_name: cleanName,
+          ...(portsTouched ? { ports: cleanPorts } : {}),
+          labels: labelsToRecord(labels),
+          force,
+        },
+      });
+      toast.success(`Pod "${cleanName}" updated`);
+      onSaved();
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setError(msg);
+      toast.error('Could not update pod', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      icon={Pencil}
+      title="Edit Pod"
+      description="Rename the pod, adjust its published ports and labels. Saving recreates the pod, so pods with member containers need the force option below."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" form="pod-edit-form" loading={saving}>
+            Save Changes
+          </Button>
+        </>
+      }
+    >
+      <form id="pod-edit-form" onSubmit={onSubmit} className="space-y-4">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.06] bg-black/25 px-3 py-2 text-[11px] text-zinc-400">
+          <EngineBadge engine="podman" />
+          <span className="inline-flex items-center gap-1 font-mono">
+            <User className="size-3 text-zinc-600" />
+            {pod.owner || 'root'}
+          </span>
+          <span className="font-mono text-zinc-600">{pod.runtime_id}</span>
+          <Badge tone={podStatusTone(podStatusOf(pod))} dot pulse={isPodRunning(pod)}>
+            <span className="capitalize">{podStatusOf(pod)}</span>
+          </Badge>
+        </div>
+
+        <Field label="Pod name" htmlFor="pod-edit-name" hint="Rename the pod. Leave unchanged to keep the current name.">
+          <input
+            id="pod-edit-name"
+            className="input mono"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError(null);
+            }}
+            placeholder="media-pod"
+            autoFocus
+            disabled={saving}
+            spellCheck={false}
+          />
+        </Field>
+
+        <PodPortsEditor
+          ports={ports}
+          onChange={(next) => {
+            setPorts(next);
+            setPortsTouched(true);
+          }}
+          disabled={saving}
+          hint="Editing ports replaces all of the pod's published ports. Leave this untouched to keep the current ones."
+        />
+        <PodLabelsEditor labels={labels} onChange={setLabels} disabled={saving} />
+
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4"
+            checked={force}
+            onChange={(e) => setForce(e.target.checked)}
+            disabled={saving}
+          />
+          <span>
+            <span className="block text-sm font-medium text-zinc-200">Force recreate</span>
+            <span className="mt-0.5 block text-xs leading-relaxed text-zinc-500">
+              Required when the pod has member containers: recreates the pod together with its containers.
+            </span>
+          </span>
+        </label>
+
+        {error && <Notice tone="rose">{error}</Notice>}
+      </form>
+    </Modal>
   );
 }
 

@@ -236,8 +236,9 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
       cursorStyle: 'block',
       fontSize: 13,
       lineHeight: 1.25,
-      fontFamily:
-        '"JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+      fontFamily: '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace',
+      fontWeight: '600',
+      fontWeightBold: '700',
       scrollback: 8000,
       allowTransparency: false,
       theme: {
