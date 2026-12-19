@@ -14,6 +14,17 @@ A lightweight, single-binary homelab server dashboard & management plane built i
 - **Infrastructure, Terminal & Alerts:** Bookmarks + health prober, systemd (`journalctl`), optional Proxmox VE, `xterm.js` web terminal, and webhook alerts.
 
 ## Quick Start
+
+### Install (prebuilt binary, recommended for old/low-power machines)
+Downloads a single static binary from the latest GitHub release - nothing is compiled on your machine:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/piskevalee-cpu/dsd/main/install.sh | sh
+```
+
+The installer checks dependencies first and offers to install missing ones (curl/wget, tar, gzip, ca-certificates, coreutils), verifies the SHA-256 checksum, installs to `/usr/local/bin` (or `~/.local/bin`), and optionally registers the `dsd` systemd service on port 8440. Useful flags: `--dry-run` (print the plan, change nothing), `--yes` (unattended), `--version 0.1.4`, `--no-service`, `--uninstall`. For private repos, pass `DSD_GITHUB_TOKEN=...`. Run `sh install.sh --help` for all options. Tests: `sh tests/install_test.sh`.
+
+### Build from source
 ```bash
 make build
 ./target/release/dsd

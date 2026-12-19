@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-19
+### Added
+- POSIX `sh` prebuilt-binary installer (`install.sh`), offline test suite (`tests/install_test.sh`), and GitHub Actions static musl release workflow (`.github/workflows/release.yml` for `x86_64`, `aarch64`, and `armv7`).
+
+### Fixed
+- Fixed `.github/workflows/release.yml` (`taiki-e/install-action@cross` step syntax, Node 22 for Vite 8, binary smoke test, and atomic `publish` job).
+- Hardened `install.sh`: fixed `usage()` source-code leak, exact JSON object parsing (pretty & minified), private-repo API asset downloads (`Accept: application/octet-stream`), `gzip`/`ca-certificates` dependency checks, strict SHA-256 verification, exit-code smoke testing (catches `SIGILL`), atomic upgrades with `systemctl restart`, sudo-safe `--uninstall`, port range validation (1-65535), and Tailscale `curl` requirement warning.
+
 ## [0.1.3] - 2026-12-19
 ### Added
 - Official Docker and Tailscale SVG brand marks (`BrandIcons.tsx`) across sidebar, Overview, Docker Hub, and Tailscale Tunnel pages.

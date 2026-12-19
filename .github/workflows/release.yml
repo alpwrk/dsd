@@ -1,0 +1,102 @@
+# Build static (musl) DSD binaries for old/low-power Linux machines and
+# attach them to the GitHub release. The single static binary has no libc
+# or distro dependencies, so it runs anywhere (incl. Alpine/musl systems).
+name: Release binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            arch: x86_64
+          - target: aarch64-unknown-linux-musl
+            arch: aarch64
+          - target: armv7-unknown-linux-musleabihf
+            arch: armv7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v$(cat VERSION)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build frontend (embedded into the binary)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend && npm run --prefix frontend build
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+
+      - name: Install cross
+        uses: taiki-e/install-action@cross
+
+      - name: Build DSD (static musl binary)
+        run: cross build --release --target ${{ matrix.target }}
+
+      - name: Package tarball + checksum
+        id: pkg
+        run: |
+          ASSET="dsd-${{ steps.ver.outputs.tag }}-linux-${{ matrix.arch }}.tar.gz"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/dsd" dist/dsd
+          chmod 0755 dist/dsd
+          file dist/dsd
+          if [ "${{ matrix.arch }}" = "x86_64" ]; then
+            dist/dsd --version
+          fi
+          tar -czf "$ASSET" -C dist dsd
+          sha256sum "$ASSET" > "$ASSET.sha256"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          ls -lh "$ASSET" "$ASSET.sha256"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: |
+            ${{ steps.pkg.outputs.asset }}
+            ${{ steps.pkg.outputs.asset }}.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish release assets
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: List assets to upload
+        run: ls -lh release-assets
+
+      - name: Upload assets to GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          fail_on_unmatched_files: true
