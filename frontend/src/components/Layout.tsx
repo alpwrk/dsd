@@ -135,14 +135,36 @@ export function Layout() {
         <div className="space-y-6">
           {NAV_GROUPS.map((group) => (
             <div key={group.label}>
-              <p
-                className={classNames(
-                  'mb-2 px-2.5 text-xs font-semibold text-[#8c8c8c]',
-                  collapsed && 'lg:hidden',
-                )}
-              >
-                {group.label}
-              </p>
+              {group.label === 'Monitor' ? (
+                <div
+                  className={classNames(
+                    'mb-2 flex items-center gap-2',
+                    collapsed ? 'lg:justify-center lg:px-0' : 'justify-between px-2.5',
+                  )}
+                >
+                  <p className={classNames('text-xs font-semibold text-[#8c8c8c]', collapsed && 'lg:hidden')}>
+                    {group.label}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCollapsed((c) => !c)}
+                    className="hidden size-6 shrink-0 items-center justify-center text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:inline-flex"
+                    title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                  >
+                    {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
+                  </button>
+                </div>
+              ) : (
+                <p
+                  className={classNames(
+                    'mb-2 px-2.5 text-xs font-semibold text-[#8c8c8c]',
+                    collapsed && 'lg:hidden',
+                  )}
+                >
+                  {group.label}
+                </p>
+              )}
               <div className="space-y-1">
                 {group.items.map((item) => {
                   const Icon = item.icon;
@@ -240,20 +262,6 @@ export function Layout() {
             className="size-8 hover:bg-[#e5484d]/14 hover:text-[#f59ea0]"
           />
         </div>
-
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          className={classNames(
-            'mt-2 hidden h-8 w-full items-center gap-2 px-2 text-xs font-semibold text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.05] hover:text-[#ffffff] lg:flex',
-            collapsed ? 'justify-center px-0' : 'justify-start',
-          )}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
-          {!collapsed && 'Collapse'}
-        </button>
       </div>
     </div>
   );

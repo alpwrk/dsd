@@ -31,6 +31,6 @@ make build
 
 - [OpenCode](https://opencode.ai) for the pixel wordmark logo inspiration
 - [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), CC BY 4.0
-- [JetBrains Mono](https://www.jetbrains.com/lp/mono/)
+- [Apple](https://developer.apple.com/fonts/) (SF Mono) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/)
 - [Tailscale](https://tailscale.com), [Docker](https://www.docker.com), [Podman](https://podman.io)
 - [xterm.js](https://xtermjs.org), [Lucide](https://lucide.dev), [axum](https://github.com/tokio-rs/axum)

@@ -74,13 +74,17 @@ pub async fn status() -> TailscaleStatus {
     }
 }
 
+fn parse_serve_enabled(json: &str) -> bool {
+    let v: Value = match serde_json::from_str(json) { Ok(v) => v, Err(_) => return false };
+    let has_web = v.get("Web").and_then(|x| x.as_object()).map(|m| !m.is_empty()).unwrap_or(false);
+    let has_tcp = v.get("TCP").and_then(|x| x.as_object()).map(|m| !m.is_empty()).unwrap_or(false);
+    has_web || has_tcp
+}
+
 async fn serve_info(bin: &str, self_node: Option<&TsSelf>) -> (bool, Option<String>) {
     let (out, _, ok) = util::run_program(bin, &["serve", "status", "--json"], 5).await;
     if !ok || out.trim().is_empty() { return (false, None); }
-    let v: Value = match serde_json::from_str(&out) { Ok(v) => v, Err(_) => return (false, None) };
-    let has_web = v.get("Web").and_then(|x| x.as_object()).map(|m| !m.is_empty()).unwrap_or(false);
-    let has_tcp = v.get("TCP").and_then(|x| x.as_object()).map(|m| !m.is_empty()).unwrap_or(false);
-    if has_web || has_tcp {
+    if parse_serve_enabled(&out) {
         let url = self_node.map(|s| format!("https://{}", s.dns_name)).filter(|u| u != "https://");
         (true, url)
     } else { (false, None) }
@@ -225,16 +229,105 @@ pub async fn login(auth_key: Option<&str>, hostname: Option<&str>, accept_routes
     }
 }
 
+fn format_serve_error(action: &str, stdout: &str, stderr: &str) -> String {
+    let out = stdout.trim();
+    let err = stderr.trim();
+    let combined = match (out.is_empty(), err.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => out.to_string(),
+        (true, false) => err.to_string(),
+        (false, false) => format!("{err}\n{out}"),
+    };
+    if let Some(url) = find_login_url(&combined) {
+        return format!("Tailscale Serve requires approval in your admin console. Visit: {url}");
+    }
+    if combined.is_empty() {
+        format!("{action} failed with no output (check that Tailscale is running and MagicDNS + HTTPS certificates are enabled)")
+    } else {
+        format!("{action} failed: {combined}")
+    }
+}
+
 pub async fn serve(enable: bool, port: u16) -> anyhow::Result<Option<String>> {
     let bin = util::which("tailscale").ok_or_else(|| anyhow::anyhow!("tailscale not installed"))?;
-    if enable {
-        let p = port.to_string();
-        let (_o, e, ok) = util::run_program(&bin, &["serve", "--bg", &p], 20).await;
-        if !ok { anyhow::bail!("tailscale serve failed: {e}"); }
+    let p = port.to_string();
+    let args: Vec<&str> = if enable {
+        vec!["serve", "--bg", &p]
     } else {
-        let (_o, e, ok) = util::run_program(&bin, &["serve", "reset"], 20).await;
-        if !ok { anyhow::bail!("tailscale serve reset failed: {e}"); }
+        vec!["serve", "reset"]
+    };
+    let action = if enable { "tailscale serve" } else { "tailscale serve reset" };
+
+    // Use sudo when DSD runs unprivileged so tailscale serve does not fail with permission denied.
+    let mut cmd = util::maybe_sudo(&bin, &args);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("failed to run {action}: {e}"))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
+    if let Some(out) = stdout {
+        let txc = tx.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(out).lines();
+            while let Ok(Some(l)) = r.next_line().await { let _ = txc.send((false, l)); }
+        });
     }
+    if let Some(err) = stderr {
+        let txc = tx.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(err).lines();
+            while let Ok(Some(l)) = r.next_line().await { let _ = txc.send((true, l)); }
+        });
+    }
+    drop(tx);
+
+    let mut out_buf = String::new();
+    let mut err_buf = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut needs_url: Option<String> = None;
+
+    loop {
+        tokio::select! {
+            item = rx.recv() => {
+                match item {
+                    Some((is_err, line)) => {
+                        if let Some(u) = find_login_url(&line) {
+                            needs_url = Some(u);
+                        }
+                        if is_err {
+                            err_buf.push_str(&line);
+                            err_buf.push('\n');
+                        } else {
+                            out_buf.push_str(&line);
+                            out_buf.push('\n');
+                        }
+                        if needs_url.is_some() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                anyhow::bail!("{}", format_serve_error(&format!("{action} timed out"), &out_buf, &err_buf));
+            }
+        }
+    }
+
+    if let Some(url) = needs_url {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        anyhow::bail!("Tailscale Serve is not enabled on your tailnet. Enable it at: {url}");
+    }
+
+    let status_res = child.wait().await.map_err(|e| anyhow::anyhow!("failed waiting on {action}: {e}"))?;
+    if !status_res.success() {
+        anyhow::bail!("{}", format_serve_error(action, &out_buf, &err_buf));
+    }
+
     let st = status().await;
     Ok(st.serve_url)
 }
@@ -247,5 +340,30 @@ mod tests {
         let s = "To authenticate, visit: https://login.tailscale.com/a/abc123XYZ";
         assert_eq!(find_login_url(s).unwrap(), "https://login.tailscale.com/a/abc123XYZ");
         assert!(find_login_url("no url here").is_none());
+    }
+
+    #[test]
+    fn extracts_serve_enable_url_and_combines_output() {
+        let msg = format_serve_error(
+            "tailscale serve",
+            "Serve is not enabled. Visit: https://login.tailscale.com/f/serve?node=abc123",
+            "",
+        );
+        assert!(msg.contains("https://login.tailscale.com/f/serve?node=abc123"));
+
+        let out_only = format_serve_error("tailscale serve", "HTTPS certs are disabled", "");
+        assert!(out_only.contains("HTTPS certs are disabled"));
+
+        let empty = format_serve_error("tailscale serve", "", "   ");
+        assert!(empty.contains("MagicDNS"));
+    }
+
+    #[test]
+    fn parses_serve_status_json() {
+        assert!(parse_serve_enabled(r#"{"TCP":{"443":{"HTTPS":true}},"Web":{}}"#));
+        assert!(parse_serve_enabled(r#"{"Web":{"homelab.ts.net:443":{"Handlers":{}}}}"#));
+        assert!(!parse_serve_enabled(r#"{"TCP":{},"Web":{}}"#));
+        assert!(!parse_serve_enabled("{}"));
+        assert!(!parse_serve_enabled("not json"));
     }
 }
