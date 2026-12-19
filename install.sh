@@ -340,21 +340,60 @@ json_asset_field() {  # $1 = exact asset name, $2 = field (url|browser_download_
     awk -v target="$1" -v field="$2" '
         { buf = buf $0 " " }
         END {
-            n = split(buf, parts, /[{}]/)
-            for (i = 1; i <= n; i++) {
-                obj = parts[i]
-                if (!match(obj, /"name"[[:space:]]*:[[:space:]]*"[^"]*"/)) continue
-                nm = substr(obj, RSTART, RLENGTH)
-                sub(/^"name"[[:space:]]*:[[:space:]]*"/, "", nm)
-                sub(/"$/, "", nm)
-                if (nm != target) continue
-                pat = "\"" field "\"[[:space:]]*:[[:space:]]*\"[^\"]*\""
-                if (match(obj, pat)) {
-                    val = substr(obj, RSTART, RLENGTH)
-                    sub("^\"" field "\"[[:space:]]*:[[:space:]]*\"", "", val)
-                    sub(/"$/, "", val)
-                    print val
+            # Locate the top-level "assets" array, then split into depth-1 asset
+            # objects so nested objects (like "uploader": {...}) stay intact.
+            if (!match(buf, /"assets"[[:space:]]*:[[:space:]]*\[/)) exit 0
+            s = substr(buf, RSTART + RLENGTH)
+            len = length(s)
+            depth = 0
+            in_str = 0
+            esc = 0
+            obj = ""
+            for (i = 1; i <= len; i++) {
+                ch = substr(s, i, 1)
+                if (in_str) {
+                    if (depth >= 1) obj = obj ch
+                    if (esc) { esc = 0 }
+                    else if (ch == "\\") { esc = 1 }
+                    else if (ch == "\"") { in_str = 0 }
+                    continue
+                }
+                if (ch == "\"") {
+                    in_str = 1
+                    if (depth >= 1) obj = obj ch
+                    continue
+                }
+                if (ch == "{") {
+                    depth++
+                    if (depth == 1) { obj = "{" }
+                    else { obj = obj ch }
+                } else if (ch == "}") {
+                    if (depth == 1) {
+                        obj = obj "}"
+                        if (match(obj, /"name"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+                            nm = substr(obj, RSTART, RLENGTH)
+                            sub(/^"name"[[:space:]]*:[[:space:]]*"/, "", nm)
+                            sub(/"$/, "", nm)
+                            if (nm == target) {
+                                pat = "\"" field "\"[[:space:]]*:[[:space:]]*\"[^\"]*\""
+                                if (match(obj, pat)) {
+                                    val = substr(obj, RSTART, RLENGTH)
+                                    sub("^\"" field "\"[[:space:]]*:[[:space:]]*\"", "", val)
+                                    sub(/"$/, "", val)
+                                    print val
+                                    exit 0
+                                }
+                            }
+                        }
+                        obj = ""
+                    } else if (depth > 1) {
+                        obj = obj ch
+                    }
+                    if (depth > 0) depth--
+                } else if (ch == "]" && depth == 0) {
                     exit 0
+                } else if (depth >= 1) {
+                    obj = obj ch
                 }
             }
         }

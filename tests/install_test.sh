@@ -47,17 +47,18 @@ for _arch in x86_64 aarch64 armv7; do
     (cd "$FIX" && sha256sum "dsd-v9.9.9-linux-$_arch.tar.gz" > "dsd-v9.9.9-linux-$_arch.tar.gz.sha256")
 done
 
-# Pretty-printed release JSON (including API asset urls and .sha256 assets)
+# Pretty-printed release JSON matching real GitHub API shape (nested uploader object
+# between name and browser_download_url, plus .sha256 assets before tarballs).
 cat > "$FIX/release.json" <<EOF
 {
   "tag_name": "v9.9.9",
   "assets": [
-    {"name": "dsd-v9.9.9-linux-x86_64.tar.gz.sha256", "url": "https://api.example.invalid/assets/101", "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-x86_64.tar.gz.sha256"},
-    {"name": "dsd-v9.9.9-linux-x86_64.tar.gz", "url": "https://api.example.invalid/assets/102", "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-x86_64.tar.gz"},
-    {"name": "dsd-v9.9.9-linux-aarch64.tar.gz.sha256", "url": "https://api.example.invalid/assets/201", "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-aarch64.tar.gz.sha256"},
-    {"name": "dsd-v9.9.9-linux-aarch64.tar.gz", "url": "https://api.example.invalid/assets/202", "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-aarch64.tar.gz"},
-    {"name": "dsd-v9.9.9-linux-armv7.tar.gz.sha256", "url": "https://api.example.invalid/assets/301", "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-armv7.tar.gz.sha256"},
-    {"name": "dsd-v9.9.9-linux-armv7.tar.gz", "url": "https://api.example.invalid/assets/302", "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-armv7.tar.gz"}
+    {"url": "https://api.example.invalid/assets/101", "name": "dsd-v9.9.9-linux-x86_64.tar.gz.sha256", "uploader": {"login": "github-actions[bot]", "id": 41898282}, "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-x86_64.tar.gz.sha256"},
+    {"url": "https://api.example.invalid/assets/102", "name": "dsd-v9.9.9-linux-x86_64.tar.gz", "uploader": {"login": "github-actions[bot]", "id": 41898282}, "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-x86_64.tar.gz"},
+    {"url": "https://api.example.invalid/assets/201", "name": "dsd-v9.9.9-linux-aarch64.tar.gz.sha256", "uploader": {"login": "github-actions[bot]", "id": 41898282}, "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-aarch64.tar.gz.sha256"},
+    {"url": "https://api.example.invalid/assets/202", "name": "dsd-v9.9.9-linux-aarch64.tar.gz", "uploader": {"login": "github-actions[bot]", "id": 41898282}, "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-aarch64.tar.gz"},
+    {"url": "https://api.example.invalid/assets/301", "name": "dsd-v9.9.9-linux-armv7.tar.gz.sha256", "uploader": {"login": "github-actions[bot]", "id": 41898282}, "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-armv7.tar.gz.sha256"},
+    {"url": "https://api.example.invalid/assets/302", "name": "dsd-v9.9.9-linux-armv7.tar.gz", "uploader": {"login": "github-actions[bot]", "id": 41898282}, "browser_download_url": "https://example.invalid/releases/download/v9.9.9/dsd-v9.9.9-linux-armv7.tar.gz"}
   ]
 }
 EOF
