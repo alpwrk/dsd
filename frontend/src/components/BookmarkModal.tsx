@@ -41,7 +41,7 @@ export function BookmarkModal({
     const cleanName = name.trim();
     const cleanUrl = normalizeBookmarkUrl(url);
     if (!cleanName) {
-      setError('Give your bookmark a name.');
+      setError('Give your bookmark a name');
       return;
     }
     try {
@@ -51,7 +51,7 @@ export function BookmarkModal({
         return;
       }
     } catch {
-      setError('Enter a valid URL, e.g. https://jellyfin.local:8096');
+      setError('Enter a valid URL');
       return;
     }
     const payload: BookmarkPayload = {
@@ -86,7 +86,6 @@ export function BookmarkModal({
       open={open}
       onClose={onClose}
       title={editing ? 'Edit Bookmark' : 'Add Bookmark'}
-      description="Pin a service to your Overview launcher with live health checks."
       icon={BookmarkIcon}
       footer={
         <>
@@ -130,7 +129,7 @@ export function BookmarkModal({
           </Field>
         </div>
 
-        <Field label="URL" htmlFor="bm-url" hint="Must be reachable from the DSD server for health checks to succeed.">
+        <Field label="URL" htmlFor="bm-url">
           <input
             id="bm-url"
             className="input mono"
@@ -141,22 +140,19 @@ export function BookmarkModal({
           />
         </Field>
 
-        <Field label="Icon (optional)" htmlFor="bm-icon" hint="An emoji (e.g. 🎬) or an image URL. Leave empty for a default globe icon.">
+        <Field label="Icon (optional)" htmlFor="bm-icon" hint="Emoji or image URL">
           <input
             id="bm-icon"
             className="input"
             value={icon}
             onChange={(e) => setIcon(e.target.value)}
-            placeholder="🎬 or https://…/icon.png"
+            placeholder="https://…/icon.png"
             disabled={saving}
           />
         </Field>
 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
-          <div>
-            <p className="text-sm font-medium text-zinc-200">Health checks</p>
-            <p className="mt-0.5 text-xs text-zinc-500">Probe this URL periodically for status, latency and 24h uptime.</p>
-          </div>
+          <p className="text-sm font-medium text-zinc-200">Health checks</p>
           <Toggle checked={checkEnabled} onChange={setCheckEnabled} label="Enable health checks" disabled={saving} />
         </div>
 

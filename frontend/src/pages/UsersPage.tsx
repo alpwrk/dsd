@@ -22,7 +22,7 @@ import {
   formatRelative,
   shortId,
 } from '../lib/format';
-import { containerStateTone, isContainerRunning } from '../lib/container';
+import { containerStateTone } from '../lib/container';
 import type {
   AuditEntry,
   ContainerInfo,
@@ -66,8 +66,6 @@ export function UsersPage() {
     <div className="space-y-5">
       <PageHeader
         title="Users & Services"
-        description="Manage Linux host accounts and per-user rootless services, plus DSD dashboard access and audit history."
-        icon={Users}
         actions={
           <Tabs<UsersTab>
             tabs={[
@@ -181,7 +179,7 @@ function HostUsersTab() {
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
             <input
               className="input h-9 pl-8 text-xs"
-              placeholder="Filter host users…"
+              placeholder="Filter"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Filter host users"
@@ -232,7 +230,6 @@ function HostUsersTab() {
         <EmptyState
           icon={Users}
           title="No host users found"
-          description="DSD reads local Linux accounts from /etc/passwd. Add a user to get started."
           action={
             <Button variant="primary" size="sm" icon={UserPlus} disabled={!isAdmin} onClick={() => setAddOpen(true)}>
               Add Linux User
@@ -240,7 +237,7 @@ function HostUsersTab() {
           }
         />
       ) : filtered.length === 0 ? (
-        <EmptyState icon={Search} title="No users match your filter" description={`Nothing matched “${query}”.`} />
+        <EmptyState icon={Search} title="No users match your filter" />
       ) : (
         <>
           {/* Desktop table */}
@@ -248,7 +245,7 @@ function HostUsersTab() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1000px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                     <th className="px-4 py-2.5 font-semibold">User</th>
                     <th className="px-3 py-2.5 font-semibold">UID / GID</th>
                     <th className="px-3 py-2.5 font-semibold">Groups</th>
@@ -260,11 +257,11 @@ function HostUsersTab() {
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
                   {filtered.map((u) => (
-                    <tr key={u.username} className="transition-colors hover:bg-white/[0.025]">
+                    <tr key={u.username} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                       <td className="max-w-[240px] px-4 py-3">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400/25 to-cyan-400/15 text-xs font-semibold uppercase text-emerald-200 ring-1 ring-white/10">
-                            {u.username.slice(0, 1)}
+                          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-xs font-medium text-neutral-200">
+                            {u.username.slice(0, 1).toUpperCase()}
                           </div>
                           <div className="min-w-0">
                             <p className="truncate font-medium text-zinc-100">{u.username}</p>
@@ -326,8 +323,8 @@ function HostUsersTab() {
               <Card key={u.username} className="p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400/25 to-cyan-400/15 text-sm font-semibold uppercase text-emerald-200 ring-1 ring-white/10">
-                      {u.username.slice(0, 1)}
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-sm font-medium text-neutral-200">
+                      {u.username.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-zinc-100">{u.username}</p>
@@ -428,11 +425,11 @@ function AddHostUserModal({
     setError(null);
     const name = username.trim();
     if (!name) {
-      setError('Enter a username.');
+      setError('Enter a username');
       return;
     }
     if (!/^[a-z_][a-z0-9_-]*$/.test(name)) {
-      setError('Linux usernames must start with a lowercase letter or underscore and contain only lowercase letters, digits, dashes and underscores.');
+      setError('Start with a lowercase letter or underscore — lowercase letters, digits, dashes, underscores only');
       return;
     }
     const groups = Array.from(
@@ -466,7 +463,6 @@ function AddHostUserModal({
       open
       onClose={onClose}
       title="Add Linux User"
-      description="Creates a local host account. Also enable linger to run rootless Podman and systemd --user services at boot."
       icon={UserPlus}
       footer={
         <>
@@ -509,7 +505,7 @@ function AddHostUserModal({
               ))}
             </select>
           </Field>
-          <Field label="Groups (comma-separated)" htmlFor="host-groups" hint="Existing Linux groups, e.g. wheel, docker, video.">
+          <Field label="Groups (comma-separated)" htmlFor="host-groups" hint="e.g. wheel, docker, video">
             <input
               id="host-groups"
               className="input mono"
@@ -607,7 +603,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
 
         <section>
           <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <Container className="size-4 text-violet-300" />
+            <Container className="size-4 text-neutral-400" />
             Rootless Podman containers
             <Badge tone="zinc">{data?.podman_containers.length ?? 0}</Badge>
           </h3>
@@ -619,13 +615,12 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
           ) : !data || data.podman_containers.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-5 text-xs leading-relaxed text-zinc-500">
               {user.has_podman_socket
-                ? 'No rootless Podman containers are running for this user yet.'
-                : 'This user does not have an active rootless Podman socket. A socket is usually created after the first rootless container runs or by enabling the podman.socket user unit.'}
+                ? 'No rootless containers for this user'
+                : 'No active rootless Podman socket for this user'}
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               {data.podman_containers.map((c) => {
-                const running = isContainerRunning(c.state);
                 return (
                   <div key={`${c.runtime_id}:${c.id}`} className="rounded-xl border border-white/[0.07] bg-black/20 p-3.5">
                     <div className="flex items-start justify-between gap-2">
@@ -635,7 +630,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
                           {c.image}
                         </p>
                       </div>
-                      <Badge tone={containerStateTone(c.state)} dot pulse={running}>
+                      <Badge tone={containerStateTone(c.state)} dot>
                         <span className="capitalize">{c.state}</span>
                       </Badge>
                     </div>
@@ -671,7 +666,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
 
         <section>
           <h3 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <Server className="size-4 text-cyan-300" />
+            <Server className="size-4 text-neutral-400" />
             systemd --user units
             <Badge tone="zinc">{data?.systemd_user_units.length ?? 0}</Badge>
           </h3>
@@ -679,7 +674,7 @@ function UserServicesDrawer({ user, onClose }: { user: HostUser; onClose: () => 
             <Skeleton className="h-32 w-full rounded-xl" />
           ) : !data || data.systemd_user_units.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-5 text-xs leading-relaxed text-zinc-500">
-              No user-level systemd units were found for this account.
+              No user systemd units for this account
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -707,7 +702,6 @@ function UserUnitRow({ unit }: { unit: SystemdUnit }) {
     <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
       <StatusDot
         status={unit.active === 'active' ? 'up' : unit.active === 'failed' ? 'down' : 'unknown'}
-        pulse={unit.active === 'active'}
       />
       <div className="min-w-0 flex-1">
         <p className="truncate font-mono text-xs text-zinc-200">{unit.name}</p>
@@ -810,8 +804,6 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
       <Card className="p-5">
         <SectionTitle
           title="Dashboard users"
-          description="Role-based access control for signing in to DSD (admin, operator, viewer)"
-          icon={ShieldCheck}
           actions={
             <>
               <IconButton label="Reload DSD users and audit log" icon={RefreshCw} loading={refreshing} onClick={refresh} />
@@ -851,12 +843,12 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
               ))}
             </div>
           ) : !data || data.users.length === 0 ? (
-            <EmptyState icon={Users} title="No DSD users" description="Create a dashboard account to get started." />
+            <EmptyState icon={Users} title="No DSD users" />
           ) : (
             <div className="overflow-x-auto rounded-xl border border-white/[0.07]">
               <table className="w-full min-w-[620px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                     <th className="px-4 py-2.5 font-semibold">Username</th>
                     <th className="px-3 py-2.5 font-semibold">Role</th>
                     <th className="px-3 py-2.5 font-semibold">Created</th>
@@ -867,11 +859,11 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
                   {data.users.map((u) => {
                     const isSelf = currentUserId !== null && u.id === currentUserId;
                     return (
-                      <tr key={u.id} className="transition-colors hover:bg-white/[0.025]">
+                      <tr key={u.id} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2.5">
-                            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400/25 to-cyan-400/15 text-xs font-semibold uppercase text-emerald-200 ring-1 ring-white/10">
-                              {u.username.slice(0, 1)}
+                            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-xs font-medium text-neutral-200">
+                              {u.username.slice(0, 1).toUpperCase()}
                             </div>
                             <div>
                               <p className="font-medium text-zinc-100">
@@ -912,14 +904,12 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
       <Card className="p-5">
         <SectionTitle
           title="Audit log"
-          description="Chronological record of dashboard actions, deployments and account changes"
-          icon={ScrollText}
           actions={
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 className="input h-9 pl-8 text-xs"
-                placeholder="Filter user, action, target…"
+                placeholder="Filter"
                 value={auditQuery}
                 onChange={(e) => setAuditQuery(e.target.value)}
                 aria-label="Filter audit log"
@@ -935,7 +925,6 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
             <EmptyState
               icon={ScrollText}
               title="No audit events yet"
-              description="Actions performed in DSD — logins, container operations, deploys and setting changes — will be recorded here."
             />
           ) : filteredAudit.length === 0 ? (
             <p className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-zinc-500">
@@ -946,7 +935,7 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
               <div className="hidden overflow-x-auto rounded-xl border border-white/[0.07] md:block">
                 <table className="w-full min-w-[680px] text-left text-sm">
                   <thead>
-                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                       <th className="px-4 py-2.5 font-semibold">Time</th>
                       <th className="px-3 py-2.5 font-semibold">User</th>
                       <th className="px-3 py-2.5 font-semibold">Action</th>
@@ -1000,7 +989,7 @@ function DsdUsersTab({ currentUserId, currentRole }: { currentUserId: number | n
 
 function AuditRow({ entry }: { entry: AuditEntry }) {
   return (
-    <tr className="transition-colors hover:bg-white/[0.025]">
+    <tr className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
       <td className="whitespace-nowrap px-4 py-2.5 text-xs text-zinc-500" title={formatDateTime(entry.created_at)}>
         <span className="inline-flex items-center gap-1.5">
           <Clock className="size-3.5 text-zinc-600" />
@@ -1039,11 +1028,11 @@ function AddDsdUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
     setError(null);
     const name = username.trim();
     if (!name) {
-      setError('Enter a username.');
+      setError('Enter a username');
       return;
     }
     if (password.length < 6) {
-      setError('Password must be at least 6 characters long.');
+      setError('Password must be at least 6 characters');
       return;
     }
     setSaving(true);
@@ -1065,9 +1054,9 @@ function AddDsdUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
   };
 
   const roleInfo: Record<Role, string> = {
-    admin: 'Full access: users, settings, updates, deploys, and destructive actions.',
-    operator: 'Day-to-day operations: manage containers, stacks, updates and alerts.',
-    viewer: 'Read-only access to dashboards, logs and status pages.',
+    admin: 'Full access — users, settings, updates, deploys',
+    operator: 'Containers, stacks, updates and alerts',
+    viewer: 'Read-only',
   };
 
   return (
@@ -1075,7 +1064,6 @@ function AddDsdUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
       open
       onClose={onClose}
       title="Add DSD User"
-      description="Create a dashboard login with a specific role."
       icon={UserPlus}
       footer={
         <>
@@ -1102,7 +1090,7 @@ function AddDsdUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
               disabled={saving}
             />
           </Field>
-          <Field label="Password" htmlFor="dsd-password" hint="At least 6 characters.">
+          <Field label="Password" htmlFor="dsd-password" hint="At least 6 characters">
             <input
               id="dsd-password"
               type="password"

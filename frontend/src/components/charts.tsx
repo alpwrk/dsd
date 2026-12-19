@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { classNames } from '../lib/format';
 
 export interface ChartSeries {
@@ -17,7 +17,6 @@ interface LineChartProps {
   formatTick?: (v: number) => string;
   formatTime?: (ts: number) => string;
   emptyTitle?: string;
-  emptyHint?: string;
   showLegend?: boolean;
 }
 
@@ -78,13 +77,11 @@ export function LineChart({
   formatTick,
   formatTime = defaultFormatTime,
   emptyTitle = 'No data yet',
-  emptyHint = 'Metrics will appear here as they are collected.',
   showLegend = true,
 }: LineChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const gradientId = useId();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -180,9 +177,8 @@ export function LineChart({
       )}
       <div ref={containerRef} className="relative w-full select-none" style={{ height }}>
         {!hasData ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center rounded-lg border border-dashed border-white/[0.07] bg-white/[0.01] px-4 text-center">
+          <div className="absolute inset-0 flex items-center justify-center rounded-lg border border-dashed border-white/[0.07] bg-white/[0.01] px-4 text-center">
             <p className="text-xs font-medium text-zinc-400">{emptyTitle}</p>
-            <p className="mt-1 text-[11px] text-zinc-600">{emptyHint}</p>
           </div>
         ) : (
           <>
@@ -201,15 +197,6 @@ export function LineChart({
                 if (t) handleMove(t.clientX);
               }}
             >
-              <defs>
-                {series.map((s, idx) => (
-                  <linearGradient key={s.name} id={`${gradientId}-${idx}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={s.color} stopOpacity={0.22} />
-                    <stop offset="100%" stopColor={s.color} stopOpacity={0} />
-                  </linearGradient>
-                ))}
-              </defs>
-
               {yTicks.map((tick, i) => {
                 const y = yAt(tick);
                 return (
@@ -296,7 +283,7 @@ export function LineChart({
 
             {hoverIdx !== null && hoverIdx >= 0 && hoverIdx < agg.ts.length && (
               <div
-                className="pointer-events-none absolute top-2 z-10 min-w-[142px] rounded-lg border border-white/10 bg-[#0b0e13]/95 px-2.5 py-2 text-[11px] shadow-xl shadow-black/50 backdrop-blur"
+                className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg border border-white/10 bg-[#111113] px-2.5 py-2 text-[11px]"
                 style={{
                   left: Math.min(Math.max(8, xAt(hoverIdx) - 70), Math.max(8, width - 150)),
                 }}
@@ -319,62 +306,6 @@ export function LineChart({
         )}
       </div>
     </div>
-  );
-}
-
-export function Sparkline({
-  values,
-  color = '#5b72f5',
-  height = 34,
-  className,
-}: {
-  values: number[];
-  color?: string;
-  height?: number;
-  className?: string;
-}) {
-  const clean = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
-  if (clean.length < 2) {
-    return (
-      <div
-        className={classNames('flex items-center justify-center text-[10px] text-neutral-600', className)}
-        style={{ height }}
-      >
-        collecting…
-      </div>
-    );
-  }
-  const max = Math.max(...clean, 1);
-  const min = Math.min(...clean, 0);
-  const range = Math.max(1e-9, max - min);
-  const w = 200;
-  const h = 40;
-  const pts = clean.map((v, i) => {
-    const x = (i / (clean.length - 1)) * w;
-    const y = 2 + (1 - (v - min) / range) * (h - 4);
-    return [x, y] as const;
-  });
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const area = `${line} L${w},${h} L0,${h} Z`;
-  return (
-    <svg
-      viewBox={`0 0 ${w} ${h}`}
-      preserveAspectRatio="none"
-      style={{ height }}
-      className={classNames('w-full overflow-visible', className)}
-      aria-hidden
-    >
-      <path d={area} fill={color} fillOpacity={0.07} />
-      <path
-        d={line}
-        fill="none"
-        stroke={color}
-        strokeWidth={1.5}
-        vectorEffect="non-scaling-stroke"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-    </svg>
   );
 }
 
@@ -401,8 +332,8 @@ export function Meter({
   return (
     <div className={classNames('h-1 w-full overflow-hidden rounded-full bg-white/[0.08]', className)}>
       <div
-        className={classNames('h-full rounded-full transition-[width] duration-500 ease-out', colors[color])}
-        style={{ width: `${pct}%` }}
+        className={classNames('h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]', colors[color])}
+        style={{ transform: `scaleX(${pct / 100})` }}
       />
     </div>
   );

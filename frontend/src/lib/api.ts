@@ -13,6 +13,8 @@ interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Don't treat a 401 as an expired session (e.g. a wrong sudo password). */
+  suppressUnauthorized?: boolean;
 }
 
 function extractErrorMessage(status: number, statusText: string, text: string): string {
@@ -35,7 +37,7 @@ function extractErrorMessage(status: number, statusText: string, text: string): 
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, signal, headers = {} } = options;
+  const { method = 'GET', body, signal, headers = {}, suppressUnauthorized = false } = options;
   const init: RequestInit = {
     method,
     credentials: 'same-origin',
@@ -66,7 +68,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       // ignore
     }
     const message = extractErrorMessage(res.status, res.statusText, text);
-    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+    if (res.status === 401 && !suppressUnauthorized && !path.startsWith('/api/auth/')) {
       window.dispatchEvent(new CustomEvent('dsd:unauthorized'));
     }
     throw new ApiError(message, res.status);

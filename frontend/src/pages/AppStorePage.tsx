@@ -28,7 +28,6 @@ import {
   PageHeader,
   Skeleton,
 } from '../components/ui';
-import { DockerIcon } from '../components/BrandIcons';
 import { DeployWizard, type DeploySeed } from '../components/DeployWizard';
 
 const HUB_CATEGORIES = [
@@ -180,8 +179,6 @@ export function AppStorePage() {
     <div className="space-y-5">
       <PageHeader
         title="Docker Hub"
-        icon={DockerIcon}
-        description="Search and browse live images directly from Docker Hub — fetch icons, tags, and README docs, then deploy to Docker or Podman."
         actions={
           <Button variant="secondary" size="sm" icon={RefreshCw} loading={loading} onClick={() => void fetchHub()}>
             Refresh
@@ -204,7 +201,7 @@ export function AppStorePage() {
                   setActiveQuery(queryInput.trim());
                 }
               }}
-              placeholder="Search Docker Hub (e.g. jellyfin, postgres, nginx, vaultwarden, immich)..."
+              placeholder="Search Docker Hub"
               className="input pl-9 pr-8"
             />
             {queryInput && (
@@ -231,7 +228,7 @@ export function AppStorePage() {
                 setPage(1);
               }}
               className={classNames(
-                'inline-flex h-8 items-center gap-1.5 rounded-[var(--control-radius)] border px-2.5 text-xs font-medium transition-colors',
+                'inline-flex h-8 items-center gap-1.5 rounded-[var(--control-radius)] border px-2.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 officialOnly
                   ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
                   : 'border-white/[0.08] bg-white/[0.02] text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200',
@@ -247,7 +244,7 @@ export function AppStorePage() {
                 setPage(1);
               }}
               className={classNames(
-                'inline-flex h-8 items-center gap-1.5 rounded-[var(--control-radius)] border px-2.5 text-xs font-medium transition-colors',
+                'inline-flex h-8 items-center gap-1.5 rounded-[var(--control-radius)] border px-2.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 verifiedOnly
                   ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
                   : 'border-white/[0.08] bg-white/[0.02] text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200',
@@ -270,7 +267,7 @@ export function AppStorePage() {
                 setPage(1);
               }}
               className={classNames(
-                'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 category === cat.id
                   ? 'border-white/[0.16] bg-[#191a1d] text-[#f1f3f7]'
                   : 'border-transparent bg-white/[0.025] text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200',
@@ -295,9 +292,9 @@ export function AppStorePage() {
                 setPage(1);
               }}
               className={classNames(
-                'rounded px-2 py-0.5 font-mono text-[11px] transition-colors',
+                'rounded px-2 py-0.5 font-mono text-[11px] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 activeQuery === term
-                  ? 'bg-[#5b72f5]/20 text-blue-300'
+                  ? 'bg-[#5b72f5]/20 text-[#c3ccff]'
                   : 'bg-white/[0.03] text-neutral-400 hover:bg-white/[0.07] hover:text-neutral-200',
               )}
             >
@@ -373,7 +370,6 @@ export function AppStorePage() {
         <EmptyState
           icon={Box}
           title="No images found on Docker Hub"
-          description="Try a broader search term or clear the Official / Verified / Category filters."
           action={
             <Button
               variant="secondary"
@@ -417,7 +413,7 @@ export function AppStorePage() {
               </div>
 
               <p className="mt-3 line-clamp-2 min-h-[2.25rem] text-xs leading-relaxed text-neutral-400">
-                {item.description || 'No description provided on Docker Hub.'}
+                {item.description || 'No description provided'}
               </p>
 
               {/* Metadata */}
@@ -480,7 +476,7 @@ export function AppStorePage() {
               <RepoLogo logoUrl={inspectRepo.logo_url} name={inspectRepo.name} />
               <div className="min-w-0 flex-1">
                 <p className="text-xs leading-relaxed text-neutral-300">
-                  {repoDetail?.description || inspectRepo.description || 'No summary available.'}
+                  {repoDetail?.description || inspectRepo.description || 'No summary available'}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-neutral-400">
                   <span>Pulls: {inspectRepo.pull_count_label || formatCompact(repoDetail?.pull_count ?? inspectRepo.pull_count)}</span>
@@ -495,7 +491,7 @@ export function AppStorePage() {
                 href={repoDetail.hub_url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs text-[#8b9bff] hover:underline"
               >
                 Open on Docker Hub
                 <ExternalLink className="size-3" />
@@ -505,7 +501,7 @@ export function AppStorePage() {
             <div className="divider" />
 
             <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-400">
+              <h3 className="mb-2 text-xs font-medium tracking-normal text-neutral-400">
                 Docker Hub README
               </h3>
               {repoLoading ? (
@@ -521,7 +517,7 @@ export function AppStorePage() {
                   {repoDetail.full_description}
                 </pre>
               ) : (
-                <p className="text-xs text-neutral-500">No full README available on Docker Hub for this image.</p>
+                <p className="text-xs text-neutral-500">No README available</p>
               )}
             </div>
           </div>

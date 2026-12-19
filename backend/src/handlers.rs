@@ -555,6 +555,7 @@ fn settings_value(state: &AppState) -> Value {
         "last_update_check_at": collectors::updates::last_check_at(state),
         "next_update_check_at": collectors::updates::next_check_at(state),
         "dsd_auto_update": crate::self_update::auto_update_enabled(state),
+        "host_auto_update": collectors::updates::host_auto_update_enabled(state),
         "hostname": hostname(),
     })
 }
@@ -569,6 +570,8 @@ pub struct SettingsUpdate {
     pub update_check_interval_hours: Option<u64>,
     pub terminal_idle_timeout_minutes: Option<u64>,
     pub dsd_auto_update: Option<bool>,
+    pub host_auto_update: Option<bool>,
+    pub sudo_password: Option<String>,
     pub hostname: Option<String>,
 }
 
@@ -592,6 +595,22 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
             return Err(ApiErr::bad("terminal_idle_timeout_minutes must be between 1 and 1440"));
         }
     }
+    // Changing host OS auto-updates requires a verified sudo password,
+    // checked BEFORE persisting anything. The password is never stored/logged.
+    let host_auto_next: Option<bool> = match b.host_auto_update {
+        Some(next) if next != collectors::updates::host_auto_update_enabled(&state) => {
+            let pw = b.sudo_password.as_deref().unwrap_or("");
+            if pw.is_empty() {
+                return Err(ApiErr(
+                    "sudo password is required to change host OS auto-updates".into(),
+                    400,
+                ));
+            }
+            state.verify_sudo_password(pw).await?;
+            Some(next)
+        }
+        _ => None,
+    };
     if let Some(h) = b.update_check_interval_hours {
         state.db.setting_set("update_check_interval_hours", &h.to_string());
     }
@@ -600,6 +619,11 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
     }
     if let Some(auto) = b.dsd_auto_update {
         crate::self_update::set_auto_update(&state, auto);
+    }
+    if let Some(next) = host_auto_next {
+        collectors::updates::set_host_auto_update(&state, next);
+        let actor = user.as_ref().map(|u| u.username.as_str()).unwrap_or("system");
+        state.db.audit(actor, "host-auto-update", if next { "enabled" } else { "disabled" });
     }
     if let Some(name) = &new_hostname {
         let mut cmd = util::maybe_sudo("hostnamectl", &["set-hostname", name]);
@@ -770,6 +794,49 @@ pub async fn updates_apply(State(state): State<AppState>, headers: HeaderMap, Js
     state.require(&headers, "operator")?;
     let msg = collectors::updates::apply_update(&state, &b.runtime_id, &b.container_id).await?;
     Ok(ok_json(json!({ "ok": msg.ok })))
+}
+
+// ---------------- Host OS upgrade ----------------
+
+pub async fn host_upgrade_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let st = state.host_upgrade_status.read().await.clone();
+    Ok(ok_json(serde_json::to_value(st).unwrap_or(json!({}))))
+}
+
+#[derive(Deserialize)]
+pub struct HostUpgradeApply {
+    pub sudo_password: String,
+}
+
+pub async fn host_upgrade_apply(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<HostUpgradeApply>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "admin")?;
+    // Verify sudo before manager detection / conflict checks so auth
+    // failures surface as 400/401 regardless of the host's package manager.
+    // The password is never logged or stored.
+    state.verify_sudo_password(&b.sudo_password).await?;
+    let manager = collectors::updates::detect_package_manager()
+        .ok_or_else(|| ApiErr::bad("no supported package manager detected"))?;
+    let actor = user.as_ref().map(|u| u.username.clone()).unwrap_or_else(|| "system".into());
+    let status = collectors::updates::launch_host_upgrade(&state, &actor, manager.clone(), Some(b.sudo_password)).await?;
+    Ok(ok_json(json!({
+        "ok": true,
+        "started": true,
+        "manager": manager,
+        "status": status,
+    })))
+}
+
+// ---------------- Hardware specs ----------------
+
+pub async fn system_hardware(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let specs = collectors::system::collect_hardware_specs().await;
+    Ok(ok_json(serde_json::to_value(specs).unwrap_or(json!({}))))
 }
 
 // ---------------- Tailscale ----------------

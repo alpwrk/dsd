@@ -46,9 +46,9 @@
   --color-brand: oklch(0.571 0.21 264);
   --color-brand-soft: oklch(0.64 0.19 264);
 
-  --animate-fade-in: fade-in 0.14s ease-out;
-  --animate-slide-up: slide-up 0.18s cubic-bezier(0.32, 0.72, 0, 1);
-  --animate-slide-in-right: slide-in-right 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-fade-in: fade-in 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-slide-up: slide-up 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-slide-in-right: slide-in-right 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-shimmer: shimmer 2.2s linear infinite;
 }
 
@@ -187,9 +187,9 @@
     color: var(--fg-primary);
     outline: none;
     transition:
-      border-color 0.14s ease,
-      box-shadow 0.14s ease,
-      background-color 0.14s ease;
+      border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .input::placeholder {
@@ -242,8 +242,8 @@
 
   .card-hover {
     transition:
-      border-color 0.15s ease,
-      background-color 0.15s ease;
+      border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .card-hover:hover {
@@ -258,14 +258,6 @@
   .mono {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-  }
-
-  .bg-grid {
-    background-color: #000000;
-    background-image:
-      linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-    background-size: 32px 32px;
   }
 
   .code-panel {

@@ -160,11 +160,11 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
       width="max-w-3xl"
       headerExtra={
         wsStatus === 'open' ? (
-          <Badge tone="emerald" dot pulse>
+          <Badge tone="emerald" dot>
             Live
           </Badge>
         ) : wsStatus === 'connecting' ? (
-          <Badge tone="amber" dot pulse>
+          <Badge tone="amber" dot>
             Connecting
           </Badge>
         ) : (
@@ -181,7 +181,7 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
             <input
               className="input h-8 py-1 pl-8 pr-8 text-xs"
-              placeholder="Filter log lines…"
+              placeholder="Filter"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -248,7 +248,7 @@ export function LogsDrawer({ container, onClose }: { container: ContainerInfo; o
               {search.trim() ? `${filtered.length} of ${lines.length} lines` : `${lines.length} lines`}
             </span>
             {paused && (
-              <span className="text-cyan-300">
+              <span className="text-[#8b9bff]">
                 Paused{bufferedCount > 0 ? ` · ${bufferedCount} lines buffered` : ''}
               </span>
             )}

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex};
 
+pub use crate::collectors::updates::HostUpgradeStatus;
+
 #[derive(Debug, Clone)]
 pub struct InstallJob {
     pub lines: Vec<String>,
@@ -27,9 +29,32 @@ pub struct AppState {
     pub settings_changed: Arc<tokio::sync::Notify>,
     /// True while a DSD self-update download/replace is in flight.
     pub updating: Arc<std::sync::atomic::AtomicBool>,
+    /// True while a host OS upgrade is in flight.
+    pub host_updating: Arc<std::sync::atomic::AtomicBool>,
+    /// Shared status of the most recent (or running) host OS upgrade.
+    pub host_upgrade_status: Arc<tokio::sync::RwLock<HostUpgradeStatus>>,
+    /// Test-only sudo password hook (always `None` in production). Wrapped in
+    /// a shared mutex so clones of `AppState` (e.g. the router's copy) see
+    /// updates made by tests holding another clone.
+    pub test_sudo_password: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl AppState {
+    /// Verify a sudo password. In tests the deterministic `test_sudo_password`
+    /// hook (or `DSD_TEST_SUDO_PASSWORD`) short-circuits real host sudo; in
+    /// production this delegates to [`crate::collectors::updates::verify_sudo_password`].
+    /// The password is never logged or stored.
+    pub async fn verify_sudo_password(&self, password: &str) -> crate::auth::ApiResult<()> {
+        crate::collectors::updates::verify_sudo_password_for_state(self, password).await
+    }
+
+    #[cfg(test)]
+    pub fn set_test_sudo_password(&self, password: Option<String>) {
+        if let Ok(mut guard) = self.test_sudo_password.lock() {
+            *guard = password;
+        }
+    }
+
     pub fn new(db: Arc<Db>, config: Config) -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
@@ -46,6 +71,9 @@ impl AppState {
             terminals: Arc::new(crate::terminal::TerminalManager::new()),
             settings_changed: Arc::new(tokio::sync::Notify::new()),
             updating: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            host_updating: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            host_upgrade_status: Arc::new(tokio::sync::RwLock::new(HostUpgradeStatus::default())),
+            test_sudo_password: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 

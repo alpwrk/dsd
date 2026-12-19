@@ -20,11 +20,12 @@ import { UsersPage } from './pages/UsersPage';
 import { InfrastructurePage } from './pages/InfrastructurePage';
 import { TerminalPage } from './pages/TerminalPage';
 import { AlertsPage } from './pages/AlertsPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 function BootScreen() {
   return (
-    <div className="bg-grid flex h-screen w-full flex-col items-center justify-center gap-4 px-4">
-      <Logo className="size-14 animate-pulse" />
+    <div className="flex h-screen w-full flex-col items-center justify-center gap-4 px-4">
+      <Logo className="size-14" />
       <div className="flex items-center gap-2 text-sm text-zinc-400">
         <Spinner className="size-4" />
         Loading DSD…
@@ -35,15 +36,11 @@ function BootScreen() {
 
 function BootError({ message, onRetry }: { message: string; onRetry: () => Promise<void> }) {
   return (
-    <div className="bg-grid flex h-screen w-full items-center justify-center px-4">
+    <div className="flex h-screen w-full items-center justify-center px-4">
       <div className="card w-full max-w-md p-6 text-center">
         <Logo className="mx-auto size-12" />
-        <h1 className="mt-4 text-lg font-semibold text-white">Cannot reach the DSD backend</h1>
+        <h1 className="mt-4 text-lg font-medium text-white">Cannot reach the DSD backend</h1>
         <p className="mt-2 break-words text-sm leading-relaxed text-zinc-400">{message}</p>
-        <p className="mt-2 text-xs leading-relaxed text-zinc-500">
-          Make sure the DSD server is running and that the frontend is served from it (or the dev proxy target is
-          reachable on port 8440).
-        </p>
         <Button
           variant="primary"
           icon={RefreshCw}
@@ -74,6 +71,7 @@ function AppRoutes() {
                 <Route path="infrastructure" element={<InfrastructurePage />} />
                 <Route path="terminal" element={<TerminalPage />} />
                 <Route path="alerts" element={<AlertsPage />} />
+                <Route path="settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bell,
@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   CircleAlert,
   Clock,
-  Download,
   ExternalLink,
   Gauge,
   Globe,
@@ -16,11 +15,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  RotateCw,
-  Save,
-  Server,
-  Settings2,
-  SquareTerminal,
   Timer,
   Trash2,
   Webhook,
@@ -43,19 +37,10 @@ import {
   webhookUrl,
   type SeverityLevel,
 } from '../lib/alerts';
-import type {
-  AlertEvent,
-  AlertRule,
-  AlertsResponse,
-  Bookmark,
-  SelfUpdateStatus,
-  SettingsResponse,
-  WebhookConfig,
-} from '../types';
+import type { AlertEvent, AlertRule, AlertsResponse, Bookmark, WebhookConfig } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useStatus } from '../contexts/StatusContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
-import { useTerminals } from '../contexts/TerminalContext';
 import { BookmarkModal } from '../components/BookmarkModal';
 import {
   Badge,
@@ -77,9 +62,8 @@ import {
 } from '../components/ui';
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
-import { applySelfUpdate, formatVersion } from '../components/SelfUpdateModal';
 
-type AlertsTab = 'events' | 'rules' | 'webhooks' | 'bookmarks' | 'settings';
+type AlertsTab = 'events' | 'rules' | 'webhooks' | 'bookmarks';
 type EventFilter = 'all' | 'active' | 'resolved';
 
 function eventTimestamp(e: AlertEvent): number {
@@ -111,21 +95,26 @@ export function AlertsPage() {
   const { alertEvents, lastAlert } = useTelemetry();
   const canOperate = user?.role === 'admin' || user?.role === 'operator';
 
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = ((): AlertsTab => {
     const t = searchParams.get('tab');
-    if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks' || t === 'settings') return t;
+    if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks') return t;
     return 'events';
   })();
   const [tab, setTab] = useState<AlertsTab>(initialTab);
   useEffect(() => {
     const t = searchParams.get('tab');
-    if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks' || t === 'settings') {
+    if (t === 'settings') {
+      void navigate('/settings', { replace: true });
+      return;
+    }
+    if (t === 'events' || t === 'rules' || t === 'webhooks' || t === 'bookmarks') {
       setTab(t);
     } else if (!t) {
       setTab('events');
     }
-  }, [searchParams]);
+  }, [navigate, searchParams]);
   const changeTab = (next: AlertsTab) => {
     setTab(next);
     setSearchParams(next === 'events' ? {} : { tab: next }, { replace: true });
@@ -207,11 +196,9 @@ export function AlertsPage() {
 
   const header = (
     <PageHeader
-      title="Alerts & Settings"
-      description="Threshold alerting for CPU, memory, disks and more — delivered to Discord, Telegram, ntfy, Gotify or any webhook, plus DSD system settings."
-      icon={BellRing}
+      title="Alerts"
       actions={
-        tab !== 'settings' && tab !== 'bookmarks' ? (
+        tab !== 'bookmarks' ? (
           <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={() => void refresh()}>
             Refresh
           </Button>
@@ -226,10 +213,9 @@ export function AlertsPage() {
 
       <Tabs<AlertsTab>
         tabs={[
-          { id: 'events', label: 'Alert Events', icon: Bell, count: activeCount },
-          { id: 'rules', label: 'Alert Rules', icon: Gauge, count: rules.length },
-          { id: 'webhooks', label: 'Webhook Channels', icon: Webhook, count: webhooks.length },
-          { id: 'settings', label: 'Settings', icon: Settings2 },
+          { id: 'events', label: 'Events', icon: Bell, count: activeCount },
+          { id: 'rules', label: 'Rules', icon: Gauge, count: rules.length },
+          { id: 'webhooks', label: 'Webhooks', icon: Webhook, count: webhooks.length },
         ]}
         active={tab}
         onChange={changeTab}
@@ -244,7 +230,7 @@ export function AlertsPage() {
             </Button>
           }
         >
-          Could not load alert settings: {error}
+          Could not load alerts: {error}
         </Notice>
       )}
 
@@ -277,10 +263,6 @@ export function AlertsPage() {
       )}
 
       {tab === 'bookmarks' && <BookmarksTab canOperate={canOperate} />}
-
-      {tab === 'settings' && (
-        <SettingsTab isAdmin={user?.role === 'admin'} canOperate={canOperate} />
-      )}
     </div>
   );
 }
@@ -340,13 +322,12 @@ function EventsTab({
         <StatCard
           label="Firing now"
           value={stats.active}
-          tone={stats.active > 0 ? 'rose' : 'emerald'}
           icon={BellRing}
           pulse={stats.active > 0}
         />
-        <StatCard label="Critical" value={stats.critical} tone={stats.critical > 0 ? 'rose' : 'zinc'} icon={CircleAlert} />
-        <StatCard label="Resolved" value={stats.resolved} tone="emerald" icon={CheckCircle2} />
-        <StatCard label="Total events" value={stats.total} tone="cyan" icon={Clock} />
+        <StatCard label="Critical" value={stats.critical} icon={CircleAlert} />
+        <StatCard label="Resolved" value={stats.resolved} icon={CheckCircle2} />
+        <StatCard label="Total events" value={stats.total} icon={Clock} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -363,7 +344,7 @@ function EventsTab({
               type="button"
               onClick={() => setFilter(opt.id)}
               className={classNames(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 filter === opt.id ? 'bg-white/[0.1] text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200',
               )}
             >
@@ -375,7 +356,7 @@ function EventsTab({
 
         {liveEvents.length > 0 && (
           <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500">
-            <Zap className="size-3.5 text-amber-400" />
+            <Zap className="size-3.5 text-neutral-500" />
             Live telemetry: {liveEvents.length} alert event{liveEvents.length === 1 ? '' : 's'} received this session
           </span>
         )}
@@ -385,17 +366,11 @@ function EventsTab({
         <EmptyState
           icon={CheckCircle2}
           title="No alert events yet"
-          description="When a monitored metric crosses one of your alert rules, the event appears here and a notification is sent to your configured webhook channels."
         />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={Bell}
           title={filter === 'active' ? 'All clear — nothing firing' : 'No resolved alerts yet'}
-          description={
-            filter === 'active'
-              ? 'No alert rules are currently breaching their thresholds.'
-              : 'Resolved alerts will be listed here with the time they cleared.'
-          }
         />
       ) : (
         <>
@@ -404,7 +379,7 @@ function EventsTab({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[940px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                     <th className="px-4 py-2.5 font-semibold">Severity</th>
                     <th className="px-3 py-2.5 font-semibold">Event</th>
                     <th className="px-3 py-2.5 font-semibold">Condition</th>
@@ -451,9 +426,9 @@ function EventRow({ event }: { event: AlertEvent }) {
       : null;
 
   return (
-    <tr className={classNames('transition-colors hover:bg-white/[0.025]', active && level === 'critical' && 'bg-rose-500/[0.035]')}>
+    <tr className={classNames('transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]', active && level === 'critical' && 'bg-rose-500/[0.035]')}>
       <td className="px-4 py-3 align-top">
-        <Badge tone={tone} dot pulse={active && level === 'critical'}>
+        <Badge tone={tone} dot>
           {severityLabel(event.severity)}
         </Badge>
       </td>
@@ -478,7 +453,7 @@ function EventRow({ event }: { event: AlertEvent }) {
       </td>
       <td className="whitespace-nowrap px-3 py-3 align-top">
         {active ? (
-          <Badge tone={tone} dot pulse>
+          <Badge tone={tone} dot>
             Firing
           </Badge>
         ) : (
@@ -510,25 +485,14 @@ function EventCard({ event }: { event: AlertEvent }) {
       )}
     >
       <div className="flex items-start gap-3">
-        <div
-          className={classNames(
-            'mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border',
-            tone === 'rose'
-              ? 'border-rose-500/25 bg-rose-500/10 text-rose-300'
-              : tone === 'amber'
-                ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                : 'border-cyan-500/25 bg-cyan-500/10 text-cyan-300',
-          )}
-        >
-          <Icon className="size-4" />
-        </div>
+        <Icon className="mt-0.5 size-4 shrink-0 text-neutral-400" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={tone} dot pulse={active && level === 'critical'}>
+            <Badge tone={tone} dot>
               {severityLabel(event.severity)}
             </Badge>
             {active ? (
-              <Badge tone={tone} dot pulse>
+              <Badge tone={tone} dot>
                 Firing
               </Badge>
             ) : (
@@ -574,33 +538,22 @@ function EventCard({ event }: { event: AlertEvent }) {
 function StatCard({
   label,
   value,
-  tone,
   icon: Icon,
   pulse = false,
 }: {
   label: string;
   value: number;
-  tone: 'rose' | 'emerald' | 'cyan' | 'amber' | 'zinc';
   icon: typeof Bell;
   pulse?: boolean;
 }) {
-  const tones: Record<typeof tone, string> = {
-    rose: 'border-rose-500/25 bg-rose-500/10 text-rose-300',
-    emerald: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300',
-    cyan: 'border-cyan-500/25 bg-cyan-500/10 text-cyan-300',
-    amber: 'border-amber-500/25 bg-amber-500/10 text-amber-300',
-    zinc: 'border-white/10 bg-white/[0.04] text-zinc-400',
-  };
   return (
-    <Card className="flex items-center gap-3.5 p-4">
-      <div className={classNames('flex size-10 shrink-0 items-center justify-center rounded-xl border', tones[tone])}>
-        <Icon className="size-5" />
-      </div>
+    <Card className="flex items-center gap-3 p-4">
+      <Icon className="size-5 shrink-0 text-neutral-400" />
       <div className="min-w-0">
-        <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">{label}</p>
-        <p className="mt-0.5 flex items-center gap-2 text-xl font-semibold text-white tnum">
+        <p className="text-xs font-medium text-zinc-500">{label}</p>
+        <p className="mt-0.5 flex items-center gap-2 text-xl font-medium text-white tnum">
           {value}
-          {pulse && value > 0 && <StatusDot status="down" pulse className="ml-0.5" />}
+          {pulse && value > 0 && <StatusDot status="down" className="ml-0.5" />}
         </p>
       </div>
     </Card>
@@ -689,8 +642,6 @@ function RulesTab({
       <Card className="p-5">
         <SectionTitle
           title="Threshold rules"
-          description="DSD evaluates these against live telemetry every collection cycle. Breaches fire an AlertEvent and notify every enabled webhook channel."
-          icon={Gauge}
           actions={
             <Button
               variant="primary"
@@ -716,7 +667,6 @@ function RulesTab({
             <EmptyState
               icon={Gauge}
               title="No alert rules configured"
-              description="Create a rule like “CPU above 85% for 60 seconds” to get notified when your server is under pressure. No rules means no alerts will fire."
               action={
                 <Button variant="primary" size="sm" icon={Plus} disabled={!canOperate} onClick={() => setModalOpen(true)}>
                   Create First Rule
@@ -732,7 +682,7 @@ function RulesTab({
                   <div
                     key={rule.id}
                     className={classNames(
-                      'rounded-xl border p-4 transition-colors',
+                      'rounded-xl border p-4 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                       enabled
                         ? 'border-white/[0.07] bg-white/[0.02] hover:border-white/15'
                         : 'border-white/[0.05] bg-white/[0.01] opacity-65',
@@ -740,27 +690,16 @@ function RulesTab({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-3">
-                        <div
-                          className={classNames(
-                            'flex size-9 shrink-0 items-center justify-center rounded-xl border',
-                            tone === 'rose'
-                              ? 'border-rose-500/25 bg-rose-500/10 text-rose-300'
-                              : tone === 'amber'
-                                ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                                : 'border-cyan-500/25 bg-cyan-500/10 text-cyan-300',
-                          )}
-                        >
-                          <Gauge className="size-4" />
-                        </div>
+                        <Gauge className="mt-0.5 size-4 shrink-0 text-neutral-400" />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-zinc-100">{ruleName(rule)}</p>
-                          <p className="mt-0.5 max-w-[260px] break-all rounded-md border border-white/10 bg-black/30 px-2 py-1 font-mono text-[11px] text-emerald-200">
+                          <p className="mt-0.5 max-w-[260px] break-all rounded-md border border-white/10 bg-black/30 px-2 py-1 font-mono text-[11px] text-zinc-200">
                             {ruleCondition(rule)}
                           </p>
                         </div>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
-                        <Badge tone={tone} dot={enabled} pulse={false}>
+                        <Badge tone={tone} dot={enabled}>
                           {severityLabel(rule.severity)}
                         </Badge>
                         <Badge tone={enabled ? 'emerald' : 'zinc'} dot>
@@ -825,21 +764,21 @@ function RuleModal({ onClose, onCreated }: { onClose: () => void; onCreated: () 
     const name = form.name.trim();
     const metric = form.metric.trim();
     if (!name) {
-      setError('Give this rule a name so alerts are easy to recognise.');
+      setError('Give this rule a name');
       return;
     }
     if (!metric) {
-      setError('Enter the metric to monitor.');
+      setError('Enter the metric to monitor');
       return;
     }
     const threshold = Number(form.threshold);
     if (form.threshold.trim() === '' || Number.isNaN(threshold)) {
-      setError('Threshold must be a number.');
+      setError('Threshold must be a number');
       return;
     }
     const duration = Number(form.duration_secs);
     if (!Number.isFinite(duration) || duration < 0) {
-      setError('Duration must be a non-negative number of seconds.');
+      setError('Duration must be a number of seconds');
       return;
     }
     setSaving(true);
@@ -874,7 +813,6 @@ function RuleModal({ onClose, onCreated }: { onClose: () => void; onCreated: () 
       onClose={onClose}
       icon={Gauge}
       title="New Alert Rule"
-      description="Fire an alert when a system metric crosses a threshold and stays there for the configured duration."
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -949,7 +887,7 @@ function RuleModal({ onClose, onCreated }: { onClose: () => void; onCreated: () 
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Duration (seconds)" htmlFor="rule-duration" hint="Condition must hold this long before firing.">
+          <Field label="Duration (seconds)" htmlFor="rule-duration">
             <input
               id="rule-duration"
               className="input mono"
@@ -980,14 +918,13 @@ function RuleModal({ onClose, onCreated }: { onClose: () => void; onCreated: () 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
           <div>
             <p className="text-sm font-medium text-zinc-200">Rule enabled</p>
-            <p className="mt-0.5 text-xs text-zinc-500">Disabled rules are saved but not evaluated.</p>
           </div>
           <Toggle checked={form.enabled} onChange={(v) => update('enabled', v)} label="Rule enabled" disabled={saving} />
         </div>
 
         <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-600">Condition preview</p>
-          <p className="mt-1 font-mono text-xs text-emerald-200">
+          <p className="text-xs font-medium tracking-normal text-zinc-600">Condition preview</p>
+          <p className="mt-1 font-mono text-xs text-zinc-200">
             {form.metric.trim() || 'metric'} {form.operator} {form.threshold.trim() || '?'} for{' '}
             {formatDuration(Number(form.duration_secs) || 0)}
           </p>
@@ -1016,35 +953,35 @@ const WEBHOOK_KINDS: {
     value: 'discord',
     label: 'Discord',
     tone: 'violet',
-    hint: 'Paste the Incoming Webhook URL from Discord channel settings → Integrations.',
+    hint: 'Incoming webhook URL',
     placeholder: 'https://discord.com/api/webhooks/…',
   },
   {
     value: 'telegram',
     label: 'Telegram',
     tone: 'sky',
-    hint: 'Send messages through your own bot. Create one with @BotFather and find your chat ID.',
+    hint: 'Bot token and chat ID',
     placeholder: '',
   },
   {
     value: 'ntfy',
     label: 'ntfy',
     tone: 'emerald',
-    hint: 'Push notifications via ntfy.sh or a self-hosted ntfy server topic.',
+    hint: 'Server and topic',
     placeholder: '',
   },
   {
     value: 'gotify',
     label: 'Gotify',
     tone: 'cyan',
-    hint: 'Send messages to your Gotify server using an application token.',
+    hint: 'Server URL and app token',
     placeholder: '',
   },
   {
     value: 'generic',
     label: 'Generic Webhook',
     tone: 'zinc',
-    hint: 'DSD POSTs a JSON payload describing the alert to any HTTPS endpoint you control.',
+    hint: 'HTTPS endpoint URL',
     placeholder: 'https://hooks.example.com/dsd',
   },
 ];
@@ -1110,8 +1047,6 @@ function WebhooksTab({
       <Card className="p-5">
         <SectionTitle
           title="Webhook notification channels"
-          description="Every firing alert is delivered to each enabled channel. Add as many Discord, Telegram, ntfy, Gotify or generic endpoints as you like."
-          icon={Webhook}
           actions={
             <Button
               variant="primary"
@@ -1137,7 +1072,6 @@ function WebhooksTab({
             <EmptyState
               icon={Webhook}
               title="No notification channels yet"
-              description="Alerts will still appear in the Alert Events tab, but no push notifications will be sent until you add a webhook channel."
               action={
                 <Button variant="primary" size="sm" icon={Plus} disabled={!canOperate} onClick={() => setModalOpen(true)}>
                   Add First Channel
@@ -1155,7 +1089,7 @@ function WebhooksTab({
                   <div
                     key={wh.id}
                     className={classNames(
-                      'rounded-xl border p-4 transition-colors',
+                      'rounded-xl border p-4 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                       enabled
                         ? 'border-white/[0.07] bg-white/[0.02] hover:border-white/15'
                         : 'border-white/[0.05] bg-white/[0.01] opacity-65',
@@ -1163,19 +1097,17 @@ function WebhooksTab({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-3">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-300">
-                          {kind === 'discord' ? (
-                            <Zap className="size-4 text-violet-300" />
-                          ) : kind === 'telegram' ? (
-                            <Bell className="size-4 text-sky-300" />
-                          ) : kind === 'ntfy' ? (
-                            <BellRing className="size-4 text-emerald-300" />
-                          ) : kind === 'gotify' ? (
-                            <Webhook className="size-4 text-cyan-300" />
-                          ) : (
-                            <Link2 className="size-4 text-zinc-300" />
-                          )}
-                        </div>
+                        {kind === 'discord' ? (
+                          <Zap className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                        ) : kind === 'telegram' ? (
+                          <Bell className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                        ) : kind === 'ntfy' ? (
+                          <BellRing className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                        ) : kind === 'gotify' ? (
+                          <Webhook className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                        ) : (
+                          <Link2 className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                        )}
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <p className="truncate text-sm font-semibold text-zinc-100">
@@ -1285,11 +1217,11 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
     setError(null);
     const cleanName = name.trim();
     if (!cleanName) {
-      setError('Give this channel a name.');
+      setError('Give this channel a name');
       return;
     }
     if (!composedUrl) {
-      setError('Fill in the required connection details to build the webhook URL.');
+      setError('Complete the connection details');
       return;
     }
     try {
@@ -1299,7 +1231,7 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
         return;
       }
     } catch {
-      setError('The resulting webhook URL is not valid. Check the fields above.');
+      setError('The resulting webhook URL is not valid');
       return;
     }
     setSaving(true);
@@ -1308,7 +1240,7 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
         method: 'POST',
         body: { name: cleanName, kind, url: composedUrl, enabled },
       });
-      toast.success(`Channel "${cleanName}" added`, `${meta.label} webhook will receive alert notifications.`);
+      toast.success(`Channel "${cleanName}" added`);
       await onCreated();
       onClose();
     } catch (err) {
@@ -1326,7 +1258,6 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
       onClose={onClose}
       icon={Webhook}
       title="New Webhook Channel"
-      description="Pick a destination, fill in its credentials and DSD builds the delivery URL for you."
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -1345,7 +1276,7 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
             className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Homelab Alerts"
+            placeholder="Name"
             autoFocus
             disabled={saving}
           />
@@ -1361,9 +1292,9 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
                 onClick={() => changeKind(k.value)}
                 disabled={saving}
                 className={classNames(
-                  'rounded-xl border px-2.5 py-2 text-xs font-medium transition-all',
+                  'rounded-xl border px-2.5 py-2 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   kind === k.value
-                    ? 'border-emerald-500/35 bg-emerald-500/[0.1] text-emerald-100 ring-1 ring-emerald-500/15'
+                    ? 'border-[#5b72f5]/40 bg-[#5b72f5]/[0.1] text-zinc-100 ring-1 ring-[#5b72f5]/15'
                     : 'border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-100',
                 )}
               >
@@ -1371,12 +1302,11 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
               </button>
             ))}
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">{meta.hint}</p>
         </div>
 
         {kind === 'telegram' ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Bot token" htmlFor="wh-tg-token" hint="From @BotFather, e.g. 123456:ABC-DEF…">
+            <Field label="Bot token" htmlFor="wh-tg-token" hint="From @BotFather">
               <input
                 id="wh-tg-token"
                 className="input mono text-xs"
@@ -1387,7 +1317,7 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
                 disabled={saving}
               />
             </Field>
-            <Field label="Chat ID" htmlFor="wh-tg-chat" hint="Numeric ID of the user, group or channel.">
+            <Field label="Chat ID" htmlFor="wh-tg-chat" >
               <input
                 id="wh-tg-chat"
                 className="input mono text-xs"
@@ -1412,7 +1342,7 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
                 disabled={saving}
               />
             </Field>
-            <Field label="Topic" htmlFor="wh-ntfy-topic" hint="Use a hard-to-guess topic name; anyone who knows it can read it on public servers.">
+            <Field label="Topic" htmlFor="wh-ntfy-topic" hint="Hard-to-guess topic name">
               <input
                 id="wh-ntfy-topic"
                 className="input mono text-xs"
@@ -1437,7 +1367,7 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
                 disabled={saving}
               />
             </Field>
-            <Field label="App token" htmlFor="wh-gotify-token" hint="Create an application in Gotify and copy its token.">
+            <Field label="App token" htmlFor="wh-gotify-token" hint="Application token from Gotify">
               <input
                 id="wh-gotify-token"
                 className="input mono text-xs"
@@ -1465,19 +1395,18 @@ function WebhookModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
         )}
 
         <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+          <p className="flex items-center gap-1.5 text-xs font-medium tracking-normal text-zinc-600">
             <Link2 className="size-3" />
             Delivery URL preview
           </p>
           <p className="mt-1.5 break-all font-mono text-[11px] leading-relaxed text-zinc-300">
-            {composedUrl || <span className="text-zinc-600">Fill in the fields above to build the URL…</span>}
+            {composedUrl || <span className="text-zinc-600">Complete the fields above</span>}
           </p>
         </div>
 
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
           <div>
             <p className="text-sm font-medium text-zinc-200">Channel enabled</p>
-            <p className="mt-0.5 text-xs text-zinc-500">Disabled channels stay saved but receive no notifications.</p>
           </div>
           <Toggle checked={enabled} onChange={setEnabled} label="Channel enabled" disabled={saving} />
         </div>
@@ -1573,14 +1502,12 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
       <Card className="p-5">
         <SectionTitle
           title="Bookmark health checks"
-          description="Bookmarks pinned on the Overview launcher. Health checks probe each URL for status, latency and 24h uptime."
-          icon={BookmarkIcon}
           actions={
             <>
               <div className="relative w-full sm:w-56">
                 <input
                   className="input h-9 text-xs"
-                  placeholder="Filter bookmarks…"
+                  placeholder="Filter"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   aria-label="Filter bookmarks"
@@ -1625,7 +1552,6 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
             <EmptyState
               icon={BookmarkIcon}
               title="No bookmarks yet"
-              description="Pin your self-hosted services — Jellyfin, Grafana, Home Assistant and more — to the Overview launcher with live health checks."
               action={
                 <Button variant="primary" size="sm" icon={Plus} disabled={!canOperate} onClick={openAdd}>
                   Add First Bookmark
@@ -1636,7 +1562,6 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
             <EmptyState
               icon={Globe}
               title="No bookmarks match your filter"
-              description={`Nothing matched “${query}”.`}
               action={
                 <Button
                   variant="secondary"
@@ -1657,11 +1582,11 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
                 return (
                   <div
                     key={bm.id}
-                    className="flex flex-col rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 transition-colors hover:border-white/15"
+                    className="flex flex-col rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-white/15"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-gradient-to-br from-white/[0.09] to-white/[0.02]">
+                        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/[0.04]">
                           {bm.icon && /^https?:\/\//i.test(bm.icon) ? (
                             <img src={bm.icon} alt="" className="size-full object-cover" />
                           ) : bm.icon ? (
@@ -1679,7 +1604,6 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
                       </div>
                       <StatusDot
                         status={bm.status === 'up' ? 'up' : bm.status === 'down' ? 'down' : 'unknown'}
-                        pulse={bm.status === 'up'}
                       />
                     </div>
 
@@ -1687,7 +1611,7 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
                       href={bm.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-3 flex items-center gap-1.5 truncate font-mono text-[11px] text-zinc-500 transition-colors hover:text-emerald-300"
+                      className="mt-3 flex items-center gap-1.5 truncate font-mono text-[11px] text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-[#8b9bff]"
                       title={bm.url}
                     >
                       <ExternalLink className="size-3 shrink-0" />
@@ -1751,597 +1675,6 @@ function BookmarksTab({ canOperate }: { canOperate: boolean }) {
           }}
         />
       )}
-    </div>
-  );
-}
-
-/* ================================================================== */
-/* System settings                                                     */
-/* ================================================================== */
-
-function isValidHostname(name: string): boolean {
-  if (!name || name.length > 63) return false;
-  return name
-    .split('.')
-    .every((label) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
-}
-
-function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: boolean }) {
-  const toast = useToast();
-  const confirm = useConfirm();
-  const { setIdleTimeoutMinutes, targets } = useTerminals();
-  const { refresh: refreshTelemetry } = useTelemetry();
-
-  const [settings, setSettings] = useState<SettingsResponse | null>(null);
-  const [intervalHours, setIntervalHours] = useState<string>('6');
-  const [idleMinutes, setIdleMinutes] = useState<string>('180');
-  const [hostnameDraft, setHostnameDraft] = useState('');
-  const [hostnameError, setHostnameError] = useState<string | null>(null);
-  const [savingHostname, setSavingHostname] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [suStatus, setSuStatus] = useState<SelfUpdateStatus | null>(null);
-  const [suLoading, setSuLoading] = useState(true);
-  const [suChecking, setSuChecking] = useState(false);
-  const [suApplying, setSuApplying] = useState(false);
-  const [suError, setSuError] = useState<string | null>(null);
-  const [autoUpdateSaving, setAutoUpdateSaving] = useState(false);
-  const [rebooting, setRebooting] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api<SettingsResponse>('/api/settings');
-      setSettings(res);
-      setIntervalHours(String(res.update_check_interval_hours));
-      setIdleMinutes(String(res.terminal_idle_timeout_minutes));
-      setHostnameDraft(res.hostname ?? '');
-      setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
-      setError(null);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [setIdleTimeoutMinutes]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const handleSave = async (e: FormEvent) => {
-    e.preventDefault();
-    const h = Number(intervalHours);
-    const m = Number(idleMinutes);
-    if (!Number.isInteger(h) || h < 0 || h > 168) {
-      toast.error('Invalid update interval', 'Enter a whole number of hours between 0 (manual) and 168.');
-      return;
-    }
-    if (!Number.isInteger(m) || m < 1 || m > 1440) {
-      toast.error('Invalid terminal timeout', 'Enter a whole number of minutes between 1 and 1440.');
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await api<SettingsResponse>('/api/settings', {
-        method: 'PUT',
-        body: {
-          update_check_interval_hours: h,
-          terminal_idle_timeout_minutes: m,
-        },
-      });
-      setSettings(res);
-      setIntervalHours(String(res.update_check_interval_hours));
-      setIdleMinutes(String(res.terminal_idle_timeout_minutes));
-      setHostnameDraft((prev) => res.hostname ?? prev);
-      setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
-      toast.success('Settings saved', 'Update scheduler and terminal reaper updated.');
-    } catch (err) {
-      toast.error('Could not save settings', getErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const loadSelfUpdate = useCallback(
-    async (check = false) => {
-      if (check) setSuChecking(true);
-      else setSuLoading(true);
-      setSuError(null);
-      try {
-        const res = check
-          ? await api<SelfUpdateStatus>('/api/self-update/check', { method: 'POST' })
-          : await api<SelfUpdateStatus>('/api/self-update/status');
-        setSuStatus(res);
-        if (check) {
-          if (res.error) {
-            toast.warning('Update check finished with a warning', res.error);
-          } else if (res.update_available && res.latest_version) {
-            toast.success(
-              'Update available',
-              `${formatVersion(res.current_version)} → ${formatVersion(res.latest_version)}`,
-            );
-          } else {
-            toast.success('DSD is up to date', formatVersion(res.current_version));
-          }
-        }
-        return res;
-      } catch (err) {
-        const msg = getErrorMessage(err);
-        setSuError(msg);
-        if (check) toast.error('Could not check for DSD updates', msg);
-        return null;
-      } finally {
-        setSuLoading(false);
-        setSuChecking(false);
-      }
-    },
-    [toast],
-  );
-
-  useEffect(() => {
-    void loadSelfUpdate();
-  }, [loadSelfUpdate]);
-
-  const saveAutoUpdate = async (next: boolean) => {
-    if (!isAdmin || autoUpdateSaving) return;
-    setAutoUpdateSaving(true);
-    try {
-      const res = await api<SettingsResponse>('/api/settings', {
-        method: 'PUT',
-        body: { dsd_auto_update: next },
-      });
-      setSettings(res);
-      setHostnameDraft((prev) => res.hostname ?? prev);
-      toast.success(
-        next ? 'Auto-update enabled' : 'Auto-update disabled',
-        next
-          ? 'DSD will install new releases automatically and restart.'
-          : 'New DSD releases will no longer install automatically.',
-      );
-    } catch (err) {
-      toast.error('Could not save auto-update setting', getErrorMessage(err));
-    } finally {
-      setAutoUpdateSaving(false);
-    }
-  };
-
-  const applyUpdateNow = async () => {
-    if (!suStatus || suApplying) return;
-    setSuApplying(true);
-    setSuError(null);
-    try {
-      await applySelfUpdate(suStatus.current_version, suStatus.latest_version);
-    } catch (err) {
-      setSuApplying(false);
-      const msg = getErrorMessage(err);
-      setSuError(msg);
-      toast.error('Could not start the DSD update', msg);
-    }
-  };
-
-  const saveHostname = async () => {
-    if (!isAdmin || savingHostname) return;
-    const hostname = hostnameDraft.trim();
-    setHostnameError(null);
-    if (!hostname) {
-      setHostnameError('Enter a server hostname.');
-      return;
-    }
-    if (!isValidHostname(hostname)) {
-      setHostnameError(
-        'Use letters, numbers, dashes and dots only. Each part must start and end with a letter or number (1–63 characters).',
-      );
-      return;
-    }
-    if (settings && hostname === settings.hostname) {
-      toast.info('Hostname unchanged', hostname);
-      return;
-    }
-    setSavingHostname(true);
-    try {
-      const res = await api<SettingsResponse>('/api/settings', {
-        method: 'PUT',
-        body: { hostname },
-      });
-      setSettings(res);
-      setHostnameDraft(res.hostname ?? hostname);
-      toast.success('Server hostname updated', res.hostname ?? hostname);
-      void refreshTelemetry();
-    } catch (err) {
-      const msg = getErrorMessage(err);
-      setHostnameError(msg);
-      toast.error('Could not save hostname', msg);
-    } finally {
-      setSavingHostname(false);
-    }
-  };
-
-  const rebootServer = async () => {
-    if (!isAdmin || rebooting) return;
-    const first = await confirm({
-      title: 'Reboot the server?',
-      description:
-        'The whole machine will restart. All services and containers stop and start again with the host, and DSD is unavailable until it comes back.',
-      confirmLabel: 'Continue',
-      danger: true,
-    });
-    if (!first) return;
-    const second = await confirm({
-      title: 'Confirm reboot',
-      description: 'Are you sure you want to reboot this server now?',
-      confirmLabel: 'Reboot Server',
-      danger: true,
-    });
-    if (!second) return;
-    setRebooting(true);
-    try {
-      await api('/api/system/reboot', { method: 'POST' });
-      toast.success(
-        'Reboot initiated',
-        'The server is restarting now. DSD will be back in a moment — reload the page if it does not reconnect on its own.',
-      );
-    } catch (err) {
-      setRebooting(false);
-      toast.error('Could not reboot the server', getErrorMessage(err));
-    }
-  };
-
-  const updateAvailable = Boolean(suStatus?.update_available && suStatus.latest_version);
-  const autoUpdateChecked = settings?.dsd_auto_update ?? suStatus?.auto_update ?? false;
-  const hostnameChanged = Boolean(settings && hostnameDraft.trim() !== settings.hostname);
-
-  if (loading && !settings) {
-    return (
-      <Card className="space-y-3 p-5">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-20 w-full" />
-      </Card>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-    <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-      {error && <Notice tone="rose">{error}</Notice>}
-      {!isAdmin && (
-        <Notice tone="amber">Only administrators can change system settings.</Notice>
-      )}
-
-      <Card className="p-5 space-y-4">
-        <SectionTitle
-          title="Update checks"
-          description="Control how often DSD checks OCI registries and the host package manager (dnf/apt/pacman/apk). Default is every 6 hours."
-          icon={RefreshCw}
-        />
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Check interval (hours)"
-            hint="Set to 0 to disable automatic background checks (manual only). Max 168h (7 days)."
-          >
-            <input
-              type="number"
-              min={0}
-              max={168}
-              step={1}
-              className="input mono"
-              value={intervalHours}
-              disabled={!isAdmin}
-              onChange={(e) => setIntervalHours(e.target.value)}
-            />
-          </Field>
-
-          <div className="space-y-2">
-            <p className="label">Presets</p>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { label: 'Manual', v: '0' },
-                { label: '1h', v: '1' },
-                { label: '6h', v: '6' },
-                { label: '12h', v: '12' },
-                { label: '24h', v: '24' },
-              ].map((p) => (
-                <button
-                  key={p.v}
-                  type="button"
-                  disabled={!isAdmin}
-                  onClick={() => setIntervalHours(p.v)}
-                  className={classNames(
-                    'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
-                    intervalHours === p.v
-                      ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200',
-                  )}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-black/25 px-3.5 py-2.5 text-xs text-neutral-400">
-          <span>
-            Last checked:{' '}
-            <span className="mono text-neutral-200">
-              {settings?.last_update_check_at ? `${formatRelative(settings.last_update_check_at)} (${formatDateTime(settings.last_update_check_at)})` : 'Never checked'}
-            </span>
-          </span>
-          <span>
-            Next scheduled:{' '}
-            <span className="mono text-neutral-200">
-              {settings?.next_update_check_at ? formatDateTime(settings.next_update_check_at) : 'Manual only'}
-            </span>
-          </span>
-        </div>
-      </Card>
-
-      <Card className="p-5 space-y-4">
-        <SectionTitle
-          title="Persistent web terminals"
-          description="Terminal tabs stay alive on the server when you switch tabs or reload the page. Sessions are automatically closed after this period of inactivity (default: 3 hours)."
-          icon={SquareTerminal}
-          actions={
-            <Link to="/terminal" className="text-xs text-blue-400 hover:underline">
-              {targets.length} open tab{targets.length === 1 ? '' : 's'} →
-            </Link>
-          }
-        />
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Inactivity timeout (minutes)"
-            hint="1 to 1440 minutes (24h). Default is 180 minutes (3 hours)."
-          >
-            <input
-              type="number"
-              min={1}
-              max={1440}
-              step={1}
-              className="input mono"
-              value={idleMinutes}
-              disabled={!isAdmin}
-              onChange={(e) => setIdleMinutes(e.target.value)}
-            />
-          </Field>
-
-          <div className="space-y-2">
-            <p className="label">Presets</p>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { label: '30m', v: '30' },
-                { label: '1h', v: '60' },
-                { label: '3h', v: '180' },
-                { label: '6h', v: '360' },
-                { label: '12h', v: '720' },
-              ].map((p) => (
-                <button
-                  key={p.v}
-                  type="button"
-                  disabled={!isAdmin}
-                  onClick={() => setIdleMinutes(p.v)}
-                  className={classNames(
-                    'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
-                    idleMinutes === p.v
-                      ? 'border-[#5b72f5]/50 bg-[#5b72f5]/15 text-[#f1f3f7]'
-                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200',
-                  )}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      {isAdmin && (
-        <div className="flex justify-end">
-          <Button type="submit" variant="primary" icon={Save} loading={saving}>
-            Save Settings
-          </Button>
-        </div>
-      )}
-    </form>
-
-    <Card className="p-5 space-y-4">
-      <SectionTitle
-        title="DSD Software & Auto-Update"
-        description="Check GitHub for the latest DSD release and install it without leaving the dashboard. DSD restarts itself after updating."
-        icon={Download}
-        actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={RefreshCw}
-            loading={suChecking}
-            disabled={!canOperate || suApplying}
-            title={canOperate ? undefined : 'Operator or admin role required'}
-            onClick={() => void loadSelfUpdate(true)}
-          >
-            Check for DSD update
-          </Button>
-        }
-      />
-
-      {suLoading && !suStatus ? (
-        <Skeleton className="h-16 w-full" />
-      ) : suError && !suStatus ? (
-        <Notice
-          tone="rose"
-          action={
-            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => void loadSelfUpdate()}>
-              Retry
-            </Button>
-          }
-        >
-          Could not load DSD update status: {suError}
-        </Notice>
-      ) : suStatus ? (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mono rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-xs text-neutral-200">
-              {formatVersion(suStatus.current_version)}
-            </span>
-            {suStatus.latest_version && (
-              <>
-                <span className="text-zinc-600">→</span>
-                <span className="mono rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-xs text-neutral-200">
-                  {formatVersion(suStatus.latest_version)}
-                </span>
-              </>
-            )}
-            {updateAvailable ? (
-              <Badge tone="amber" dot pulse>
-                Update available
-              </Badge>
-            ) : (
-              <Badge tone="emerald" dot>
-                Up to date
-              </Badge>
-            )}
-            {suStatus.updating && (
-              <Badge tone="cyan" dot pulse>
-                Updating…
-              </Badge>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-white/[0.06] bg-black/25 px-3.5 py-2.5 text-xs text-neutral-400">
-            {!suStatus.latest_version && (
-              <span>
-                Latest release: <span className="mono text-neutral-200">Not checked yet</span>
-              </span>
-            )}
-            <span>
-              Last checked:{' '}
-              <span className="mono text-neutral-200">
-                {suStatus.last_checked_at
-                  ? `${formatRelative(suStatus.last_checked_at)} (${formatDateTime(suStatus.last_checked_at)})`
-                  : 'Never'}
-              </span>
-            </span>
-            {suStatus.release_url && (
-              <a
-                href={suStatus.release_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-[#8b9bff] transition-colors hover:text-[#b3bfff] hover:underline"
-              >
-                <ExternalLink className="size-3" />
-                Release notes
-              </a>
-            )}
-          </div>
-
-          {suStatus.error && <Notice tone="rose">{suStatus.error}</Notice>}
-          {suError && <Notice tone="rose">{suError}</Notice>}
-
-          {suApplying || suStatus.updating ? (
-            <Notice tone="cyan" icon={RefreshCw}>
-              Downloading &amp; restarting DSD… This page reloads automatically as soon as the new version is live.
-            </Notice>
-          ) : (
-            updateAvailable && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="primary"
-                  icon={Download}
-                  disabled={!isAdmin}
-                  title={isAdmin ? undefined : 'Only administrators can apply updates'}
-                  onClick={() => void applyUpdateNow()}
-                >
-                  Update Now
-                </Button>
-                {!isAdmin && <span className="text-xs text-zinc-500">Only administrators can apply updates.</span>}
-              </div>
-            )
-          )}
-        </>
-      ) : null}
-
-      <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
-        <div>
-          <p className="text-sm font-medium text-zinc-200">Auto-update DSD</p>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            Automatically download and install new DSD releases, then restart.
-          </p>
-        </div>
-        <Toggle
-          checked={autoUpdateChecked}
-          onChange={(v) => void saveAutoUpdate(v)}
-          label="Auto-update DSD"
-          disabled={!isAdmin || autoUpdateSaving || suApplying}
-        />
-      </div>
-    </Card>
-
-    <Card className="p-5 space-y-4">
-      <SectionTitle
-        title="Server Hostname & Reboot"
-        description="Rename this host as it appears across DSD, or reboot the machine when you need a clean restart."
-        icon={Server}
-      />
-
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-        <Field
-          label="Server hostname"
-          htmlFor="settings-hostname"
-          hint="Letters, numbers, dashes and dots — e.g. homelab-server. Saved to the host and reflected in DSD right away."
-        >
-          <input
-            id="settings-hostname"
-            className="input mono"
-            value={hostnameDraft}
-            disabled={!isAdmin || savingHostname}
-            onChange={(e) => {
-              setHostnameDraft(e.target.value);
-              setHostnameError(null);
-            }}
-            placeholder="homelab-server"
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </Field>
-        <Button
-          variant="secondary"
-          icon={Save}
-          loading={savingHostname}
-          disabled={!isAdmin || !hostnameChanged || rebooting}
-          onClick={() => void saveHostname()}
-        >
-          Save Hostname
-        </Button>
-      </div>
-
-      {hostnameError && <Notice tone="rose">{hostnameError}</Notice>}
-      {!isAdmin && (
-        <p className="text-xs text-zinc-500">Only administrators can change the hostname or reboot the server.</p>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-zinc-200">Reboot Server</p>
-          <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">
-            Restart the whole machine. All services and containers stop and start again with the host.
-          </p>
-        </div>
-        <Button
-          variant="danger"
-          icon={RotateCw}
-          loading={rebooting}
-          disabled={!isAdmin || savingHostname}
-          title={isAdmin ? undefined : 'Only administrators can reboot the server'}
-          onClick={() => void rebootServer()}
-        >
-          {rebooting ? 'Rebooting…' : 'Reboot Server'}
-        </Button>
-      </div>
-    </Card>
     </div>
   );
 }

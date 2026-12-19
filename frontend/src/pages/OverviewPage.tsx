@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -6,7 +6,6 @@ import {
   ArrowRight,
   ArrowUp,
   BellRing,
-  Bookmark as BookmarkIcon,
   Boxes,
   Cpu,
   ExternalLink,
@@ -27,7 +26,6 @@ import {
   formatBytes,
   formatPct,
   formatRate,
-  formatUptime,
   pctTone,
   toPercent,
 } from '../lib/format';
@@ -35,6 +33,7 @@ import { formatUptimePct, isContainerRunning } from '../lib/container';
 import type {
   Bookmark,
   ContainerInfo,
+  HardwareSpecs,
   HistoryPoint,
   HistoryRange,
   SystemSnapshot,
@@ -42,7 +41,7 @@ import type {
 } from '../types';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useStatus } from '../contexts/StatusContext';
-import { LineChart, Meter, Sparkline } from '../components/charts';
+import { LineChart, Meter } from '../components/charts';
 import {
   Badge,
   Button,
@@ -80,12 +79,6 @@ function aggregateNetworks(snapshot: SystemSnapshot): NetAggregate {
   }
   return out;
 }
-
-const TONE_COLORS: Record<'emerald' | 'amber' | 'rose', string> = {
-  emerald: '#5b72f5',
-  amber: '#f59e0b',
-  rose: '#f87171',
-};
 
 const TONE_METER: Record<'emerald' | 'amber' | 'rose', 'emerald' | 'amber' | 'rose'> = {
   emerald: 'emerald',
@@ -166,6 +159,24 @@ export function OverviewPage() {
   useInterval(() => {
     void loadQuick();
   }, 20000);
+
+  /* ----------------------------- hardware ---------------------------- */
+  const [hardware, setHardware] = useState<HardwareSpecs | null>(null);
+  const [hardwareError, setHardwareError] = useState<string | null>(null);
+
+  const loadHardware = useCallback(async () => {
+    try {
+      const res = await api<HardwareSpecs>('/api/system/hardware');
+      setHardware(res);
+      setHardwareError(null);
+    } catch (err) {
+      setHardwareError(getErrorMessage(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHardware();
+  }, [loadHardware]);
 
   /* ---------------------------- bookmarks ---------------------------- */
   const [bookmarks, setBookmarks] = useState<Bookmark[] | null>(null);
@@ -286,11 +297,6 @@ export function OverviewPage() {
     <div className="space-y-6">
       <PageHeader
         title="Overview"
-        description={
-          snapshot
-            ? `${snapshot.hostname} · ${snapshot.os} · kernel ${snapshot.kernel} · up ${formatUptime(snapshot.uptime_secs)}`
-            : 'Live telemetry and your homelab at a glance.'
-        }
         actions={
           <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={() => void refreshAll()}>
             Refresh
@@ -300,45 +306,25 @@ export function OverviewPage() {
 
       {/* Tailscale onboarding banner */}
       {showTailscaleBanner && tailscale && (
-        <section className="card relative overflow-hidden p-5 sm:p-6">
-          <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-start gap-4">
-              <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300">
-                <TailscaleIcon className="size-6" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base font-semibold text-white">
-                    {notInstalled
-                      ? 'Reach your homelab from anywhere with Tailscale'
-                      : tailscale.backend_state === 'NeedsLogin'
-                        ? 'Tailscale is almost ready — sign in to connect'
-                        : 'Tailscale is not connected yet'}
-                  </h2>
-                  <Badge tone={notInstalled ? 'amber' : 'amber'} dot>
-                    {notInstalled ? 'Not installed' : tailscale.backend_state === 'NeedsLogin' ? 'Needs login' : 'Stopped'}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-zinc-400">
-                  {notInstalled
-                    ? 'Set up a private mesh VPN in under a minute. DSD can install Tailscale, walk you through browser sign-in, and expose this dashboard over HTTPS — no port forwarding required.'
-                    : tailscale.backend_state === 'NeedsLogin'
-                      ? 'Tailscale is installed on this server, but it is not signed in to your tailnet yet. Open the wizard, click Connect & Sign In, and approve the device in your browser.'
-                      : 'The Tailscale daemon is installed but not running or connected. Open the guided wizard to reconnect and manage your tailnet.'}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-                  <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5">1 · One-click install</span>
-                  <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5">2 · Browser sign-in</span>
-                  <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5">3 · HTTPS serve</span>
-                </div>
-              </div>
+        <section className="card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <TailscaleIcon className="size-6 shrink-0 text-neutral-300" />
+              <h2 className="text-base font-medium text-white">
+                {notInstalled
+                  ? 'Tailscale not installed'
+                  : tailscale.backend_state === 'NeedsLogin'
+                    ? 'Sign in to Tailscale'
+                    : 'Tailscale not connected'}
+              </h2>
+              <Badge tone="amber" dot>
+                {notInstalled ? 'Not installed' : tailscale.backend_state === 'NeedsLogin' ? 'Needs login' : 'Stopped'}
+              </Badge>
             </div>
-            <div className="flex shrink-0 items-center gap-3 lg:flex-col lg:items-stretch xl:flex-row">
-              <Link to="/tailscale" className={buttonClasses('primary', 'md')}>
-                {notInstalled ? 'Install Tailscale' : 'Open Tailscale Setup'}
-                <ArrowRight className="size-4" />
-              </Link>
-            </div>
+            <Link to="/tailscale" className={buttonClasses('primary', 'md')}>
+              {notInstalled ? 'Install Tailscale' : 'Open Tailscale setup'}
+              <ArrowRight className="size-4" />
+            </Link>
           </div>
         </section>
       )}
@@ -350,7 +336,7 @@ export function OverviewPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Cpu className="size-3.5 text-neutral-400" />
-              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">CPU</span>
+              <span className="text-xs font-medium tracking-normal text-neutral-400">CPU</span>
             </div>
             {snapshot && (
               <Badge tone="zinc">
@@ -361,7 +347,7 @@ export function OverviewPage() {
           <div className="mt-3 flex items-baseline gap-1">
             {snapshot ? (
               <>
-                <span className="mono text-2xl font-semibold tracking-tight text-[#f1f3f7]">{cpuPct.toFixed(1)}</span>
+                <span className="mono text-2xl font-semibold text-[#f1f3f7]">{cpuPct.toFixed(1)}</span>
                 <span className="text-sm text-neutral-500">%</span>
               </>
             ) : (
@@ -374,9 +360,6 @@ export function OverviewPage() {
           <div className="mt-2.5">
             <Meter value={cpuPct} color={TONE_METER[pctTone(cpuPct)]} />
           </div>
-          <div className="mt-auto pt-2.5">
-            <Sparkline values={cpuSeries} color={TONE_COLORS[pctTone(cpuPct)]} height={30} />
-          </div>
         </Card>
 
         {/* Memory */}
@@ -384,14 +367,14 @@ export function OverviewPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <MemoryStick className="size-3.5 text-neutral-400" />
-              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Memory</span>
+              <span className="text-xs font-medium tracking-normal text-neutral-400">Memory</span>
             </div>
             {snapshot && <Badge tone={pctTone(memPct) === 'emerald' ? 'cyan' : pctTone(memPct)}>{formatPct(memPct, 0)}</Badge>}
           </div>
           <div className="mt-3 flex items-baseline gap-1.5">
             {snapshot ? (
               <>
-                <span className="mono text-2xl font-semibold tracking-tight text-[#f1f3f7]">
+                <span className="mono text-2xl font-semibold text-[#f1f3f7]">
                   {formatBytes(snapshot.mem_used_bytes, 1)}
                 </span>
                 <span className="text-xs text-neutral-500">/ {formatBytes(snapshot.mem_total_bytes, 1)}</span>
@@ -410,9 +393,6 @@ export function OverviewPage() {
           <div className="mt-2.5">
             <Meter value={memPct} color={TONE_METER[pctTone(memPct)]} />
           </div>
-          <div className="mt-auto pt-2.5">
-            <Sparkline values={memSeries} color="#8b95a5" height={30} />
-          </div>
         </Card>
 
         {/* Storage */}
@@ -420,7 +400,7 @@ export function OverviewPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <HardDrive className="size-3.5 text-neutral-400" />
-              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Storage</span>
+              <span className="text-xs font-medium tracking-normal text-neutral-400">Storage</span>
             </div>
             {primaryDisk && <Badge tone="zinc">{primaryDisk.fs}</Badge>}
           </div>
@@ -428,7 +408,7 @@ export function OverviewPage() {
             {snapshot ? (
               primaryDisk ? (
                 <>
-                  <span className="mono text-2xl font-semibold tracking-tight text-[#f1f3f7]">
+                  <span className="mono text-2xl font-semibold text-[#f1f3f7]">
                     {primaryDiskPct.toFixed(0)}
                   </span>
                   <span className="text-sm text-neutral-500">%</span>
@@ -465,7 +445,7 @@ export function OverviewPage() {
               );
             })}
             {disks.length === 0 && snapshot && (
-              <span className="text-[11px] text-neutral-600">No filesystem data available.</span>
+              <span className="text-[11px] text-neutral-600">No filesystem data</span>
             )}
           </div>
         </Card>
@@ -475,7 +455,7 @@ export function OverviewPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Activity className="size-3.5 text-neutral-400" />
-              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Network</span>
+              <span className="text-xs font-medium tracking-normal text-neutral-400">Network</span>
             </div>
             {snapshot && (
               <Badge tone="zinc" className="max-w-[120px]">
@@ -488,17 +468,17 @@ export function OverviewPage() {
               <div className="mt-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs text-neutral-500">
-                    <ArrowDown className="size-3.5 text-blue-400" />
+                    <ArrowDown className="size-3.5 text-[#8b9bff]" />
                     RX
                   </span>
-                  <span className="mono text-base font-semibold tracking-tight text-[#f1f3f7]">{formatRate(net.rx)}</span>
+                  <span className="mono text-base font-semibold text-[#f1f3f7]">{formatRate(net.rx)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs text-neutral-500">
                     <ArrowUp className="size-3.5 text-neutral-400" />
                     TX
                   </span>
-                  <span className="mono text-base font-semibold tracking-tight text-neutral-300">{formatRate(net.tx)}</span>
+                  <span className="mono text-base font-semibold text-neutral-300">{formatRate(net.tx)}</span>
                 </div>
               </div>
               <div className="mt-auto pt-2.5">
@@ -523,12 +503,133 @@ export function OverviewPage() {
         </Card>
       </section>
 
+      {/* Hardware */}
+      <Card className="p-5">
+        <SectionTitle title="Hardware" />
+        {!hardware && !hardwareError ? (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-14 w-full" />
+            ))}
+          </div>
+        ) : hardwareError && !hardware ? (
+          <Notice tone="rose" className="mt-4">
+            Could not load hardware details: {hardwareError}
+          </Notice>
+        ) : hardware ? (
+          <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2">
+            <HardwareRow label="Processor">
+              <p className="text-sm font-medium text-zinc-100">{hardware.cpu_model || '—'}</p>
+              <p className="mt-0.5 text-xs text-zinc-500 tnum">
+                {[
+                  hardware.cpu_arch || null,
+                  `${hardware.physical_cores} core${hardware.physical_cores === 1 ? '' : 's'}`,
+                  `${hardware.logical_cores} thread${hardware.logical_cores === 1 ? '' : 's'}`,
+                  formatClock(hardware.cpu_mhz),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            </HardwareRow>
+
+            <HardwareRow label="Memory">
+              <p className="text-sm font-medium text-zinc-100 tnum">{formatBytes(hardware.memory_total_bytes)}</p>
+              <p className="mt-0.5 text-xs text-zinc-500 tnum">
+                {[
+                  hardware.memory_type || null,
+                  hardware.memory_speed_mts ? `${hardware.memory_speed_mts} MT/s` : null,
+                  hardware.swap_total_bytes > 0 ? `Swap ${formatBytes(hardware.swap_total_bytes)}` : 'No swap',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            </HardwareRow>
+
+            <HardwareRow label="System">
+              <p className="text-sm font-medium text-zinc-100">
+                {[hardware.board_vendor, hardware.board_name].filter(Boolean).join(' ') || '—'}
+              </p>
+              {hardware.bios_version && (
+                <p className="mt-0.5 text-xs text-zinc-500">BIOS {hardware.bios_version}</p>
+              )}
+            </HardwareRow>
+
+            <HardwareRow label="Operating system">
+              <p className="text-sm font-medium text-zinc-100">{hardware.os_name || '—'}</p>
+              {hardware.kernel && <p className="mt-0.5 font-mono text-xs text-zinc-500">{hardware.kernel}</p>}
+            </HardwareRow>
+
+            <HardwareRow label="Graphics">
+              {hardware.gpus?.length ? (
+                <ul className="space-y-1">
+                  {hardware.gpus.map((gpu) => (
+                    <li key={gpu} className="text-sm text-zinc-200">
+                      {gpu}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-zinc-500">None reported</p>
+              )}
+            </HardwareRow>
+
+            <HardwareRow label="Storage">
+              {hardware.disks?.length ? (
+                <ul className="space-y-1.5">
+                  {hardware.disks.map((disk) => (
+                    <li key={`${disk.name}-${disk.model ?? ''}`} className="text-sm text-zinc-200">
+                      <span className="font-medium">{disk.model || disk.name}</span>
+                      <span className="mt-0.5 block text-xs text-zinc-500 tnum">
+                        {[
+                          formatBytes(disk.size_bytes),
+                          disk.kind || null,
+                          disk.transport && disk.transport.toLowerCase() !== (disk.kind ?? '').toLowerCase()
+                            ? disk.transport.toUpperCase()
+                            : null,
+                          disk.model && disk.name ? disk.name : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-zinc-500">None reported</p>
+              )}
+            </HardwareRow>
+
+            <HardwareRow label="Network adapters">
+              {hardware.nics?.length ? (
+                <ul className="space-y-1.5">
+                  {hardware.nics.map((nic) => (
+                    <li key={nic.name} className="text-sm text-zinc-200">
+                      <span className="font-medium">{nic.name}</span>
+                      <span className="mt-0.5 block font-mono text-xs text-zinc-500 tnum">
+                        {[
+                          formatLinkSpeed(nic.speed_mbps),
+                          nic.mac || null,
+                          nic.state || null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-zinc-500">None reported</p>
+              )}
+            </HardwareRow>
+          </dl>
+        ) : null}
+      </Card>
+
       {/* Quick stats strip */}
       <section aria-label="Quick stats" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <QuickStat
           to="/containers"
           icon={Boxes}
-          tone="emerald"
           label="Running containers"
           value={containers ? String(running.length) : '—'}
           hint={containers ? `Docker ${dockerRunning} · Podman ${podmanRunning}` : 'Loading…'}
@@ -536,7 +637,6 @@ export function OverviewPage() {
         <QuickStat
           to="/updates"
           icon={RefreshCw}
-          tone={pendingUpdates > 0 ? 'amber' : 'emerald'}
           label="Pending updates"
           value={updates ? String(pendingUpdates) : '—'}
           hint={
@@ -548,12 +648,10 @@ export function OverviewPage() {
                   : 'Everything up to date'
               : 'Loading…'
           }
-          highlight={pendingUpdates > 0}
         />
         <QuickStat
           to="/alerts"
           icon={BellRing}
-          tone={activeAlerts > 0 ? 'rose' : 'emerald'}
           label="Active alerts"
           value={String(activeAlerts)}
           hint={
@@ -561,12 +659,10 @@ export function OverviewPage() {
               ? `${alerts?.events?.length ?? activeAlerts} event${(alerts?.events?.length ?? activeAlerts) === 1 ? '' : 's'} recorded`
               : 'All systems clear'
           }
-          highlight={activeAlerts > 0}
         />
         <QuickStat
           to="/tailscale"
           icon={ShieldCheck}
-          tone={tailscale?.backend_state === 'Running' ? 'cyan' : 'zinc'}
           label="Tailnet peers"
           value={tailscale?.backend_state === 'Running' ? `${onlinePeers}/${totalPeers}` : '—'}
           hint={
@@ -583,8 +679,6 @@ export function OverviewPage() {
       <Card className="p-5">
         <SectionTitle
           title="Resource history"
-          description="CPU load, memory pressure and network throughput over time"
-          icon={Activity}
           actions={
             <div className="flex items-center gap-2">
               <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
@@ -594,7 +688,7 @@ export function OverviewPage() {
                     type="button"
                     onClick={() => setRange(r)}
                     className={classNames(
-                      'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                      'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                       range === r ? 'bg-white/[0.1] text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200',
                     )}
                   >
@@ -621,7 +715,7 @@ export function OverviewPage() {
         <div className="mt-5 grid gap-6 xl:grid-cols-2">
           <div className="min-w-0 rounded-xl border border-white/[0.06] bg-black/20 p-4">
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">CPU &amp; Memory</h3>
+              <h3 className="text-xs font-medium tracking-normal text-zinc-400">CPU &amp; Memory</h3>
               <span className="font-mono text-[10px] text-zinc-600">{points.length} points</span>
             </div>
             {historyLoading && points.length === 0 ? (
@@ -640,14 +734,13 @@ export function OverviewPage() {
                 formatTick={(v) => `${v.toFixed(0)}%`}
                 formatTime={formatChartTime}
                 emptyTitle="No history collected yet"
-                emptyHint="Points are recorded continuously — live samples will begin charting shortly."
               />
             )}
           </div>
 
           <div className="min-w-0 rounded-xl border border-white/[0.06] bg-black/20 p-4">
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Network throughput</h3>
+              <h3 className="text-xs font-medium tracking-normal text-zinc-400">Network throughput</h3>
               <span className="font-mono text-[10px] text-zinc-600">RX / TX per second</span>
             </div>
             {historyLoading && points.length === 0 ? (
@@ -666,7 +759,6 @@ export function OverviewPage() {
                 formatTick={(v) => formatBytes(v, 0) + '/s'}
                 formatTime={formatChartTime}
                 emptyTitle="No network samples yet"
-                emptyHint="RX and TX throughput will chart as telemetry arrives."
               />
             )}
           </div>
@@ -678,8 +770,6 @@ export function OverviewPage() {
         <Card className="p-5">
           <SectionTitle
             title="Service launcher"
-            description="One-click access to your self-hosted services with live health checks"
-            icon={BookmarkIcon}
             actions={
               <>
                 <IconButton
@@ -703,7 +793,7 @@ export function OverviewPage() {
                   type="button"
                   onClick={() => setBookmarkCategory(cat)}
                   className={classNames(
-                    'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                    'rounded-full border px-3 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     activeCategory === cat
                       ? 'border-white/[0.15] bg-[#191a1d] text-[#f1f3f7]'
                       : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200',
@@ -725,14 +815,13 @@ export function OverviewPage() {
             {bookmarksLoading && !bookmarks ? (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 {Array.from({ length: 4 }).map((_, i) => (
-                  <Skeleton key={i} className="h-[138px] w-full rounded-xl" />
+                  <Skeleton key={i} className="h-36 w-full rounded-xl" />
                 ))}
               </div>
             ) : visibleBookmarks.length === 0 ? (
               <EmptyState
                 icon={Globe}
                 title={bookmarks && bookmarks.length > 0 ? 'No bookmarks in this category' : 'No bookmarks yet'}
-                description="Add links to Jellyfin, Home Assistant, Pi-hole, routers and anything else you self-host. DSD will probe them for uptime and latency."
                 action={
                   <Button variant="primary" size="sm" icon={Plus} onClick={openAddBookmark}>
                     Add your first bookmark
@@ -747,10 +836,7 @@ export function OverviewPage() {
                   return (
                     <div
                       key={bm.id}
-                      className={classNames(
-                        'card card-hover group relative flex flex-col p-4',
-                        isDown && 'border-rose-500/20',
-                      )}
+                      className="card card-hover group relative flex flex-col p-4"
                     >
                       <a
                         href={bm.url}
@@ -767,7 +853,7 @@ export function OverviewPage() {
                             <span className="truncate text-sm font-semibold text-zinc-100 group-hover:text-white">
                               {bm.name}
                             </span>
-                            <ExternalLink className="size-3 shrink-0 text-zinc-600 opacity-0 transition-opacity group-hover:opacity-100" />
+                            <ExternalLink className="size-3 shrink-0 text-zinc-600 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100" />
                           </div>
                           <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={bm.url}>
                             {bm.url.replace(/^https?:\/\//, '')}
@@ -777,7 +863,7 @@ export function OverviewPage() {
 
                       <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
                         <span className="flex items-center gap-1.5">
-                          <StatusDot status={isUp ? 'up' : isDown ? 'down' : 'unknown'} pulse={isUp} />
+                          <StatusDot status={isUp ? 'up' : isDown ? 'down' : 'unknown'} />
                           <span
                             className={classNames(
                               'font-medium capitalize',
@@ -813,7 +899,7 @@ export function OverviewPage() {
                             {formatUptimePct(bm.uptime_24h)} 24h
                           </span>
                         </div>
-                        <div className="relative z-10 flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
+                        <div className="relative z-10 flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-100">
                           <IconButton
                             label={`Edit ${bm.name}`}
                             icon={Pencil}
@@ -869,50 +955,52 @@ export function OverviewPage() {
 
 /* ------------------------------------------------------------------ */
 
+function formatClock(mhz: number | null | undefined): string | null {
+  if (!mhz || mhz <= 0) return null;
+  return mhz >= 1000 ? `${(mhz / 1000).toFixed(2)} GHz` : `${Math.round(mhz)} MHz`;
+}
+
+function formatLinkSpeed(mbps: number | null | undefined): string | null {
+  if (mbps === null || mbps === undefined || mbps <= 0) return null;
+  return mbps >= 1000 ? `${mbps % 1000 === 0 ? mbps / 1000 : (mbps / 1000).toFixed(1)} Gbps` : `${mbps} Mbps`;
+}
+
+function HardwareRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-zinc-500">{label}</dt>
+      <dd className="mt-1 min-w-0">{children}</dd>
+    </div>
+  );
+}
+
 function QuickStat({
   to,
   icon: Icon,
-  tone,
   label,
   value,
   hint,
-  highlight = false,
 }: {
   to: string;
   icon: typeof Boxes;
-  tone: 'emerald' | 'amber' | 'rose' | 'cyan' | 'zinc';
   label: string;
   value: string;
   hint: string;
-  highlight?: boolean;
 }) {
-  const toneBox = {
-    emerald: 'border-white/[0.08] bg-white/[0.03] text-neutral-300',
-    amber: 'border-amber-500/20 bg-amber-500/10 text-amber-400',
-    rose: 'border-red-500/20 bg-red-500/10 text-red-400',
-    cyan: 'border-white/[0.08] bg-white/[0.03] text-blue-400',
-    zinc: 'border-white/[0.08] bg-white/[0.03] text-neutral-400',
-  }[tone];
   return (
     <Link
       to={to}
-      className={classNames(
-        'card card-hover group flex items-center gap-3 px-3.5 py-3',
-        highlight && tone === 'rose' && 'border-red-500/25',
-        highlight && tone === 'amber' && 'border-amber-500/25',
-      )}
+      className="card card-hover group flex items-center gap-3 px-4 py-3"
     >
-      <div className={classNames('flex size-8 shrink-0 items-center justify-center rounded-lg border', toneBox)}>
-        <Icon className="size-4" />
-      </div>
+      <Icon className="size-4 shrink-0 text-neutral-400" />
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-medium text-neutral-400">{label}</p>
+        <p className="text-xs font-medium text-neutral-400">{label}</p>
         <div className="mt-0.5 flex items-baseline gap-2">
-          <span className="mono text-lg font-semibold leading-none text-[#f1f3f7] tnum">{value}</span>
+          <span className="mono text-lg font-medium leading-none text-[#f1f3f7] tnum">{value}</span>
           <span className="truncate text-[11px] text-neutral-500">{hint}</span>
         </div>
       </div>
-      <ArrowRight className="size-3.5 shrink-0 text-neutral-600 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-300" />
+      <ArrowRight className="size-3.5 shrink-0 text-neutral-600 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-neutral-300" />
     </Link>
   );
 }

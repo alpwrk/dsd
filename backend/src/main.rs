@@ -143,6 +143,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/self-update/skip", post(handlers::self_update_skip))
         .route("/api/self-update/apply", post(handlers::self_update_apply))
         .route("/api/system/reboot", post(handlers::system_reboot))
+        .route("/api/system/hardware", get(handlers::system_hardware))
         // Stacks
         .route("/api/stacks", get(handlers::stacks).post(handlers::create_stack))
         .route("/api/stacks/{name}", put(handlers::update_stack).delete(handlers::delete_stack))
@@ -155,6 +156,8 @@ fn build_router(state: AppState) -> Router {
         .route("/api/updates", get(handlers::updates))
         .route("/api/updates/check", post(handlers::updates_check))
         .route("/api/updates/apply", post(handlers::updates_apply))
+        .route("/api/updates/host/status", get(handlers::host_upgrade_status))
+        .route("/api/updates/host/apply", post(handlers::host_upgrade_apply))
         // Tailscale
         .route("/api/tailscale/status", get(handlers::tailscale_status))
         .route("/api/tailscale/install", post(handlers::tailscale_install))
@@ -441,6 +444,180 @@ mod tests {
         for uri in ["/api/system/shutdown", "/api/system/poweroff", "/api/system/halt"] {
             let (status, _h, _v) = call(&app, "POST", uri, Some(&admin_cookie), None).await;
             assert_eq!(status, HttpStatus::NOT_FOUND, "{uri} must not exist");
+        }
+    }
+
+    async fn setup_users(app: &axum::Router) -> (String, String, String) {
+        let (status, h, _v) = call(app, "POST", "/api/auth/setup", None,
+            Some(serde_json::json!({ "username": "admin", "password": "secret123" }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        let admin_cookie = cookie_of(&h);
+        for (name, role) in [("viewer1", "viewer"), ("operator1", "operator")] {
+            let (status, _h, _v) = call(app, "POST", "/api/users/dsd", Some(&admin_cookie),
+                Some(serde_json::json!({ "username": name, "password": "secret123", "role": role }))).await;
+            assert_eq!(status, HttpStatus::CREATED);
+        }
+        let login = |app: &axum::Router, name: &'static str| {
+            let app = app.clone();
+            async move {
+                let (status, h, _v) = call(&app, "POST", "/api/auth/login", None,
+                    Some(serde_json::json!({ "username": name, "password": "secret123" }))).await;
+                assert_eq!(status, HttpStatus::OK);
+                cookie_of(&h)
+            }
+        };
+        (admin_cookie, login(app, "viewer1").await, login(app, "operator1").await)
+    }
+
+    #[tokio::test]
+    async fn host_upgrade_status_route_shape() {
+        let (app, _state) = fresh_app();
+        let (status, _h, v) = call(&app, "GET", "/api/updates/host/status", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["running"], false);
+        assert!(v["manager"].is_null());
+        assert!(v["started_at"].is_null());
+        assert!(v["finished_at"].is_null());
+        assert!(v["success"].is_null());
+        assert!(v["exit_code"].is_null());
+        assert_eq!(v["output"], "");
+        assert!(v["error"].is_null());
+    }
+
+    #[tokio::test]
+    async fn host_upgrade_apply_auth_password_and_conflict() {
+        let (app, state) = fresh_app();
+        state.set_test_sudo_password(Some("test-secret".into()));
+        let (admin_cookie, viewer_cookie, operator_cookie) = setup_users(&app).await;
+        // Viewer / operator are forbidden even with a valid password.
+        for cookie in [&viewer_cookie, &operator_cookie] {
+            let (status, _h, _v) = call(&app, "POST", "/api/updates/host/apply", Some(cookie),
+                Some(serde_json::json!({ "sudo_password": "test-secret" }))).await;
+            assert_eq!(status, HttpStatus::FORBIDDEN);
+        }
+        // Empty password -> 400, wrong password -> 401.
+        let (status, _h, v) = call(&app, "POST", "/api/updates/host/apply", Some(&admin_cookie),
+            Some(serde_json::json!({ "sudo_password": "" }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+        assert!(v["error"].as_str().unwrap().contains("sudo password is required"));
+        let (status, _h, v) = call(&app, "POST", "/api/updates/host/apply", Some(&admin_cookie),
+            Some(serde_json::json!({ "sudo_password": "wrong-password" }))).await;
+        assert_eq!(status, HttpStatus::UNAUTHORIZED);
+        assert_eq!(v["error"], "Invalid sudo password");
+        // Already running -> 409 (with a valid password).
+        state.host_updating.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (status, _h, v) = call(&app, "POST", "/api/updates/host/apply", Some(&admin_cookie),
+            Some(serde_json::json!({ "sudo_password": "test-secret" }))).await;
+        assert_eq!(status, HttpStatus::CONFLICT);
+        assert!(v["error"].as_str().unwrap().contains("already in progress"));
+        state.host_updating.store(false, std::sync::atomic::Ordering::SeqCst);
+        // Valid password verifies the auth path cleanly: 200 when a package
+        // manager is detected (background task is stubbed under the test
+        // hook, so no real OS upgrade runs), otherwise 400 for no manager.
+        let (status, _h, v) = call(&app, "POST", "/api/updates/host/apply", Some(&admin_cookie),
+            Some(serde_json::json!({ "sudo_password": "test-secret" }))).await;
+        assert_ne!(status, HttpStatus::UNAUTHORIZED);
+        if crate::collectors::updates::detect_package_manager().is_some() {
+            assert_eq!(status, HttpStatus::OK, "expected 200 on a host with a package manager: {v}");
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["started"], true);
+            assert!(v["manager"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+            assert_eq!(v["status"]["running"], true);
+            assert_eq!(v["status"]["manager"], v["manager"]);
+        } else {
+            // No supported manager on this host: auth passed, then 400.
+            assert_eq!(status, HttpStatus::BAD_REQUEST, "{v}");
+        }
+        // Password must not appear in the audit log.
+        let audit = state.db.audit_log(50);
+        assert!(audit.iter().all(|a| !a.username.contains("test-secret") && !a.action.contains("test-secret") && !a.target.contains("test-secret")));
+    }
+
+    #[tokio::test]
+    async fn settings_host_auto_update_requires_sudo() {
+        let (app, state) = fresh_app();
+        state.set_test_sudo_password(Some("test-secret".into()));
+        let (status, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["host_auto_update"], false);
+        // Missing password -> 400, setting unchanged.
+        let (status, _h, _v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "host_auto_update": true }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+        let (_s, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(v["host_auto_update"], false);
+        // Empty password -> 400, unchanged.
+        let (status, _h, _v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "host_auto_update": true, "sudo_password": "" }))).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+        let (_s, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(v["host_auto_update"], false);
+        // Wrong password -> 401, unchanged.
+        let (status, _h, _v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "host_auto_update": true, "sudo_password": "nope" }))).await;
+        assert_eq!(status, HttpStatus::UNAUTHORIZED);
+        let (_s, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(v["host_auto_update"], false);
+        // Updating other settings without touching host_auto_update needs no password.
+        let (status, _h, v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "update_check_interval_hours": 12 }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["host_auto_update"], false);
+        assert_eq!(v["update_check_interval_hours"], 12);
+        // Valid password persists true, then false.
+        let (status, _h, v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "host_auto_update": true, "sudo_password": "test-secret" }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["host_auto_update"], true);
+        let (_s, _h, v) = call(&app, "GET", "/api/settings", None, None).await;
+        assert_eq!(v["host_auto_update"], true);
+        assert_eq!(state.db.setting_get("host_auto_update").as_deref(), Some("1"));
+        let (status, _h, v) = call(&app, "PUT", "/api/settings", None,
+            Some(serde_json::json!({ "host_auto_update": false, "sudo_password": "test-secret" }))).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["host_auto_update"], false);
+        assert_eq!(state.db.setting_get("host_auto_update").as_deref(), Some("0"));
+        // Audited, and the password was never stored or audited.
+        let audit = state.db.audit_log(50);
+        assert!(audit.iter().any(|a| a.action == "host-auto-update" && a.target == "enabled"), "missing enabled audit: {audit:?}");
+        assert!(audit.iter().any(|a| a.action == "host-auto-update" && a.target == "disabled"));
+        assert!(audit.iter().all(|a| !a.username.contains("test-secret") && !a.action.contains("test-secret") && !a.target.contains("test-secret")));
+        assert_eq!(state.db.setting_get("sudo_password"), None);
+    }
+
+    #[tokio::test]
+    async fn hardware_route_returns_valid_json() {
+        let (app, _state) = fresh_app();
+        let (status, _h, v) = call(&app, "GET", "/api/system/hardware", None, None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert!(v["cpu_model"].as_str().map(|s| !s.is_empty()).unwrap_or(false), "cpu_model: {v}");
+        assert!(v["cpu_arch"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+        assert!(v["physical_cores"].is_number());
+        assert!(v["logical_cores"].is_number());
+        assert!(v["cpu_mhz"].is_number());
+        assert!(v["memory_total_bytes"].is_number());
+        assert!(v["swap_total_bytes"].is_number());
+        assert!(v["memory_type"].is_null() || v["memory_type"].is_string());
+        assert!(v["memory_speed_mts"].is_null() || v["memory_speed_mts"].is_number());
+        assert!(v["board_vendor"].is_null() || v["board_vendor"].is_string());
+        assert!(v["board_name"].is_null() || v["board_name"].is_string());
+        assert!(v["bios_version"].is_null() || v["bios_version"].is_string());
+        assert!(v["gpus"].is_array());
+        assert!(v["disks"].is_array());
+        assert!(v["nics"].is_array());
+        assert!(v["os_name"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+        assert!(v["kernel"].is_string());
+        if let Some(disks) = v["disks"].as_array() {
+            for d in disks {
+                assert!(d["name"].is_string() && d["model"].is_string());
+                assert!(d["size_bytes"].is_number() && d["kind"].is_string() && d["transport"].is_string());
+            }
+        }
+        if let Some(nics) = v["nics"].as_array() {
+            for n in nics {
+                assert!(n["name"].is_string() && n["mac"].is_string() && n["state"].is_string());
+                assert!(n["speed_mbps"].is_null() || n["speed_mbps"].is_number());
+            }
         }
     }
 }

@@ -226,7 +226,61 @@ export interface SettingsResponse {
   last_update_check_at: string | null;
   next_update_check_at: string | null;
   dsd_auto_update: boolean;
+  host_auto_update: boolean;
   hostname: string;
+}
+
+export interface HostUpdateStatus {
+  running: boolean;
+  manager: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  success: boolean | null;
+  exit_code: number | null;
+  output: string;
+  error: string | null;
+}
+
+export interface HostUpdateApplyResponse {
+  ok: boolean;
+  started: boolean;
+  manager: string | null;
+  status: HostUpdateStatus;
+}
+
+export interface HardwareDisk {
+  name: string;
+  model: string | null;
+  size_bytes: number;
+  kind: string | null;
+  transport: string | null;
+}
+
+export interface HardwareNic {
+  name: string;
+  mac: string | null;
+  speed_mbps: number | null;
+  state: string | null;
+}
+
+export interface HardwareSpecs {
+  cpu_model: string;
+  cpu_arch: string;
+  physical_cores: number;
+  logical_cores: number;
+  cpu_mhz: number | null;
+  memory_total_bytes: number;
+  swap_total_bytes: number;
+  memory_type: string | null;
+  memory_speed_mts: number | null;
+  board_vendor: string | null;
+  board_name: string | null;
+  bios_version: string | null;
+  gpus: string[];
+  disks: HardwareDisk[];
+  nics: HardwareNic[];
+  os_name: string;
+  kernel: string;
 }
 
 export interface SelfUpdateStatus {

@@ -70,7 +70,7 @@ export function TailscalePage() {
   useEffect(() => {
     const prev = prevStateRef.current;
     if (prev !== null && prev !== 'Running' && state === 'Running') {
-      toast.success('Tailscale connected', tailscale?.self_node?.dns_name || 'This server joined your tailnet.');
+      toast.success('Tailscale connected', tailscale?.self_node?.dns_name || undefined);
     }
     prevStateRef.current = state;
   }, [state, tailscale?.self_node?.dns_name, toast]);
@@ -144,13 +144,13 @@ export function TailscalePage() {
         if (obj && obj.done === true) {
           installDoneRef.current = true;
           const success = Boolean(obj.success);
-          appendInstallLines([success ? '✓ Installation complete.' : '✗ Installation failed.']);
+          appendInstallLines([success ? 'Installation complete' : 'Installation failed']);
           setInstallStatus(success ? 'done-success' : 'done-failure');
           if (success) {
-            toast.success('Tailscale installed', 'Detecting the daemon and preparing sign-in…');
+            toast.success('Tailscale installed');
             void refreshTailscale(true);
           } else {
-            toast.error('Tailscale installation failed', 'Review the installer output for details.');
+            toast.error('Tailscale installation failed', 'See installer output');
           }
           return;
         }
@@ -166,7 +166,7 @@ export function TailscalePage() {
       },
       onClose: () => {
         if (!installDoneRef.current && installStatusRef.current === 'installing') {
-          appendInstallLines(['✗ Installer stream closed before completion.']);
+          appendInstallLines(['Installer stream closed before completion']);
           setInstallStatus('done-failure');
         }
       },
@@ -203,9 +203,9 @@ export function TailscalePage() {
       setLoginResult(res);
       setAuthKey('');
       if (res.backend_state === 'Running') {
-        toast.success('Connected to Tailscale', res.message || 'This node joined your tailnet.');
+        toast.success('Connected to Tailscale', res.message || undefined);
       } else if (res.auth_url) {
-        toast.info('Sign-in link ready', 'Open the Tailscale login link to approve this server.');
+        toast.info('Sign-in link ready');
       } else {
         toast.info('Tailscale login started', res.message || 'Waiting for approval…');
       }
@@ -230,7 +230,7 @@ export function TailscalePage() {
   const applyServe = async (enable: boolean) => {
     const portNum = Number(servePort);
     if (enable && (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)) {
-      setServeError('Port must be a whole number between 1 and 65535.');
+      setServeError('Port must be a whole number between 1 and 65535');
       return;
     }
     setServeBusy(true);
@@ -241,9 +241,9 @@ export function TailscalePage() {
         body: { enable, port: Number.isInteger(portNum) ? portNum : 8440 },
       });
       if (enable) {
-        toast.success('Tailscale HTTPS enabled', res.serve_url ?? 'DSD is now served privately on your tailnet.');
+        toast.success('Tailscale HTTPS enabled', res.serve_url ?? undefined);
       } else {
-        toast.success('Tailscale HTTPS disabled', 'tailscale serve has been reset.');
+        toast.success('Tailscale HTTPS disabled');
       }
       await refreshTailscale(true);
     } catch (err) {
@@ -290,12 +290,12 @@ export function TailscalePage() {
           <Terminal className="size-4 text-zinc-500" />
           <span className="text-xs font-semibold text-zinc-200">Installer output</span>
           {installStatus === 'starting' && (
-            <Badge tone="amber" dot pulse>
+            <Badge tone="amber" dot>
               Starting…
             </Badge>
           )}
           {installStatus === 'installing' && (
-            <Badge tone="cyan" dot pulse>
+            <Badge tone="cyan" dot>
               Installing… {jobSocketStatus === 'open' ? '' : '(connecting)'}
             </Badge>
           )}
@@ -363,8 +363,6 @@ export function TailscalePage() {
     <div className="space-y-5">
       <PageHeader
         title="Tailscale Tunnel"
-        description="Connect this server to your private mesh VPN, sign in with your browser, and expose DSD over HTTPS — no port forwarding."
-        icon={TailscaleIcon}
         actions={
           <>
             {tailscale && (
@@ -377,7 +375,6 @@ export function TailscalePage() {
                       : 'amber'
                 }
                 dot
-                pulse={connected || state === 'NeedsLogin'}
               >
                 {connected
                   ? 'Connected'
@@ -409,7 +406,6 @@ export function TailscalePage() {
         <EmptyState
           icon={TailscaleIcon}
           title="Tailscale status unavailable"
-          description="DSD could not query the Tailscale daemon on this host."
           action={
             <Button variant="secondary" icon={RefreshCw} onClick={() => void refreshTailscale()}>
               Try again
@@ -434,54 +430,24 @@ export function TailscalePage() {
           {!installed && (
             <>
               <Card className="relative overflow-hidden p-6">
-                <div className="pointer-events-none absolute -right-20 -top-20 size-64 rounded-full bg-cyan-500/10 blur-3xl" />
                 <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
                   <div>
                     <div className="flex items-start gap-4">
-                      <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300">
-                        <Download className="size-6" />
-                      </div>
+                      <Download className="size-6 shrink-0 text-neutral-300" />
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-lg font-semibold text-white">Step 1 · Install Tailscale</h2>
+                          <h2 className="text-lg font-medium text-white">Step 1 · Install Tailscale</h2>
                           <Badge tone="amber" dot>
                             Not installed
                           </Badge>
                         </div>
-                        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-400">
-                          Tailscale creates a private WireGuard mesh network between your devices. Every device gets a
-                          stable <span className="font-mono text-zinc-300">100.x.y.z</span> address and a MagicDNS name.
-                          DSD can install it for you using the official Tailscale installer script — no manual setup
-                          needed.
-                        </p>
                       </div>
                     </div>
 
-                    <div className="mt-5 grid gap-3 sm:grid-cols-3">
-                      <MiniInfo
-                        icon={Terminal}
-                        title="Official installer"
-                        text="Runs curl -fsSL https://tailscale.com/install.sh | sh and streams output live."
-                      />
-                      <MiniInfo
-                        icon={KeyRound}
-                        title="Browser sign-in"
-                        text="Approve this server in one click with a secure login.tailscale.com link."
-                      />
-                      <MiniInfo
-                        icon={ShieldCheck}
-                        title="Private HTTPS"
-                        text="Expose DSD to your tailnet with tailscale serve in a single toggle."
-                      />
-                    </div>
                   </div>
 
                   <div className="flex flex-col justify-center gap-3 rounded-2xl border border-white/[0.07] bg-black/25 p-5">
-                    <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">Ready to install?</p>
-                    <p className="text-xs leading-relaxed text-zinc-400">
-                      DSD needs root privileges to install system packages on the host. The installation typically takes
-                      under a minute.
-                    </p>
+                    <p className="text-xs font-medium text-zinc-500">Ready to install?</p>
                     <Button
                       variant="primary"
                       icon={Download}
@@ -491,7 +457,7 @@ export function TailscalePage() {
                       onClick={() => void startInstall()}
                       className="mt-1 w-full"
                     >
-                      {installing ? 'Installing Tailscale…' : installStatus === 'done-failure' ? 'Retry Installation' : 'Install Tailscale'}
+                      {installing ? 'Installing Tailscale…' : installStatus === 'done-failure' ? 'Retry install' : 'Install Tailscale'}
                     </Button>
                     {installError && <Notice tone="rose">{installError}</Notice>}
                   </div>
@@ -507,21 +473,14 @@ export function TailscalePage() {
               <div className="grid gap-4 lg:grid-cols-2">
                 <Card className="p-5">
                   <div className="flex items-start gap-3.5">
-                    <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-amber-500/25 bg-amber-500/10 text-amber-300">
-                      <KeyRound className="size-5" />
-                    </div>
+                    <KeyRound className="size-5 shrink-0 text-neutral-300" />
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-base font-semibold text-white">Step 2 · Connect this server</h2>
-                        <Badge tone="amber" dot pulse>
+                        <h2 className="text-base font-medium text-white">Step 2 · Connect this server</h2>
+                        <Badge tone="amber" dot>
                           {state === 'NeedsLogin' ? 'Needs login' : 'Stopped'}
                         </Badge>
                       </div>
-                      <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">
-                        {state === 'NeedsLogin'
-                          ? 'Tailscale is installed and waiting for approval. Start the login flow and approve this machine in your browser — or provide a pre-authorized auth key to skip the browser.'
-                          : 'Tailscale is installed but the connection is stopped. Click Connect & Sign In to bring tailscaled up and join your tailnet.'}
-                      </p>
                     </div>
                   </div>
 
@@ -529,7 +488,7 @@ export function TailscalePage() {
                     <Field
                       label="Auth key (optional)"
                       htmlFor="ts-auth-key"
-                      hint="Leave blank for interactive browser login. An auth key joins automatically without opening a browser."
+                      hint="Blank = browser login"
                     >
                       <div className="relative">
                         <input
@@ -556,7 +515,7 @@ export function TailscalePage() {
                     <Field
                       label="Hostname (optional)"
                       htmlFor="ts-hostname"
-                      hint={`How this node appears in your tailnet. Defaults to the machine hostname${snapshot?.hostname ? ` (${snapshot.hostname})` : ''}.`}
+                      hint="Defaults to machine hostname"
                     >
                       <input
                         id="ts-hostname"
@@ -571,9 +530,6 @@ export function TailscalePage() {
                     <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
                       <div>
                         <p className="text-sm font-medium text-zinc-200">Accept subnet routes</p>
-                        <p className="mt-0.5 text-xs text-zinc-500">
-                          Advertise/accept routes from other tailnet nodes (<span className="font-mono">--accept-routes</span>).
-                        </p>
                       </div>
                       <Toggle checked={acceptRoutes} onChange={setAcceptRoutes} label="Accept routes" disabled={loginBusy} />
                     </div>
@@ -597,22 +553,16 @@ export function TailscalePage() {
                 {/* Login link / approval card */}
                 <Card className="flex flex-col p-5">
                   <div className="flex items-start gap-3.5">
-                    <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300">
-                      <Globe className="size-5" />
-                    </div>
+                    <Globe className="size-5 shrink-0 text-neutral-300" />
                     <div>
-                      <h2 className="text-base font-semibold text-white">Browser approval</h2>
-                      <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">
-                        When browser login is required, Tailscale gives DSD a secure link. Open it, approve this device,
-                        and this page unlocks automatically.
-                      </p>
+                      <h2 className="text-base font-medium text-white">Browser approval</h2>
                     </div>
                   </div>
 
                   <div className="mt-5 flex flex-1 flex-col justify-center">
                     {authUrl ? (
-                      <div className="rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.06] p-4">
-                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                        <div className="flex items-center gap-2 text-xs font-medium text-zinc-300">
                           <ExternalLink className="size-3.5" />
                           Sign-in link ready
                         </div>
@@ -643,15 +593,8 @@ export function TailscalePage() {
                       </div>
                     ) : (
                       <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-8 text-center">
-                        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-500">
-                          <Link2 className="size-5" />
-                        </div>
+                        <Link2 className="mx-auto mb-3 size-5 text-neutral-500" />
                         <p className="text-sm font-medium text-zinc-300">No sign-in link yet</p>
-                        <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-zinc-500">
-                          Click <span className="text-zinc-300">Connect &amp; Sign In</span> on the left. If interactive
-                          login is needed, a clickable <span className="font-mono">login.tailscale.com</span> link will
-                          appear here.
-                        </p>
                       </div>
                     )}
 
@@ -663,7 +606,7 @@ export function TailscalePage() {
 
                     {installStatus === 'done-success' && !installed && (
                       <Notice tone="emerald" icon={Check} className="mt-3">
-                        Tailscale was installed successfully — waiting for the daemon to come online.
+                        Waiting for the Tailscale daemon
                       </Notice>
                     )}
                   </div>
@@ -679,21 +622,18 @@ export function TailscalePage() {
               <div className="grid gap-4 lg:grid-cols-2">
                 {/* Local node */}
                 <Card className="relative overflow-hidden p-5">
-                  <div className="pointer-events-none absolute -right-20 -top-20 size-56 rounded-full bg-emerald-500/10 blur-3xl" />
                   <div className="relative">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
-                          <TailscaleIcon className="size-5" />
-                        </div>
+                        <TailscaleIcon className="size-5 shrink-0 text-neutral-300" />
                         <div>
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">This node</p>
-                          <h2 className="text-lg font-semibold text-white">
+                          <p className="text-xs font-medium tracking-normal text-zinc-500">This node</p>
+                          <h2 className="text-lg font-medium text-white">
                             {tailscale.self_node?.hostname || snapshot?.hostname || 'homelab'}
                           </h2>
                         </div>
                       </div>
-                      <Badge tone="emerald" dot pulse>
+                      <Badge tone="emerald" dot>
                         Connected
                       </Badge>
                     </div>
@@ -701,9 +641,9 @@ export function TailscalePage() {
                     {tailscale.self_node ? (
                       <div className="mt-5 space-y-3">
                         <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-                          <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">MagicDNS name</p>
+                          <p className="text-xs font-medium tracking-normal text-zinc-600">MagicDNS name</p>
                           <div className="mt-1 flex items-center justify-between gap-2">
-                            <span className="truncate font-mono text-sm text-emerald-200" title={tailscale.self_node.dns_name}>
+                            <span className="truncate font-mono text-sm text-zinc-100" title={tailscale.self_node.dns_name}>
                               {tailscale.self_node.dns_name || '—'}
                             </span>
                             {tailscale.self_node.dns_name && (
@@ -713,7 +653,7 @@ export function TailscalePage() {
                         </div>
 
                         <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-3">
-                          <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                          <p className="text-xs font-medium tracking-normal text-zinc-600">
                             Tailscale IP{tailscale.self_node.ips.length === 1 ? '' : 's'}
                           </p>
                           <div className="mt-1.5 space-y-1.5">
@@ -722,7 +662,7 @@ export function TailscalePage() {
                             ) : (
                               tailscale.self_node.ips.map((ip) => (
                                 <div key={ip} className="flex items-center justify-between gap-2">
-                                  <span className="font-mono text-sm text-cyan-200">{ip}</span>
+                                  <span className="font-mono text-sm text-zinc-200">{ip}</span>
                                   <CopyButton text={ip} size="xs" variant="ghost" />
                                 </div>
                               ))
@@ -739,7 +679,7 @@ export function TailscalePage() {
                         </div>
                       </div>
                     ) : (
-                      <p className="mt-5 text-sm text-zinc-500">Node details are still loading — refresh in a moment.</p>
+                      <p className="mt-5 text-sm text-zinc-500">Loading node details</p>
                     )}
                   </div>
                 </Card>
@@ -748,16 +688,9 @@ export function TailscalePage() {
                 <Card className="flex flex-col p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3.5">
-                      <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300">
-                        <ShieldCheck className="size-5" />
-                      </div>
+                      <ShieldCheck className="size-5 shrink-0 text-neutral-300" />
                       <div>
-                        <h2 className="text-base font-semibold text-white">Expose DSD via Tailscale HTTPS</h2>
-                        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-                          Runs <span className="font-mono text-zinc-300">tailscale serve --bg &lt;port&gt;</span> so this
-                          dashboard is reachable at its MagicDNS name with a trusted HTTPS certificate — only for devices
-                          in your tailnet.
-                        </p>
+                        <h2 className="text-base font-medium text-white">HTTPS serve</h2>
                       </div>
                     </div>
                     <Toggle
@@ -808,14 +741,14 @@ export function TailscalePage() {
                     {serveError && <Notice tone="rose">{serveError}</Notice>}
 
                     {tailscale.serve_enabled ? (
-                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3.5">
-                        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                      <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
                           <Check className="size-3.5" />
                           HTTPS serve is active
                         </div>
                         {tailscale.serve_url ? (
                           <>
-                            <p className="mt-2 break-all font-mono text-sm text-emerald-200">{tailscale.serve_url}</p>
+                            <p className="mt-2 break-all font-mono text-sm text-zinc-100">{tailscale.serve_url}</p>
                             <div className="mt-2.5 flex flex-wrap items-center gap-2">
                               <a
                                 href={tailscale.serve_url}
@@ -830,19 +763,16 @@ export function TailscalePage() {
                             </div>
                           </>
                         ) : (
-                          <p className="mt-1.5 text-xs text-zinc-400">
-                            Serve is enabled. The public URL will appear once MagicDNS is ready.
-                          </p>
+                          <p className="mt-1.5 text-xs text-zinc-400">Waiting for the MagicDNS URL</p>
                         )}
                       </div>
                     ) : (
-                      <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-4 text-xs leading-relaxed text-zinc-500">
-                        HTTPS serve is off. Flip the toggle above to publish DSD at{' '}
+                      <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.015] px-4 py-4 text-xs text-zinc-500">
+                        Off — publishes DSD at{' '}
                         <span className="font-mono text-zinc-400">
                           https://{tailscale.self_node?.dns_name || 'this-node.tailnet.ts.net'}
-                        </span>
-                        . Make sure DSD is listening on port{' '}
-                        <span className="font-mono text-zinc-300">{servePort || '8440'}</span>.
+                        </span>{' '}
+                        on port <span className="font-mono text-zinc-300">{servePort || '8440'}</span>
                       </div>
                     )}
                   </div>
@@ -855,21 +785,17 @@ export function TailscalePage() {
                   <div>
                     <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
                       Tailnet peers
-                      <Badge tone={onlinePeers > 0 ? 'emerald' : 'zinc'} dot pulse={onlinePeers > 0}>
+                      <Badge tone={onlinePeers > 0 ? 'emerald' : 'zinc'} dot>
                         {onlinePeers} online
                       </Badge>
                       <Badge tone="zinc">{peers.length} total</Badge>
                     </h2>
-                    <p className="mt-1 text-sm text-zinc-500">
-                      Devices sharing your tailnet. Direct connections are peer-to-peer; DERP-relayed traffic goes through
-                      Tailscale relays.
-                    </p>
                   </div>
                   <div className="relative w-full sm:w-64">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
                     <input
                       className="input h-9 pl-8 text-xs"
-                      placeholder="Filter peers…"
+                      placeholder="Filter"
                       value={peerQuery}
                       onChange={(e) => setPeerQuery(e.target.value)}
                       aria-label="Filter tailnet peers"
@@ -882,7 +808,6 @@ export function TailscalePage() {
                     className="mt-4"
                     icon={TailscaleIcon}
                     title="No other devices in your tailnet yet"
-                    description="Install Tailscale on your laptop, phone or other servers and sign in with the same account — they will show up here automatically."
                   />
                 ) : filteredPeers.length === 0 ? (
                   <p className="mt-4 rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-zinc-500">
@@ -894,7 +819,7 @@ export function TailscalePage() {
                     <div className="mt-4 hidden overflow-x-auto rounded-xl border border-white/[0.07] md:block">
                       <table className="w-full min-w-[820px] text-left text-sm">
                         <thead>
-                          <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                          <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                             <th className="px-4 py-2.5 font-semibold">Device</th>
                             <th className="px-3 py-2.5 font-semibold">OS</th>
                             <th className="px-3 py-2.5 font-semibold">Tailscale IPs</th>
@@ -957,11 +882,11 @@ function StepChip({ n, label, done, active }: { n: number; label: string; done: 
   return (
     <div
       className={classNames(
-        'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+        'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
         done
-          ? 'border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-200'
+          ? 'border-white/15 bg-white/[0.06] text-zinc-100'
           : active
-            ? 'border-cyan-500/35 bg-cyan-500/[0.1] text-cyan-200'
+            ? 'border-[#5b72f5]/35 bg-[#5b72f5]/10 text-[#c3ccff]'
             : 'border-white/10 bg-white/[0.02] text-zinc-500',
       )}
     >
@@ -969,9 +894,9 @@ function StepChip({ n, label, done, active }: { n: number; label: string; done: 
         className={classNames(
           'flex size-5 items-center justify-center rounded-full text-[10px] font-semibold',
           done
-            ? 'bg-emerald-500/25 text-emerald-200'
+            ? 'bg-white/[0.12] text-zinc-100'
             : active
-              ? 'bg-cyan-500/25 text-cyan-100'
+              ? 'bg-[#5b72f5]/25 text-[#dbe2ff]'
               : 'bg-white/[0.06] text-zinc-500',
         )}
       >
@@ -983,30 +908,13 @@ function StepChip({ n, label, done, active }: { n: number; label: string; done: 
 }
 
 function StepConnector({ done }: { done: boolean }) {
-  return <div className={classNames('hidden h-px w-6 sm:block', done ? 'bg-emerald-500/40' : 'bg-white/10')} />;
+  return <div className={classNames('hidden h-px w-6 sm:block', done ? 'bg-white/25' : 'bg-white/10')} />;
 }
 
-function MiniInfo({
-  icon: Icon,
-  title,
-  text,
-}: {
-  icon: typeof Terminal;
-  title: string;
-  text: string;
-}) {
-  return (
-    <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
-      <Icon className="size-4 text-cyan-300" />
-      <p className="mt-2 text-xs font-semibold text-zinc-200">{title}</p>
-      <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">{text}</p>
-    </div>
-  );
-}
 
 function PeerStatus({ peer }: { peer: TailscalePeer }) {
   return peer.online ? (
-    <Badge tone="emerald" dot pulse>
+    <Badge tone="emerald" dot>
       Online
     </Badge>
   ) : (
@@ -1043,7 +951,7 @@ function ConnectionBadge({ peer }: { peer: TailscalePeer }) {
 function PeerRow({ peer }: { peer: TailscalePeer }) {
   const ips = peer.ips ?? [];
   return (
-    <tr className="transition-colors hover:bg-white/[0.025]">
+    <tr className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
       <td className="max-w-[260px] px-4 py-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="truncate font-medium text-zinc-100">{peer.hostname}</span>

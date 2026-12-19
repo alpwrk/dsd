@@ -3,8 +3,332 @@ use crate::collectors::containers;
 use crate::models::*;
 use crate::state::AppState;
 use crate::util;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 pub const DEFAULT_UPDATE_INTERVAL_HOURS: u64 = 6;
+pub const HOST_UPGRADE_OUTPUT_CAP: usize = 128 * 1024;
+
+// ---------------- Host OS upgrade ----------------
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct HostUpgradeStatus {
+    pub running: bool,
+    pub manager: Option<String>,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub success: Option<bool>,
+    pub exit_code: Option<i32>,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+/// Pure mapping from package-manager name to its upgrade command.
+pub fn host_upgrade_command(manager: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    match manager {
+        "dnf" => Some(("dnf", vec!["upgrade", "-y"])),
+        "apt" | "apt-get" => Some((
+            "sh",
+            vec!["-c", "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"],
+        )),
+        "pacman" => Some(("pacman", vec!["-Syu", "--noconfirm"])),
+        "apk" => Some(("apk", vec!["upgrade", "--no-cache"])),
+        "zypper" => Some(("zypper", vec!["-n", "update"])),
+        _ => None,
+    }
+}
+
+/// Whether host OS auto-updates are enabled (default off).
+pub fn host_auto_update_enabled(state: &AppState) -> bool {
+    state.db.setting_get("host_auto_update").map(|v| v == "1").unwrap_or(false)
+}
+
+pub fn set_host_auto_update(state: &AppState, enabled: bool) {
+    state.db.setting_set("host_auto_update", if enabled { "1" } else { "0" });
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = (a.len() ^ b.len()) as u8;
+    let max = a.len().max(b.len());
+    for i in 0..max {
+        let x = if i < a.len() { a[i] } else { 0 };
+        let y = if i < b.len() { b[i] } else { 0 };
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Run a password-check command, feeding `stdin_data` to its stdin (never via
+/// argv, never logged). Exit 0 = valid; non-zero = invalid (401).
+async fn run_password_check(program: &str, args: &[&str], stdin_data: &str) -> ApiResult<()> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| ApiErr::internal(format!("sudo verification unavailable: {e}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let data = stdin_data.to_string();
+        let _ = stdin.write_all(data.as_bytes()).await;
+        let _ = stdin.flush().await;
+        drop(stdin);
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(_)) => Err(ApiErr("Invalid sudo password".into(), 401)),
+        Ok(Err(e)) => Err(ApiErr::internal(format!("sudo verification failed: {e}"))),
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(ApiErr::internal("sudo verification timed out".into()))
+        }
+    }
+}
+
+async fn verify_sudo_password_prod(password: &str) -> ApiResult<()> {
+    if util::is_root() {
+        let chkpwd = ["/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"]
+            .iter()
+            .find(|p| std::path::Path::new(**p).exists())
+            .map(|p| (*p).to_string());
+        if let Some(chk) = chkpwd {
+            let data = format!("{password}\0");
+            return run_password_check(&chk, &["root", "nullok"], &data).await;
+        }
+        // Fall back to sudo -v below.
+    }
+    let sudo = util::which("sudo").unwrap_or_else(|| "sudo".into());
+    let data = format!("{password}\n");
+    run_password_check(&sudo, &["-S", "-k", "-p", "", "-v"], &data).await
+}
+
+/// Verify a sudo password without needing a terminal.
+///
+/// Empty password -> 400. Under `#[cfg(test)]`, a set
+/// `DSD_TEST_SUDO_PASSWORD` env var acts as a deterministic verifier so
+/// tests never need real host sudo. The password is never logged, stored,
+/// or passed in argv.
+pub async fn verify_sudo_password(password: &str) -> ApiResult<()> {
+    if password.is_empty() {
+        return Err(ApiErr("sudo password is required".into(), 400));
+    }
+    #[cfg(test)]
+    {
+        if let Ok(expected) = std::env::var("DSD_TEST_SUDO_PASSWORD") {
+            return if constant_time_eq(password, &expected) {
+                Ok(())
+            } else {
+                Err(ApiErr("Invalid sudo password".into(), 401))
+            };
+        }
+    }
+    verify_sudo_password_prod(password).await
+}
+
+/// State-aware verifier: a per-state test hook (set only by tests) takes
+/// precedence, then the free-function verifier. Production never sets the hook.
+pub async fn verify_sudo_password_for_state(state: &AppState, password: &str) -> ApiResult<()> {
+    if password.is_empty() {
+        return Err(ApiErr("sudo password is required".into(), 400));
+    }
+    let hook = state
+        .test_sudo_password
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    if let Some(expected) = hook {
+        return if constant_time_eq(password, &expected) {
+            Ok(())
+        } else {
+            Err(ApiErr("Invalid sudo password".into(), 401))
+        };
+    }
+    verify_sudo_password(password).await
+}
+
+/// RAII guard clearing `host_updating` on drop, including panic/error paths.
+struct HostUpdatingGuard {
+    flag: Arc<AtomicBool>,
+}
+impl HostUpdatingGuard {
+    fn acquire(state: &AppState) -> ApiResult<Self> {
+        state
+            .host_updating
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map(|_| Self { flag: state.host_updating.clone() })
+            .map_err(|_| ApiErr("host OS upgrade already in progress".into(), 409))
+    }
+}
+impl Drop for HostUpdatingGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
+fn append_capped(output: &mut String, line: &str) {
+    output.push_str(line);
+    output.push('\n');
+    if output.len() > HOST_UPGRADE_OUTPUT_CAP {
+        let split = output.len() - HOST_UPGRADE_OUTPUT_CAP;
+        let mut boundary = split;
+        while boundary < output.len() && !output.is_char_boundary(boundary) {
+            boundary += 1;
+        }
+        output.drain(..boundary);
+    }
+}
+
+fn is_test_stub_mode(state: &AppState) -> bool {
+    let hooked = state.test_sudo_password.lock().map(|g| g.is_some()).unwrap_or(false);
+    if hooked {
+        return true;
+    }
+    #[cfg(test)]
+    {
+        if std::env::var("DSD_TEST_SUDO_PASSWORD").is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Acquire the host-upgrade guard, mark the status running, and spawn the
+/// background upgrade task. Returns the running status snapshot.
+pub async fn launch_host_upgrade(
+    state: &AppState,
+    actor: &str,
+    manager: String,
+    password: Option<String>,
+) -> ApiResult<HostUpgradeStatus> {
+    let guard = HostUpdatingGuard::acquire(state)?;
+    let (prog, args): (&'static str, Vec<&'static str>) = if is_test_stub_mode(state) {
+        // Tests must never run a real OS upgrade on the test host.
+        ("true", vec![])
+    } else {
+        host_upgrade_command(&manager)
+            .ok_or_else(|| ApiErr::bad("no supported package manager detected"))?
+    };
+    let started = now_rfc3339();
+    {
+        let mut st = state.host_upgrade_status.write().await;
+        *st = HostUpgradeStatus {
+            running: true,
+            manager: Some(manager.clone()),
+            started_at: Some(started),
+            finished_at: None,
+            success: None,
+            exit_code: None,
+            output: String::new(),
+            error: None,
+        };
+    }
+    let status_snapshot = state.host_upgrade_status.read().await.clone();
+    let task_state = state.clone();
+    let task_actor = actor.to_string();
+    let task_manager = manager.clone();
+    tokio::spawn(async move {
+        let _guard = guard;
+        let status_arc = task_state.host_upgrade_status.clone();
+        let mut exit_code: Option<i32> = None;
+        let mut error: Option<String> = None;
+        let mut success = false;
+
+        let use_sudo = !util::is_root() && !(prog == "true" && args.is_empty());
+        let mut cmd = if use_sudo {
+            let mut c = tokio::process::Command::new("sudo");
+            c.arg("-S").arg("-k").arg("-p").arg("");
+            c.arg(prog).args(&args);
+            c
+        } else {
+            let mut c = tokio::process::Command::new(prog);
+            c.args(&args);
+            c
+        };
+        cmd.stdin(if use_sudo { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd.env("LC_ALL", "C");
+
+        match cmd.spawn() {
+            Ok(mut child) => {
+                if use_sudo {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        if let Some(pw) = &password {
+                            let _ = stdin.write_all(format!("{pw}\n").as_bytes()).await;
+                            let _ = stdin.flush().await;
+                        }
+                        drop(stdin);
+                    }
+                }
+                // Drain merged stdout+stderr line by line into the status.
+                let mut readers = Vec::new();
+                if let Some(out) = child.stdout.take() {
+                    let arc = status_arc.clone();
+                    readers.push(tokio::spawn(async move {
+                        let mut lines = tokio::io::BufReader::new(out).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let mut st = arc.write().await;
+                            append_capped(&mut st.output, &line);
+                        }
+                    }));
+                }
+                if let Some(err) = child.stderr.take() {
+                    let arc = status_arc.clone();
+                    readers.push(tokio::spawn(async move {
+                        let mut lines = tokio::io::BufReader::new(err).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let mut st = arc.write().await;
+                            append_capped(&mut st.output, &line);
+                        }
+                    }));
+                }
+                match tokio::time::timeout(std::time::Duration::from_secs(30 * 60), child.wait()).await {
+                    Ok(Ok(status)) => {
+                        exit_code = status.code();
+                        success = status.success();
+                        if !success {
+                            error = Some(format!("host upgrade exited with code {:?}", status.code()));
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        error = Some(format!("host upgrade failed: {e}"));
+                    }
+                    Err(_) => {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        error = Some("host upgrade timed out after 30 minutes".into());
+                    }
+                }
+                for r in readers {
+                    let _ = r.await;
+                }
+            }
+            Err(e) => {
+                error = Some(format!("failed to start host upgrade: {e}"));
+            }
+        }
+
+        {
+            let mut st = status_arc.write().await;
+            st.running = false;
+            st.finished_at = Some(now_rfc3339());
+            st.exit_code = exit_code;
+            st.success = Some(success);
+            if error.is_some() {
+                st.error = error.clone();
+            }
+        }
+        let _ = check_host_packages(&task_state).await;
+        task_state.db.audit(&task_actor, "host-os-upgrade", &task_manager);
+        // `_guard` drops here (and on panic), releasing `host_updating`.
+        drop(_guard);
+    });
+    Ok(status_snapshot)
+}
 
 /// Parse an OCI image reference into (registry, repository, tag, digest).
 /// Docker Hub short names (`nginx`, `library/nginx`, `user/img`) map to
@@ -154,7 +478,14 @@ pub async fn remote_manifest_info(state: &AppState, image: &str) -> Option<Remot
 }
 
 pub fn detect_package_manager() -> Option<String> {
-    for (bin, name) in [("dnf", "dnf"), ("apt", "apt"), ("pacman", "pacman"), ("apk", "apk")] {
+    for (bin, name) in [
+        ("dnf", "dnf"),
+        ("apt-get", "apt-get"),
+        ("apt", "apt"),
+        ("pacman", "pacman"),
+        ("apk", "apk"),
+        ("zypper", "zypper"),
+    ] {
         if util::which(bin).is_some() {
             return Some(name.into());
         }
@@ -225,11 +556,26 @@ pub async fn check_host_packages(state: &AppState) -> HostPackages {
             let (out, _err, _ok) = util::run_capture(&mut c, 20).await;
             pending = out.lines().filter(|l| !l.trim().is_empty()).count() as u32;
         }
-        Some("apt") => {
+        Some("apt") | Some("apt-get") => {
             let mut c = tokio::process::Command::new("apt");
             c.env("LC_ALL", "C").args(["list", "--upgradable"]);
             let (out, _err, _ok) = util::run_capture(&mut c, 30).await;
             pending = out.lines().skip(1).filter(|l| l.contains('/')).count() as u32;
+        }
+        Some("zypper") => {
+            let mut c = tokio::process::Command::new("zypper");
+            c.env("LC_ALL", "C").args(["list-updates"]);
+            let (out, _err, _ok) = util::run_capture(&mut c, 30).await;
+            pending = out
+                .lines()
+                .filter(|l| {
+                    let l = l.trim();
+                    !l.is_empty()
+                        && !l.starts_with('-')
+                        && !l.to_ascii_lowercase().starts_with("updates available")
+                        && l.contains('|')
+                })
+                .count() as u32;
         }
         Some("apk") => {
             let mut c = tokio::process::Command::new("apk");
@@ -356,7 +702,19 @@ pub async fn run_update_scheduler(state: AppState) {
         };
         if should_run_now {
             tracing::info!(interval_hours = hours, "running scheduled update check");
-            let _ = run_full_check(&state).await;
+            let (_containers, hp) = run_full_check(&state).await;
+            if host_auto_update_enabled(&state)
+                && hp.pending_count > 0
+                && util::is_root()
+                && !state.host_updating.load(Ordering::SeqCst)
+            {
+                if let Some(mgr) = detect_package_manager() {
+                    tracing::info!(manager = %mgr, pending = hp.pending_count, "auto-applying host OS upgrade");
+                    if let Err(e) = launch_host_upgrade(&state, "system", mgr, None).await {
+                        tracing::warn!(error = %e.0, "auto host OS upgrade failed to start");
+                    }
+                }
+            }
         }
         let should_check_self = should_run_now
             || match state
@@ -544,5 +902,68 @@ mod tests {
     fn normalizes_digests() {
         assert_eq!(normalize_digest("docker.io/library/nginx@sha256:ABC123"), "abc123");
         assert_eq!(normalize_digest("sha256:abc123"), "abc123");
+    }
+
+    #[test]
+    fn host_upgrade_command_mappings() {
+        assert_eq!(host_upgrade_command("dnf"), Some(("dnf", vec!["upgrade", "-y"])));
+        let apt_cmd = (
+            "sh",
+            vec!["-c", "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"],
+        );
+        assert_eq!(host_upgrade_command("apt"), Some(apt_cmd.clone()));
+        assert_eq!(host_upgrade_command("apt-get"), Some(apt_cmd));
+        assert_eq!(host_upgrade_command("pacman"), Some(("pacman", vec!["-Syu", "--noconfirm"])));
+        assert_eq!(host_upgrade_command("apk"), Some(("apk", vec!["upgrade", "--no-cache"])));
+        assert_eq!(host_upgrade_command("zypper"), Some(("zypper", vec!["-n", "update"])));
+        assert_eq!(host_upgrade_command("unknown"), None);
+        assert_eq!(host_upgrade_command(""), None);
+        assert_eq!(host_upgrade_command("yum"), None);
+    }
+
+    #[tokio::test]
+    async fn verify_sudo_password_empty_and_test_hook() {
+        let err = verify_sudo_password("").await.unwrap_err();
+        assert_eq!(err.1, 400);
+        assert_eq!(err.0, "sudo password is required");
+        // State hook path (no env mutation, no parallel-test race).
+        let state = AppState::new(
+            std::sync::Arc::new(crate::db::Db::open_in_memory().unwrap()),
+            crate::config::Config::default(),
+        );
+        state.set_test_sudo_password(Some("test-secret".into()));
+        assert!(state.verify_sudo_password("test-secret").await.is_ok());
+        let err = state.verify_sudo_password("wrong").await.unwrap_err();
+        assert_eq!(err.1, 401);
+        assert_eq!(err.0, "Invalid sudo password");
+        let err = state.verify_sudo_password("").await.unwrap_err();
+        assert_eq!(err.1, 400);
+        state.set_test_sudo_password(None);
+    }
+
+    #[test]
+    fn host_auto_update_setting_roundtrip() {
+        let state = AppState::new(
+            std::sync::Arc::new(crate::db::Db::open_in_memory().unwrap()),
+            crate::config::Config::default(),
+        );
+        assert!(!host_auto_update_enabled(&state));
+        set_host_auto_update(&state, true);
+        assert!(host_auto_update_enabled(&state));
+        assert_eq!(state.db.setting_get("host_auto_update").as_deref(), Some("1"));
+        set_host_auto_update(&state, false);
+        assert!(!host_auto_update_enabled(&state));
+        assert_eq!(state.db.setting_get("host_auto_update").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn output_cap_keeps_tail() {
+        let mut out = String::new();
+        for i in 0..30000 {
+            append_capped(&mut out, &format!("line-{i}"));
+        }
+        assert!(out.len() <= HOST_UPGRADE_OUTPUT_CAP);
+        assert!(out.contains("line-29999"));
+        assert!(!out.contains("line-0\n"));
     }
 }

@@ -1,14 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowUpCircle,
-  CheckCircle2,
-  Clock,
-  Download,
-  Package,
-  RefreshCw,
-  Terminal,
-} from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, Clock, Download, Package, RefreshCw } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
 import {
   classNames,
@@ -16,7 +8,8 @@ import {
   formatRelative,
   shortDigest,
 } from '../lib/format';
-import type { ContainerUpdate, UpdatesResponse } from '../types';
+import type { ContainerUpdate, HostUpdateApplyResponse, HostUpdateStatus, UpdatesResponse } from '../types';
+import { useAuth } from '../contexts/AuthContext';
 import {
   Badge,
   Button,
@@ -32,6 +25,7 @@ import {
 } from '../components/ui';
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
+import { SudoPasswordModal } from '../components/SudoPasswordModal';
 
 function updateStatus(u: ContainerUpdate): { tone: 'amber' | 'emerald' | 'zinc'; label: string } {
   if (u.update_available) return { tone: 'amber', label: 'Update available' };
@@ -42,11 +36,18 @@ function updateStatus(u: ContainerUpdate): { tone: 'amber' | 'emerald' | 'zinc';
 export function UpdatesPage() {
   const toast = useToast();
   const confirm = useConfirm();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [data, setData] = useState<UpdatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [hostStatus, setHostStatus] = useState<HostUpdateStatus | null>(null);
+  const [hostSudoOpen, setHostSudoOpen] = useState(false);
+  const [hostApplying, setHostApplying] = useState(false);
+  const hostWasRunning = useRef(false);
+  const hostOutputRef = useRef<HTMLPreElement | null>(null);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -71,6 +72,53 @@ export function UpdatesPage() {
     void load();
   }, [load]);
 
+  const loadHostStatus = useCallback(async () => {
+    try {
+      const res = await api<HostUpdateStatus>('/api/updates/host/status');
+      setHostStatus(res);
+      if (hostWasRunning.current && !res.running) {
+        void load(true);
+      }
+      hostWasRunning.current = res.running;
+    } catch {
+      // Host status is informational; the main updates list still loads.
+    }
+  }, [load]);
+
+  useEffect(() => {
+    void loadHostStatus();
+  }, [loadHostStatus]);
+
+  useEffect(() => {
+    if (!hostStatus?.running) return;
+    const id = window.setInterval(() => {
+      void loadHostStatus();
+    }, 1200);
+    return () => window.clearInterval(id);
+  }, [hostStatus?.running, loadHostStatus]);
+
+  useEffect(() => {
+    const el = hostOutputRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [hostStatus?.output]);
+
+  const applyHostPackages = async (sudoPassword: string) => {
+    setHostApplying(true);
+    try {
+      const res = await api<HostUpdateApplyResponse>('/api/updates/host/apply', {
+        method: 'POST',
+        body: { sudo_password: sudoPassword },
+        suppressUnauthorized: true,
+      });
+      setHostStatus(res.status);
+      hostWasRunning.current = res.status.running;
+      toast.success('Host OS update started', res.manager ?? undefined);
+      void loadHostStatus();
+    } finally {
+      setHostApplying(false);
+    }
+  };
+
   const checkNow = async () => {
     setChecking(true);
     try {
@@ -89,9 +137,9 @@ export function UpdatesPage() {
       setError(null);
       const count = (res?.containers ?? []).filter((c) => c.update_available).length;
       if (count > 0) {
-        toast.warning(`${count} container update${count === 1 ? '' : 's'} available`, 'Digest check finished across all running containers.');
+        toast.warning(`${count} container update${count === 1 ? '' : 's'} available`);
       } else {
-        toast.success('Everything is up to date', 'No newer image digests were found.');
+        toast.success('Everything is up to date');
       }
     } catch (err) {
       const msg = getErrorMessage(err);
@@ -105,7 +153,7 @@ export function UpdatesPage() {
   const applyUpdate = async (u: ContainerUpdate) => {
     const ok = await confirm({
       title: `Update "${u.name}"?`,
-      description: `DSD will pull the latest ${u.image} image and recreate the container${u.runtime_id ? ` (${u.engine} · ${u.runtime_id})` : ''}. Expect a brief interruption while it restarts.`,
+      description: `Pull the latest ${u.image} and recreate the container${u.runtime_id ? ` (${u.engine} · ${u.runtime_id})` : ''}`,
       confirmLabel: 'Pull & Update',
     });
     if (!ok) return;
@@ -116,7 +164,7 @@ export function UpdatesPage() {
         method: 'POST',
         body: { runtime_id: u.runtime_id, container_id: u.container_id },
       });
-      toast.success(`${u.name} updated`, 'A newer image was pulled and the container recreated.');
+      toast.success(`${u.name} updated`);
       await load(true);
     } catch (err) {
       toast.error(`Could not update ${u.name}`, getErrorMessage(err));
@@ -145,9 +193,7 @@ export function UpdatesPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Update Center"
-        description="Zero-pull OCI registry HEAD digest checks for Docker Hub, GHCR, LSCR and Quay images, plus host package status."
-        icon={ArrowUpCircle}
+        title="Updates"
         actions={
           <>
             <Button variant="secondary" icon={RefreshCw} loading={loading && !data} onClick={() => void load()}>
@@ -177,19 +223,14 @@ export function UpdatesPage() {
 
       {/* Summary strip */}
       <div className="grid gap-3 sm:grid-cols-3">
-        <Card className="flex items-center gap-3.5 p-4">
-          <div
-            className={classNames(
-              'flex size-10 shrink-0 items-center justify-center rounded-xl border',
-              updatesAvailable > 0
-                ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300',
-            )}
-          >
-            {updatesAvailable > 0 ? <ArrowUpCircle className="size-5" /> : <CheckCircle2 className="size-5" />}
-          </div>
+        <Card className="flex items-center gap-3 p-4">
+          {updatesAvailable > 0 ? (
+            <ArrowUpCircle className="size-5 shrink-0 text-neutral-400" />
+          ) : (
+            <CheckCircle2 className="size-5 shrink-0 text-neutral-400" />
+          )}
           <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Container images</p>
+            <p className="text-xs font-medium tracking-normal text-zinc-500">Container images</p>
             <p className="mt-0.5 text-sm font-semibold text-white">
               {data
                 ? updatesAvailable > 0
@@ -200,19 +241,10 @@ export function UpdatesPage() {
           </div>
         </Card>
 
-        <Card className="flex items-center gap-3.5 p-4">
-          <div
-            className={classNames(
-              'flex size-10 shrink-0 items-center justify-center rounded-xl border',
-              (hostPkgs?.pending_count ?? 0) > 0
-                ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                : 'border-cyan-500/25 bg-cyan-500/10 text-cyan-300',
-            )}
-          >
-            <Package className="size-5" />
-          </div>
+        <Card className="flex items-center gap-3 p-4">
+          <Package className="size-5 shrink-0 text-neutral-400" />
           <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Host packages</p>
+            <p className="text-xs font-medium tracking-normal text-zinc-500">Host packages</p>
             <p className="mt-0.5 truncate text-sm font-semibold text-white">
               {data
                 ? hostPkgs?.manager
@@ -223,19 +255,17 @@ export function UpdatesPage() {
           </div>
         </Card>
 
-        <Card className="flex items-center gap-3.5 p-4">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-400">
-            <Clock className="size-5" />
-          </div>
+        <Card className="flex items-center gap-3 p-4">
+          <Clock className="size-5 shrink-0 text-neutral-400" />
           <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Last checked</p>
+            <p className="text-xs font-medium tracking-normal text-zinc-500">Last checked</p>
             <p className="mt-0.5 truncate text-sm font-semibold text-white" title={lastChecked ? formatDateTime(lastChecked) : undefined}>
               {lastChecked ? formatRelative(lastChecked) : 'Never checked'}
             </p>
             <p className="mt-0.5 truncate text-[11px] text-zinc-500">
               {intervalHours > 0 ? `Auto every ${intervalHours}h` : 'Manual only'}
               {' · '}
-              <Link to="/alerts?tab=settings" className="text-blue-400 hover:underline">
+              <Link to="/settings" className="text-[#8b9bff] hover:underline">
                 Configure
               </Link>
             </p>
@@ -247,28 +277,44 @@ export function UpdatesPage() {
       <Card className="p-5">
         <SectionTitle
           title="Host OS package manager"
-          description="Informational summary of pending system package updates on this server"
-          icon={Package}
           actions={
-            <Link to="/terminal" className={buttonClasses('secondary', 'sm')}>
-              <Terminal className="size-4" />
-              Update from terminal
-            </Link>
+            isAdmin ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={hostApplying}
+                disabled={
+                  !hostPkgs?.manager ||
+                  (hostPkgs?.pending_count ?? 0) === 0 ||
+                  hostStatus?.running ||
+                  hostApplying
+                }
+                title={
+                  hostPkgs?.manager
+                    ? (hostPkgs.pending_count ?? 0) === 0
+                      ? 'No host packages pending'
+                      : 'Install pending host OS updates'
+                    : 'No supported package manager detected'
+                }
+                onClick={() => setHostSudoOpen(true)}
+              >
+                Install OS updates
+              </Button>
+            ) : undefined
           }
         />
         {loading && !data ? (
           <Skeleton className="mt-4 h-16 w-full" />
         ) : !hostPkgs?.manager ? (
-          <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-4 text-xs leading-relaxed text-zinc-500">
-            No supported host package manager was detected (looked for apt, dnf, pacman, apk, zypper and similar). Container
-            image updates are tracked independently above.
+          <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.015] px-4 py-4 text-xs text-zinc-500">
+            No supported package manager detected (apt, dnf, pacman, apk, zypper)
           </div>
         ) : (
           <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.07] bg-black/20 px-4 py-3.5">
-            <Badge tone="zinc" className="font-mono uppercase">
+            <Badge tone="zinc" className="font-mono ">
               {hostPkgs.manager}
             </Badge>
-            <Badge tone={hostPkgs.pending_count > 0 ? 'amber' : 'emerald'} dot pulse={hostPkgs.pending_count > 0}>
+            <Badge tone={hostPkgs.pending_count > 0 ? 'amber' : 'emerald'} dot>
               {hostPkgs.pending_count > 0
                 ? `${hostPkgs.pending_count} package update${hostPkgs.pending_count === 1 ? '' : 's'} pending`
                 : 'Up to date'}
@@ -276,6 +322,50 @@ export function UpdatesPage() {
             <span className="text-[11px] text-zinc-500">
               Checked {hostPkgs.checked_at ? formatRelative(hostPkgs.checked_at) : '—'}
             </span>
+          </div>
+        )}
+
+        {hostStatus && (hostStatus.running || hostStatus.output || hostStatus.error) && (
+          <div className="mt-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-medium text-zinc-300">Host OS update</p>
+              {hostStatus.manager && <Badge tone="zinc">{hostStatus.manager}</Badge>}
+              {hostStatus.running ? (
+                <Badge tone="amber" dot>
+                  Running
+                </Badge>
+              ) : hostStatus.success ? (
+                <Badge tone="emerald" dot>
+                  Completed
+                </Badge>
+              ) : hostStatus.success === false ? (
+                <Badge tone="rose" dot>
+                  Failed
+                </Badge>
+              ) : null}
+              {hostStatus.started_at && (
+                <span className="text-[11px] text-zinc-500">
+                  Started {formatRelative(hostStatus.started_at)}
+                </span>
+              )}
+              {hostStatus.finished_at && (
+                <span className="text-[11px] text-zinc-500">
+                  Finished {formatRelative(hostStatus.finished_at)}
+                </span>
+              )}
+              {hostStatus.exit_code !== null && (
+                <span className="font-mono text-[11px] text-zinc-500 tnum">exit {hostStatus.exit_code}</span>
+              )}
+            </div>
+            {hostStatus.error && <Notice tone="rose">{hostStatus.error}</Notice>}
+            {hostStatus.output && (
+              <pre
+                ref={hostOutputRef}
+                className="code-panel max-h-80 overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-5"
+              >
+                {hostStatus.output}
+              </pre>
+            )}
           </div>
         )}
       </Card>
@@ -302,7 +392,6 @@ export function UpdatesPage() {
           <EmptyState
             icon={Download}
             title="No containers to check"
-            description="Once containers are running, DSD compares their local image digest with the remote registry digest."
             action={
               <Link to="/containers" className={buttonClasses('secondary', 'sm')}>
                 Go to Containers
@@ -316,7 +405,7 @@ export function UpdatesPage() {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[960px] text-left text-sm">
                   <thead>
-                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                    <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                       <th className="px-4 py-2.5 font-semibold">Container</th>
                       <th className="px-3 py-2.5 font-semibold">Engine</th>
                       <th className="px-3 py-2.5 font-semibold">Local digest</th>
@@ -331,7 +420,7 @@ export function UpdatesPage() {
                       const status = updateStatus(u);
                       const busyRow = Boolean(busy[key]);
                       return (
-                        <tr key={key} className="transition-colors hover:bg-white/[0.025]">
+                        <tr key={key} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                           <td className="max-w-[280px] px-4 py-3">
                             <p className="truncate font-medium text-zinc-100">{u.name}</p>
                             <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={u.image}>
@@ -349,7 +438,7 @@ export function UpdatesPage() {
                             <DigestChip digest={u.remote_digest} highlight={u.update_available} />
                           </td>
                           <td className="px-3 py-3 align-top">
-                            <Badge tone={status.tone} dot pulse={u.update_available}>
+                            <Badge tone={status.tone} dot>
                               {status.label}
                             </Badge>
                             <p className="mt-1 text-[11px] text-zinc-500" title={u.checked_at ? formatDateTime(u.checked_at) : undefined}>
@@ -394,20 +483,20 @@ export function UpdatesPage() {
                     </div>
                     <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                       <div className="rounded-lg border border-white/[0.06] bg-black/25 p-2.5">
-                        <p className="text-[10px] uppercase tracking-wider text-zinc-600">Local</p>
+                        <p className="text-xs tracking-normal text-zinc-600">Local</p>
                         <div className="mt-1">
                           <DigestChip digest={u.local_digest} />
                         </div>
                       </div>
                       <div className="rounded-lg border border-white/[0.06] bg-black/25 p-2.5">
-                        <p className="text-[10px] uppercase tracking-wider text-zinc-600">Remote</p>
+                        <p className="text-xs tracking-normal text-zinc-600">Remote</p>
                         <div className="mt-1">
                           <DigestChip digest={u.remote_digest} highlight={u.update_available} />
                         </div>
                       </div>
                     </div>
                     <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                      <Badge tone={status.tone} dot pulse={u.update_available}>
+                      <Badge tone={status.tone} dot>
                         {status.label}
                       </Badge>
                       <Button
@@ -432,9 +521,18 @@ export function UpdatesPage() {
       {checking && (
         <p className="flex items-center gap-2 text-xs text-zinc-500">
           <Spinner className="size-3.5" />
-          Sending HEAD requests to image registries — this can take a few seconds.
+          Checking registries
         </p>
       )}
+
+      <SudoPasswordModal
+        open={hostSudoOpen}
+        title="Install OS updates"
+        description="Enter the sudo password to install pending host OS updates"
+        confirmLabel="Install updates"
+        onClose={() => setHostSudoOpen(false)}
+        onSubmit={applyHostPackages}
+      />
     </div>
   );
 }

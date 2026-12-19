@@ -55,16 +55,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               aria-modal="true"
               className="relative z-10 w-full max-w-md animate-slide-up rounded-2xl border border-white/10 bg-[#0e1117] p-5 shadow-2xl shadow-black/70"
             >
-              <div className="flex items-start gap-3.5">
-                <div
+              <div className="flex items-start gap-3">
+                <TriangleAlert
                   className={
                     options.danger
-                      ? 'flex size-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/25 bg-rose-500/10 text-rose-300'
-                      : 'flex size-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/10 text-amber-300'
+                      ? 'mt-0.5 size-5 shrink-0 text-rose-300'
+                      : 'mt-0.5 size-5 shrink-0 text-amber-300'
                   }
-                >
-                  <TriangleAlert className="size-5" />
-                </div>
+                />
                 <div className="min-w-0 flex-1">
                   <h2 className="text-sm font-semibold text-white">{options.title}</h2>
                   {options.description && (

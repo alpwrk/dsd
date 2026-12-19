@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-19
+### Added
+- **Host OS updates without terminal** (`POST /api/updates/host/apply`, `GET /api/updates/host/status`, `SudoPasswordModal.tsx`, `UpdatesPage.tsx`): run `dnf`/`apt`/`pacman`/`apk`/`zypper` upgrades directly from the Updates page with sudo password verification (`unix_chkpwd` when root, `sudo -S -k` when non-root), 409 concurrency guard, and live streamed log output.
+- **Host OS auto-updates in Settings** (`host_auto_update` on `/api/settings`, `SettingsPage.tsx`): toggling host OS auto-updates requires verified sudo authentication (never logged or stored), and the update scheduler runs host upgrades automatically when enabled.
+- **Hardware specs in System Monitor** (`GET /api/system/hardware`, `OverviewPage.tsx`): displays CPU model/cores/clock/arch, memory total/type/speed/swap, motherboard/BIOS DMI info, GPUs, physical disks (NVMe/SSD/HDD, model, transport), and NICs.
+- **Dedicated Settings sidebar route** (`/settings`, `SettingsPage.tsx`): promoted Settings to a top-level sidebar entry and focused `/alerts` strictly on Alerts.
+
+### Changed
+- **Full `unslop` UI polish pass** (following [heydamir/unslop](https://github.com/heydamir/unslop)): removed the top-left sidebar brand block, stripped verbose page/section/modal descriptions, converted uppercase tracked labels to Sentence case, removed decorative icon boxes and overview stat-card sparklines, replaced `transition-all` with explicit property transitions, and limited pulsing indicators to the single `Live` status dot.
+
 ## [0.1.7] - 2026-12-19
 ### Fixed
 - **Podman 6 pod inspect & list compatibility** (`backend/src/collectors/pods.rs`): recognized Podman 6's `InfraContainerID` field so safe pod editing no longer misclassifies the infra container as a workload container, parsed `InfraConfig.PortBindings` to display and preserve published pod ports in `GET /api/pods` and `PUT /api/pods`, and supported string-typed `Names` in libpod pod member payloads.

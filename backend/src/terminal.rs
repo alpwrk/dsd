@@ -136,6 +136,7 @@ impl TerminalManager {
         out
     }
 
+    #[allow(dead_code)]
     pub async fn get(&self, id: &str) -> Option<Arc<TerminalSession>> {
         let guard = self.sessions.lock().await;
         guard.get(id).cloned()

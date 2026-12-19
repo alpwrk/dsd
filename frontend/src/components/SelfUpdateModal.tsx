@@ -156,7 +156,6 @@ export function SelfUpdateModal({ isAdmin }: { isAdmin: boolean }) {
       onClose={dismiss}
       icon={RefreshCw}
       title="Update Available for DSD"
-      description="A new DSD release is ready to install."
       footer={
         showProgress ? (
           <span className="inline-flex items-center gap-2 text-xs text-zinc-400">
@@ -202,15 +201,12 @@ export function SelfUpdateModal({ isAdmin }: { isAdmin: boolean }) {
             <Spinner className="mt-0.5 size-4 shrink-0 text-neutral-300" />
             <div>
               <p className="text-sm font-medium text-zinc-100">Downloading &amp; restarting DSD…</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">
-                This page reloads automatically as soon as the new version is live.
-              </p>
             </div>
           </div>
         ) : (
           <>
             <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+              <p className="mb-1.5 text-xs font-medium tracking-normal text-zinc-500">
                 Release notes
               </p>
               <div className="code-panel max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3">
@@ -218,11 +214,7 @@ export function SelfUpdateModal({ isAdmin }: { isAdmin: boolean }) {
               </div>
             </div>
 
-            {!isAdmin && (
-              <p className="text-xs leading-relaxed text-zinc-500">
-                Ask an administrator to skip or apply this update.
-              </p>
-            )}
+            {!isAdmin && <p className="text-xs text-zinc-500">Only an administrator can apply this update</p>}
           </>
         )}
 

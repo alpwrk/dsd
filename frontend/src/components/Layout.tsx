@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BellRing,
   Boxes,
@@ -18,10 +18,9 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useStatus } from '../contexts/StatusContext';
-import { APP_VERSION, classNames, formatUptime } from '../lib/format';
+import { classNames, formatUptime } from '../lib/format';
 import { DockerIcon, TailscaleIcon } from './BrandIcons';
 import { Badge, IconButton, RoleBadge, type IconComponent } from './ui';
-import { Logo } from './Logo';
 import { SelfUpdateModal } from './SelfUpdateModal';
 
 interface NavItem {
@@ -39,31 +38,30 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/users', label: 'Users & Services', icon: Users },
   { to: '/infrastructure', label: 'Infrastructure', icon: Server },
   { to: '/terminal', label: 'Terminal', icon: SquareTerminal },
-  { to: '/alerts', label: 'Alerts & Settings', icon: BellRing },
+  { to: '/alerts', label: 'Alerts', icon: BellRing },
+  { to: '/settings', label: 'Settings', icon: Settings2 },
 ];
 
 function tailscaleSummary(tailscale: ReturnType<typeof useStatus>['tailscale'], loading: boolean) {
   if (loading && !tailscale) {
-    return { label: 'Checking…', dot: 'bg-neutral-500', tone: 'text-neutral-400', pulse: false };
+    return { label: 'Checking…', dot: 'bg-neutral-500' };
   }
   if (!tailscale) {
-    return { label: 'Unavailable', dot: 'bg-neutral-500', tone: 'text-neutral-400', pulse: false };
+    return { label: 'Unavailable', dot: 'bg-neutral-500' };
   }
   if (!tailscale.installed || tailscale.backend_state === 'NotInstalled') {
-    return { label: 'Not installed', dot: 'bg-amber-400', tone: 'text-amber-400', pulse: false };
+    return { label: 'Not installed', dot: 'bg-amber-400' };
   }
   if (tailscale.backend_state === 'Running') {
     return {
       label: tailscale.serve_enabled ? 'Connected · HTTPS' : 'Connected',
       dot: 'bg-emerald-400',
-      tone: 'text-emerald-400',
-      pulse: true,
     };
   }
   if (tailscale.backend_state === 'NeedsLogin') {
-    return { label: 'Needs login', dot: 'bg-amber-400', tone: 'text-amber-400', pulse: true };
+    return { label: 'Needs login', dot: 'bg-amber-400' };
   }
-  return { label: 'Stopped', dot: 'bg-neutral-500', tone: 'text-neutral-400', pulse: false };
+  return { label: 'Stopped', dot: 'bg-neutral-500' };
 }
 
 export function Layout() {
@@ -106,36 +104,18 @@ export function Layout() {
 
   const sidebar = (
     <div className="flex h-full min-h-0 flex-col bg-black">
-      {/* Brand header — T3 Code compact 52px chrome */}
-      <div
-        className={classNames(
-          'flex h-[52px] shrink-0 items-center gap-2.5 border-b border-white/[0.08] px-3',
-          collapsed && 'lg:justify-center lg:px-0',
-        )}
-      >
-        <Link to="/" className="flex min-w-0 items-center gap-2.5" title="DSD — Dank Server Dashboard">
-          <Logo className="size-7" />
-          <div className={classNames('min-w-0', collapsed && 'lg:hidden')}>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[13px] font-semibold leading-none tracking-tight text-[#f1f3f7]">DSD</span>
-              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] leading-none text-neutral-400">
-                v{APP_VERSION}
-              </span>
-            </div>
-            <p className="mt-0.5 truncate text-[11px] text-neutral-500">Dank Server Dashboard</p>
-          </div>
-        </Link>
+      <div className="flex shrink-0 items-center justify-end px-3 py-2 lg:hidden">
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="ml-auto rounded-md p-1.5 text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100 lg:hidden"
+          className="rounded-md p-1.5 text-neutral-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.06] hover:text-neutral-100"
           aria-label="Close navigation"
         >
           <X className="size-4" />
         </button>
       </div>
 
-      {/* Navigation — quiet monochrome T3 rows */}
+      {/* Navigation */}
       <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2.5">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -147,7 +127,7 @@ export function Layout() {
               title={collapsed ? item.label : undefined}
               className={({ isActive }) =>
                 classNames(
-                  'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-100',
+                  'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   collapsed && 'lg:justify-center lg:px-0',
                   isActive
                     ? 'bg-[#191a1d] text-[#f1f3f7]'
@@ -159,7 +139,7 @@ export function Layout() {
                 <>
                   <Icon
                     className={classNames(
-                      'size-[15px] shrink-0 transition-colors',
+                      'size-4 shrink-0 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                       isActive ? 'text-[#f1f3f7]' : 'text-neutral-500 group-hover:text-neutral-300',
                     )}
                   />
@@ -199,8 +179,8 @@ export function Layout() {
             collapsed && 'lg:flex-col lg:gap-1 lg:px-0',
           )}
         >
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-white/[0.1] bg-[#141416] text-xs font-medium uppercase text-neutral-200">
-            {user?.username.slice(0, 1) ?? '?'}
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-white/[0.1] bg-[#141416] text-xs font-medium text-neutral-200">
+            {user?.username.slice(0, 1).toUpperCase()}
           </div>
           <div className={classNames('min-w-0 flex-1', collapsed && 'lg:hidden')}>
             <div className="flex items-center gap-1.5">
@@ -219,7 +199,7 @@ export function Layout() {
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="hidden w-full items-center justify-center gap-1.5 rounded-md py-1 text-[11px] text-neutral-500 transition-colors hover:bg-white/[0.05] hover:text-neutral-300 lg:flex"
+          className="hidden w-full items-center justify-center gap-1.5 rounded-md py-1 text-[11px] text-neutral-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.05] hover:text-neutral-300 lg:flex"
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
@@ -243,9 +223,9 @@ export function Layout() {
       {/* Sidebar */}
       <aside
         className={classNames(
-          'fixed inset-y-0 left-0 z-40 w-[252px] border-r border-white/[0.08] bg-black transition-transform duration-150 lg:static lg:z-auto lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 w-63 border-r border-white/[0.08] bg-black transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]0 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:z-auto lg:translate-x-0',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
-          collapsed ? 'lg:w-[60px]' : 'lg:w-[240px]',
+          collapsed ? 'lg:w-15' : 'lg:w-60',
         )}
       >
         {sidebar}
@@ -253,7 +233,7 @@ export function Layout() {
 
       {/* Main workspace column */}
       <div className="flex h-full min-w-0 flex-1 flex-col bg-black">
-        <header className="z-20 flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[0.08] bg-black/90 px-3 backdrop-blur-md sm:px-5">
+        <header className="z-20 flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.08] bg-black/90 px-3 backdrop-blur-md sm:px-5">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -284,26 +264,21 @@ export function Layout() {
             )}
             <span className="hidden h-3.5 w-px bg-white/[0.08] md:block" />
             {connected ? (
-              <Badge tone="emerald" dot pulse>
+              <Badge tone="emerald">
+                <span className="relative flex size-1.5 shrink-0">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-emerald-400" />
+                </span>
                 Live
               </Badge>
             ) : connecting ? (
-              <Badge tone="amber" dot pulse>
+              <Badge tone="amber" dot>
                 Connecting
               </Badge>
             ) : (
               <Badge tone="rose" dot>
                 Reconnecting
               </Badge>
-            )}
-            {user?.role === 'admin' && (
-              <Link
-                to="/alerts?tab=settings"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--control-radius)] border border-white/[0.11] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-[#f1f3f7]"
-                title="Settings"
-              >
-                <Settings2 className="size-3.5" />
-              </Link>
             )}
           </div>
         </header>

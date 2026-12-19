@@ -18,7 +18,7 @@ export function LoginPage() {
     e.preventDefault();
     setError(null);
     if (!username.trim() || !password) {
-      setError('Enter your username and password.');
+      setError('Enter your username and password');
       return;
     }
     setSubmitting(true);
@@ -31,19 +31,19 @@ export function LoginPage() {
   };
 
   return (
-    <div className="bg-grid flex h-screen w-full items-center justify-center overflow-y-auto px-4 py-10">
+    <div className="flex h-screen w-full items-center justify-center overflow-y-auto px-4 py-10">
       <div className="w-full max-w-sm animate-slide-up">
         <div className="mb-6 flex flex-col items-center text-center">
           <Logo className="size-14" />
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight text-white">Sign in to DSD</h1>
+          <h1 className="mt-4 text-2xl font-semibold text-white">Sign in to DSD</h1>
           <p className="mt-1.5 text-sm text-zinc-400">Dank Server Dashboard</p>
         </div>
 
         <div className="card p-6 sm:p-7">
           {tailscaleAuth && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-cyan-500/20 bg-cyan-500/[0.07] px-3.5 py-2.5 text-xs text-cyan-200/90">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-cyan-300" />
-              Tailscale identity header detected. Sign in with your DSD credentials to continue.
+            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-xs text-zinc-300">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+              Tailscale identity detected — sign in to continue
             </div>
           )}
 
@@ -74,7 +74,7 @@ export function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="current-password"
-                  placeholder="Enter your password"
+                  placeholder="Password"
                   disabled={submitting}
                 />
                 <button

@@ -68,8 +68,6 @@ export function InfrastructurePage() {
     <div className="space-y-5">
       <PageHeader
         title="Infrastructure"
-        description="Inspect and control host systemd units and connect a Proxmox VE cluster to manage virtual machines and LXC containers."
-        icon={Server}
         actions={
           <Tabs<InfraTab>
             tabs={[
@@ -269,7 +267,7 @@ function SystemdTab() {
                   type="button"
                   onClick={() => applyScope(opt.id)}
                   className={classNames(
-                    'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                    'rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     scope === opt.id ? 'bg-white/[0.1] text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200',
                   )}
                 >
@@ -302,7 +300,7 @@ function SystemdTab() {
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 className="input h-9 pl-8 text-xs"
-                placeholder="Search units…"
+                placeholder="Search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search systemd units"
@@ -329,20 +327,12 @@ function SystemdTab() {
           </div>
         </div>
 
-        {scope === 'user' && (
-          <p className="text-[11px] leading-relaxed text-zinc-500">
-            User units are read from{' '}
-            <span className="font-mono text-zinc-400">systemctl --user</span> for a Linux account on this host. Enter the
-            username above to inspect their timers, sockets and services.
-          </p>
-        )}
       </Card>
 
       {needsUser ? (
         <EmptyState
           icon={Terminal}
           title="Pick a Linux user"
-          description="Enter a username above and click Load units to inspect that account's user-level systemd services, usually rootless Podman, containers and timers."
         />
       ) : error && !units ? (
         <Notice
@@ -365,17 +355,11 @@ function SystemdTab() {
         <EmptyState
           icon={Server}
           title={scope === 'system' ? 'No systemd units reported' : `No user units for ${activeUser}`}
-          description={
-            scope === 'system'
-              ? 'systemd returned no units. Make sure the DSD backend can run systemctl on the host.'
-              : 'This account has no systemd --user units, or lingering is disabled and the user manager is not running.'
-          }
         />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No units match your filters"
-          description="Try a different state filter or search term."
           action={
             <Button
               variant="secondary"
@@ -397,7 +381,7 @@ function SystemdTab() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                     <th className="px-4 py-2.5 font-semibold">Unit</th>
                     <th className="px-3 py-2.5 font-semibold">Load</th>
                     <th className="px-3 py-2.5 font-semibold">State</th>
@@ -409,12 +393,11 @@ function SystemdTab() {
                     const busyAction = busy[`${scope}:${activeUser}:${unit.name}`];
                     const isActive = unit.active.toLowerCase() === 'active';
                     return (
-                      <tr key={`${scope}:${activeUser}:${unit.name}`} className="transition-colors hover:bg-white/[0.025]">
+                      <tr key={`${scope}:${activeUser}:${unit.name}`} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="max-w-[420px] px-4 py-3">
                           <div className="flex items-start gap-2.5">
                             <StatusDot
                               status={unitDot(unit)}
-                              pulse={isActive}
                               className="mt-1.5"
                             />
                             <div className="min-w-0">
@@ -433,7 +416,7 @@ function SystemdTab() {
                           </Badge>
                         </td>
                         <td className="px-3 py-3 align-top">
-                          <Badge tone={unitStateTone(unit)} dot pulse={isActive}>
+                          <Badge tone={unitStateTone(unit)} dot>
                             {unit.active}
                           </Badge>
                           <p className="mt-1 font-mono text-[10px] text-zinc-500">{unit.sub || '—'}</p>
@@ -505,7 +488,7 @@ function SystemdTab() {
                       <p className="break-all font-mono text-xs font-semibold text-zinc-100">{unit.name}</p>
                       <p className="mt-1 line-clamp-2 text-[11px] text-zinc-500">{unit.description || '—'}</p>
                     </div>
-                    <Badge tone={unitStateTone(unit)} dot pulse={isActive}>
+                    <Badge tone={unitStateTone(unit)} dot>
                       {unit.active}
                     </Badge>
                   </div>
@@ -660,7 +643,6 @@ function UnitLogsModal({
       size="xl"
       icon={ScrollText}
       title={`Journal · ${unit.name}`}
-      description={`${scope === 'user' && user ? `User ${user} · ` : 'System scope · '}${unit.description || unit.active}`}
       footer={
         <>
           <CopyButton text={(lines ?? []).join('\n')} label="Copy logs" variant="secondary" size="md" />
@@ -679,7 +661,7 @@ function UnitLogsModal({
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
             <input
               className="input h-9 pl-8 text-xs"
-              placeholder="Filter journal lines…"
+              placeholder="Filter"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Filter journal lines"
@@ -856,8 +838,8 @@ function ProxmoxTab() {
                 className={classNames(
                   'flex size-10 shrink-0 items-center justify-center rounded-xl border',
                   status.connected
-                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                    : 'border-amber-500/25 bg-amber-500/10 text-amber-300',
+                    ? 'border-white/[0.08] bg-white/[0.03] text-neutral-300'
+                    : 'border-white/[0.08] bg-white/[0.03] text-neutral-300',
                 )}
               >
                 <Cloud className="size-5" />
@@ -865,7 +847,7 @@ function ProxmoxTab() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm font-semibold text-white">Proxmox VE connection</h2>
-                  <Badge tone={status.connected ? 'emerald' : 'amber'} dot pulse={status.connected}>
+                  <Badge tone={status.connected ? 'emerald' : 'amber'} dot>
                     {status.connected ? 'Connected' : 'Disconnected'}
                   </Badge>
                 </div>
@@ -919,10 +901,10 @@ function ProxmoxTab() {
           <section aria-label="Proxmox guests" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                <Layers className="size-4 text-cyan-300" />
+                <Layers className="size-4 text-neutral-400" />
                 Virtual machines & LXC containers
                 <Badge tone="zinc">{guests.length}</Badge>
-                <Badge tone={runningGuests > 0 ? 'emerald' : 'zinc'} dot pulse={runningGuests > 0}>
+                <Badge tone={runningGuests > 0 ? 'emerald' : 'zinc'} dot>
                   {runningGuests} running
                 </Badge>
               </h2>
@@ -932,7 +914,6 @@ function ProxmoxTab() {
               <EmptyState
                 icon={Monitor}
                 title="No guests found"
-                description="No QEMU virtual machines or LXC containers were returned by the connected Proxmox cluster."
               />
             ) : (
               <>
@@ -941,7 +922,7 @@ function ProxmoxTab() {
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[1000px] text-left text-sm">
                       <thead>
-                        <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                        <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                           <th className="px-4 py-2.5 font-semibold">Guest</th>
                           <th className="px-3 py-2.5 font-semibold">Kind</th>
                           <th className="px-3 py-2.5 font-semibold">Node</th>
@@ -958,19 +939,19 @@ function ProxmoxTab() {
                           const running = g.status?.toLowerCase() === 'running';
                           const memPct = toPercent(g.mem, g.maxmem);
                           return (
-                            <tr key={key} className="transition-colors hover:bg-white/[0.025]">
+                            <tr key={key} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                               <td className="max-w-[260px] px-4 py-3">
                                 <p className="truncate font-medium text-zinc-100">{g.name}</p>
                                 <p className="mt-0.5 font-mono text-[11px] text-zinc-500">VMID {g.vmid}</p>
                               </td>
                               <td className="px-3 py-3 align-top">
-                                <Badge tone={g.kind === 'lxc' ? 'cyan' : 'violet'} className="uppercase">
+                                <Badge tone={g.kind === 'lxc' ? 'cyan' : 'violet'} className="">
                                   {g.kind === 'lxc' ? 'LXC' : 'QEMU'}
                                 </Badge>
                               </td>
                               <td className="px-3 py-3 align-top font-mono text-xs text-zinc-300">{g.node}</td>
                               <td className="px-3 py-3 align-top">
-                                <Badge tone={running ? 'emerald' : 'zinc'} dot pulse={running}>
+                                <Badge tone={running ? 'emerald' : 'zinc'} dot>
                                   <span className="capitalize">{g.status || 'unknown'}</span>
                                 </Badge>
                               </td>
@@ -1033,19 +1014,19 @@ function ProxmoxTab() {
                               {g.kind.toUpperCase()} · VMID {g.vmid} · {g.node}
                             </p>
                           </div>
-                          <Badge tone={running ? 'emerald' : 'zinc'} dot pulse={running}>
+                          <Badge tone={running ? 'emerald' : 'zinc'} dot>
                             <span className="capitalize">{g.status || 'unknown'}</span>
                           </Badge>
                         </div>
                         <div className="mt-3 grid grid-cols-2 gap-3 text-[11px]">
                           <div>
-                            <p className="text-[10px] uppercase tracking-wider text-zinc-600">CPU</p>
+                            <p className="text-xs tracking-normal text-zinc-600">CPU</p>
                             <div className="mt-1">
                               <PctBar pct={normalizeFraction(g.cpu) * 100} />
                             </div>
                           </div>
                           <div>
-                            <p className="text-[10px] uppercase tracking-wider text-zinc-600">Memory</p>
+                            <p className="text-xs tracking-normal text-zinc-600">Memory</p>
                             <p className="mt-1 font-mono text-zinc-300">
                               {formatBytes(g.mem)} / {formatBytes(g.maxmem)} ({memPct.toFixed(0)}%)
                             </p>
@@ -1167,18 +1148,16 @@ function NodeCard({ node }: { node: ProxmoxNode }) {
   const uptime = typeof node.uptime === 'number' ? node.uptime : null;
 
   return (
-    <Card className={classNames('p-4', !ok && 'border-amber-500/20')}>
+    <Card className="p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-300">
-            <Server className="size-4" />
-          </div>
+          <Server className="size-4 shrink-0 text-neutral-400" />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-zinc-100">{name}</p>
             <p className="text-[11px] text-zinc-500">Proxmox VE node</p>
           </div>
         </div>
-        <Badge tone={ok ? 'emerald' : 'amber'} dot pulse={ok}>
+        <Badge tone={ok ? 'emerald' : 'amber'} dot>
           {String(node.status ?? 'unknown')}
         </Badge>
       </div>
@@ -1256,7 +1235,7 @@ function ProxmoxConfigForm({
     const cleanUrl = url.trim().replace(/\/+$/, '');
     const cleanId = tokenId.trim();
     if (!cleanUrl) {
-      setError('Enter the Proxmox API URL.');
+      setError('Enter the Proxmox API URL');
       return;
     }
     try {
@@ -1266,15 +1245,15 @@ function ProxmoxConfigForm({
         return;
       }
     } catch {
-      setError('Enter a valid URL, e.g. https://192.168.1.10:8006');
+      setError('Enter a valid URL');
       return;
     }
     if (!cleanId || !cleanId.includes('!')) {
-      setError('Token ID must look like user@realm!token-name (e.g. dsd@pam!dashboard).');
+      setError('Token ID format: user@realm!token-name');
       return;
     }
     if (!tokenSecret.trim()) {
-      setError('Enter the API token secret.');
+      setError('Enter the API token secret');
       return;
     }
     setSaving(true);
@@ -1302,26 +1281,19 @@ function ProxmoxConfigForm({
   return (
     <Card className="overflow-hidden">
       <div className="relative border-b border-white/[0.07] px-5 py-5 sm:px-6">
-        <div className="pointer-events-none absolute -right-20 -top-24 size-64 rounded-full bg-orange-500/10 blur-3xl" />
         <div className="relative flex items-start gap-4">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-orange-500/25 bg-orange-500/10 text-orange-300">
-            <Cloud className="size-6" />
-          </div>
+          <Cloud className="size-6 shrink-0 text-neutral-300" />
           <div>
-            <h2 className="text-lg font-semibold text-white">
+            <h2 className="text-lg font-medium text-white">
               {configured ? 'Update Proxmox VE connection' : 'Connect Proxmox VE'}
             </h2>
-            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-400">
-              Link DSD to a Proxmox VE cluster using an API token. You can then monitor node health and start, shut down,
-              reboot or stop virtual machines and LXC containers from this dashboard.
-            </p>
           </div>
         </div>
       </div>
 
       <form onSubmit={onSubmit} className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="space-y-4">
-          <Field label="Proxmox API URL" htmlFor="pve-url" hint="The web UI port is usually 8006, e.g. https://192.168.1.10:8006">
+          <Field label="Proxmox API URL" htmlFor="pve-url" hint="Web UI port is usually 8006">
             <input
               id="pve-url"
               className="input mono"
@@ -1338,7 +1310,7 @@ function ProxmoxConfigForm({
             <Field
               label="API token ID"
               htmlFor="pve-token-id"
-              hint="Format: user@realm!token-name"
+              hint="user@realm!token-name"
             >
               <input
                 id="pve-token-id"
@@ -1354,7 +1326,7 @@ function ProxmoxConfigForm({
             <Field
               label="API token secret"
               htmlFor="pve-token-secret"
-              hint="Shown only once when the token is created in Proxmox."
+              hint="Shown once in Proxmox"
             >
               <input
                 id="pve-token-secret"
@@ -1395,20 +1367,18 @@ function ProxmoxConfigForm({
         </div>
 
         <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-black/25 p-4 text-xs leading-relaxed text-zinc-400">
-          <p className="font-semibold text-zinc-200">How to create an API token</p>
+          <p className="font-medium text-zinc-200">Create an API token</p>
           <ol className="list-decimal space-y-2 pl-4 text-zinc-400">
             <li>
-              In Proxmox, open <span className="font-mono text-zinc-300">Datacenter → Permissions → Users</span> and
-              create a dedicated user such as <span className="font-mono text-zinc-300">dsd@pam</span>.
+              <span className="font-mono text-zinc-300">Datacenter → Permissions → Users</span> — create{' '}
+              <span className="font-mono text-zinc-300">dsd@pam</span>
             </li>
             <li>
-              Under <span className="font-mono text-zinc-300">Permissions → API Tokens</span>, add a token for that user
-              and copy the secret shown once.
+              <span className="font-mono text-zinc-300">Permissions → API Tokens</span> — add token, copy the secret
             </li>
             <li>
-              Grant the token <span className="font-mono text-zinc-300">PVEAuditor</span> for read-only visibility, or{' '}
-              <span className="font-mono text-zinc-300">PVEVMAdmin</span> / <span className="font-mono">PVEAdmin</span>{' '}
-              if you want power controls.
+              Grant <span className="font-mono text-zinc-300">PVEAuditor</span> for read-only,{' '}
+              <span className="font-mono text-zinc-300">PVEVMAdmin</span> for control
             </li>
           </ol>
           <p className="flex items-start gap-1.5 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">

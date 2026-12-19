@@ -256,7 +256,6 @@ export function DeployWizard({
       open
       onClose={onClose}
       title={`Deploy ${seed.name}`}
-      description={seed.description ?? `${initial.repo}:${tag || 'latest'}`}
       icon={Rocket}
       size="xl"
       footer={
@@ -285,7 +284,7 @@ export function DeployWizard({
 
         {/* Name + Engine */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Container / stack name" htmlFor="deploy-name" hint="Used for the compose service name and container name.">
+          <Field label="Container / stack name" htmlFor="deploy-name">
             <input
               id="deploy-name"
               className="input mono"
@@ -313,33 +312,24 @@ export function DeployWizard({
                   onClick={() => setEngine(eng)}
                   disabled={deploying}
                   className={classNames(
-                    'flex items-start gap-3 rounded-xl border p-3 text-left transition-all',
+                    'flex items-start gap-3 rounded-xl border p-3 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     active
-                      ? eng === 'podman'
-                        ? 'border-violet-500/45 bg-violet-500/[0.09] ring-1 ring-violet-500/20'
-                        : 'border-sky-500/45 bg-sky-500/[0.09] ring-1 ring-sky-500/20'
+                      ? 'border-[#5b72f5]/45 bg-[#5b72f5]/[0.09] ring-1 ring-[#5b72f5]/20'
                       : 'border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.04]',
                   )}
                 >
-                  <div
-                    className={classNames(
-                      'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border',
-                      eng === 'podman'
-                        ? 'border-violet-500/25 bg-violet-500/10 text-violet-300'
-                        : 'border-sky-500/25 bg-sky-500/10 text-sky-300',
-                    )}
-                  >
-                    {eng === 'podman' ? <Container className="size-4" /> : <Server className="size-4" />}
-                  </div>
+                  {eng === 'podman' ? (
+                    <Container className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                  ) : (
+                    <Server className="mt-0.5 size-4 shrink-0 text-neutral-400" />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold capitalize text-zinc-100">{eng}</span>
-                      {active && <Check className={eng === 'podman' ? 'size-4 text-violet-300' : 'size-4 text-sky-300'} />}
+                      <span className="text-sm font-medium capitalize text-zinc-100">{eng}</span>
+                      {active && <Check className="size-4 text-[#8b9bff]" />}
                     </div>
-                    <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">
-                      {eng === 'podman'
-                        ? 'Daemonless & rootless-friendly. The recommended default for homelabs.'
-                        : 'Runs through the Docker Engine system socket.'}
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {eng === 'podman' ? 'Rootful or rootless, per Linux user' : 'Docker Engine socket'}
                     </p>
                   </div>
                 </button>
@@ -353,7 +343,7 @@ export function DeployWizard({
           <Field
             label="Target Linux owner"
             htmlFor="deploy-owner"
-            hint="Root deploys rootful Podman. Enter a Linux user (e.g. a detected rootless socket owner) to deploy into their rootless Podman."
+            hint="root = rootful · user = rootless"
           >
             <input
               id="deploy-owner"
@@ -381,7 +371,6 @@ export function DeployWizard({
           <div className="mb-2 flex items-center justify-between">
             <div>
               <span className="text-xs font-medium text-zinc-300">Ports</span>
-              <p className="text-[11px] text-zinc-500">Publish host ports to container ports.</p>
             </div>
             <Button
               size="xs"
@@ -431,7 +420,7 @@ export function DeployWizard({
                     aria-label="Container port"
                   />
                   <select
-                    className="input mono h-8 w-[76px] px-2 text-xs"
+                    className="input mono h-8 w-19 px-2 text-xs"
                     value={row.proto}
                     onChange={(e) =>
                       setPortRows((rows) =>
@@ -463,7 +452,6 @@ export function DeployWizard({
           <div className="mb-2 flex items-center justify-between">
             <div>
               <span className="text-xs font-medium text-zinc-300">Volumes</span>
-              <p className="text-[11px] text-zinc-500">Persist data between container recreations.</p>
             </div>
             <Button
               size="xs"
@@ -522,7 +510,6 @@ export function DeployWizard({
           <div className="mb-2 flex items-center justify-between">
             <div>
               <span className="text-xs font-medium text-zinc-300">Environment variables</span>
-              <p className="text-[11px] text-zinc-500">Passed to the container at runtime.</p>
             </div>
             <Button
               size="xs"

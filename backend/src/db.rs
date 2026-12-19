@@ -121,6 +121,7 @@ impl Db {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
+    #[cfg(test)]
     pub fn open_in_memory() -> anyhow::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
@@ -138,6 +139,7 @@ impl Db {
         n == 0
     }
 
+    #[cfg(test)]
     pub fn count_users(&self) -> i64 {
         let c = self.lock().unwrap();
         c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0)).unwrap_or(0)

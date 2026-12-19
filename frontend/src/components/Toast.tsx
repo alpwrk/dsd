@@ -22,10 +22,10 @@ interface ToastApi {
 const ToastContext = createContext<ToastApi | null>(null);
 
 const styles: Record<ToastKind, { border: string; icon: typeof Info; iconColor: string }> = {
-  success: { border: 'border-emerald-500/30', icon: CheckCircle2, iconColor: 'text-emerald-400' },
-  error: { border: 'border-rose-500/30', icon: XCircle, iconColor: 'text-rose-400' },
-  info: { border: 'border-cyan-500/30', icon: Info, iconColor: 'text-cyan-400' },
-  warning: { border: 'border-amber-500/30', icon: TriangleAlert, iconColor: 'text-amber-400' },
+  success: { border: 'border-white/10', icon: CheckCircle2, iconColor: 'text-emerald-400' },
+  error: { border: 'border-white/10', icon: XCircle, iconColor: 'text-rose-400' },
+  info: { border: 'border-white/10', icon: Info, iconColor: 'text-[#8b9bff]' },
+  warning: { border: 'border-white/10', icon: TriangleAlert, iconColor: 'text-amber-400' },
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -68,7 +68,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 key={t.id}
                 role="status"
                 className={classNames(
-                  'pointer-events-auto flex animate-slide-up items-start gap-3 rounded-xl border bg-[#10141b]/95 px-3.5 py-3 shadow-2xl shadow-black/60 backdrop-blur',
+                  'pointer-events-auto flex animate-slide-up items-start gap-3 rounded-xl border bg-[#111113] px-4 py-3 shadow-lg shadow-black/50',
                   s.border,
                 )}
               >
@@ -82,7 +82,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => remove(t.id)}
-                  className="rounded-md p-0.5 text-zinc-500 transition-colors hover:bg-white/10 hover:text-zinc-200"
+                  className="rounded-md p-0.5 text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/10 hover:text-zinc-200"
                   aria-label="Dismiss notification"
                 >
                   <X className="size-3.5" />

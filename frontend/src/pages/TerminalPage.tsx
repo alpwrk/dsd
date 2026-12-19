@@ -102,8 +102,7 @@ export function TerminalPage() {
             <SquareTerminal className="size-4" />
           </div>
           <div className="hidden sm:block">
-            <p className="text-xs font-semibold leading-tight text-zinc-100">Terminal</p>
-            <p className="text-[10px] leading-tight text-zinc-500">Persistent host &amp; container shells</p>
+            <p className="text-xs font-medium leading-tight text-zinc-100">Terminal</p>
           </div>
         </div>
 
@@ -116,7 +115,7 @@ export function TerminalPage() {
               <div
                 key={target.key}
                 className={classNames(
-                  'group inline-flex max-w-[220px] shrink-0 items-center gap-1 rounded-lg border pl-2.5 pr-1 text-xs font-medium transition-colors',
+                  'group inline-flex max-w-[220px] shrink-0 items-center gap-1 rounded-lg border pl-2.5 pr-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   isActive
                     ? 'border-[#5b72f5]/45 bg-[#5b72f5]/15 text-[#f1f3f7]'
                     : 'border-white/[0.07] bg-white/[0.025] text-zinc-400 hover:border-white/15 hover:bg-white/[0.05] hover:text-zinc-200',
@@ -129,9 +128,9 @@ export function TerminalPage() {
                   title={`${resolved.label} — ${resolved.sublabel}`}
                 >
                   {target.mode === 'host' ? (
-                    <SquareTerminal className={classNames('size-3.5 shrink-0', isActive ? 'text-blue-300' : 'text-zinc-500')} />
+                    <SquareTerminal className={classNames('size-3.5 shrink-0', isActive ? 'text-[#8b9bff]' : 'text-zinc-500')} />
                   ) : (
-                    <Container className={classNames('size-3.5 shrink-0', isActive ? 'text-blue-300' : 'text-zinc-500')} />
+                    <Container className={classNames('size-3.5 shrink-0', isActive ? 'text-[#8b9bff]' : 'text-zinc-500')} />
                   )}
                   <span className="truncate">{resolved.label}</span>
                 </button>
@@ -139,7 +138,7 @@ export function TerminalPage() {
                   <button
                     type="button"
                     onClick={() => void closeTab(target.key)}
-                    className="rounded-md p-1 text-zinc-500 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+                    className="rounded-md p-1 text-zinc-500 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-rose-500/20 hover:text-rose-200"
                     aria-label={`Close ${resolved.label} tab`}
                     title="Close and terminate session"
                   >
@@ -152,7 +151,7 @@ export function TerminalPage() {
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-lg border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition-colors hover:border-[#5b72f5]/50 hover:bg-[#5b72f5]/10 hover:text-[#f1f3f7]"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#5b72f5]/50 hover:bg-[#5b72f5]/10 hover:text-[#f1f3f7]"
             title="Open a container shell in a new tab"
           >
             <Plus className="size-3.5" />
@@ -161,8 +160,8 @@ export function TerminalPage() {
         </div>
 
         <Link
-          to="/alerts?tab=settings"
-          className="hidden items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10px] text-neutral-400 transition-colors hover:border-white/20 hover:text-neutral-200 md:inline-flex"
+          to="/settings"
+          className="hidden items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10px] text-neutral-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-white/20 hover:text-neutral-200 md:inline-flex"
           title="Change terminal inactivity timeout in Settings"
         >
           <Clock className="size-3" />
@@ -470,11 +469,11 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.05] bg-[#080b10] px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           {status === 'open' ? (
-            <Badge tone="emerald" dot pulse>
+            <Badge tone="emerald" dot>
               Connected
             </Badge>
           ) : status === 'connecting' ? (
-            <Badge tone="amber" dot pulse>
+            <Badge tone="amber" dot>
               Connecting
             </Badge>
           ) : (
@@ -499,7 +498,7 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
               type="button"
               onClick={() => setFontSize((s) => Math.max(10, s - 1))}
               disabled={fontSize <= 10}
-              className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40"
+              className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40"
               aria-label="Decrease terminal font size"
               title="Decrease font size"
             >
@@ -510,7 +509,7 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
               type="button"
               onClick={() => setFontSize((s) => Math.min(22, s + 1))}
               disabled={fontSize >= 22}
-              className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40"
+              className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-zinc-400 transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40"
               aria-label="Increase terminal font size"
               title="Increase font size"
             >
@@ -537,7 +536,7 @@ function TerminalPane({ target, active }: { target: TerminalTarget; active: bool
       <div className="relative min-h-0 flex-1 bg-[#05070a]">
         <div ref={hostRef} className="terminal-host absolute inset-0 overflow-hidden pl-2 pr-1 pt-1.5" />
         {status === 'connecting' && (
-          <div className="pointer-events-none absolute bottom-3 right-4 z-10 flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-[#0d1016]/90 px-2.5 py-1 text-[11px] text-amber-200 shadow-lg backdrop-blur">
+          <div className="pointer-events-none absolute bottom-3 right-4 z-10 flex items-center gap-1.5 rounded-full border border-white/10 bg-[#111113]/90 px-2.5 py-1 text-[11px] text-amber-200">
             <Spinner className="size-3" />
             Opening PTY…
           </div>
@@ -613,7 +612,6 @@ function ContainerShellPicker({
       size="lg"
       icon={Container}
       title="Open container shell"
-      description="Choose a running container. DSD opens an interactive PTY inside it via docker exec / podman exec."
       footer={
         <>
           <Button variant="secondary" icon={RefreshCw} loading={loading && !containers} onClick={() => void load()}>
@@ -631,7 +629,7 @@ function ContainerShellPicker({
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
             <input
               className="input h-9 pl-8 text-xs"
-              placeholder="Search containers…"
+              placeholder="Search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search containers for shell"
@@ -643,7 +641,7 @@ function ContainerShellPicker({
               type="checkbox"
               checked={showStopped}
               onChange={(e) => setShowStopped(e.target.checked)}
-              className="size-3.5 accent-emerald-500"
+              className="size-3.5 accent-[#5b72f5]"
             />
             Show stopped
           </label>
@@ -675,11 +673,10 @@ function ContainerShellPicker({
           <EmptyState
             icon={Container}
             title="No containers found"
-            description="Deploy a container from Docker Hub or a Compose stack first, then open a shell here."
           />
         ) : filtered.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-xs text-zinc-500">
-            No containers match your filters. Try enabling “Show stopped” or clearing the search.
+            No containers match the filters
           </div>
         ) : (
           <div className="max-h-[380px] space-y-1.5 overflow-y-auto pr-0.5">
@@ -691,15 +688,14 @@ function ContainerShellPicker({
                   type="button"
                   onClick={() => onPick(c)}
                   className={classNames(
-                    'flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all',
+                    'flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     running
-                      ? 'border-white/[0.07] bg-white/[0.025] hover:border-emerald-500/35 hover:bg-emerald-500/[0.07]'
+                      ? 'border-white/[0.07] bg-white/[0.025] hover:border-white/20 hover:bg-white/[0.04]'
                       : 'border-white/[0.05] bg-white/[0.015] opacity-65 hover:border-white/15 hover:opacity-100',
                   )}
                 >
                   <StatusDot
                     status={running ? 'up' : 'unknown'}
-                    pulse={running}
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">

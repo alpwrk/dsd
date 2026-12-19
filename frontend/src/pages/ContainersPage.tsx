@@ -121,8 +121,6 @@ export function ContainersPage() {
     <div className="space-y-5">
       <PageHeader
         title="Containers & Stacks"
-        description="One unified view across Docker, rootful Podman and every rootless Podman socket on the host."
-        icon={Boxes}
         actions={
           <Link to="/appstore" className={buttonClasses('secondary', 'md')}>
             <Store className="size-4" />
@@ -312,7 +310,7 @@ function ContainersTab({
                 type="button"
                 onClick={() => setEngineFilter(opt.id)}
                 className={classNames(
-                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   engineFilter === opt.id
                     ? 'bg-white/[0.1] text-white shadow-sm'
                     : 'text-zinc-400 hover:text-zinc-200',
@@ -341,7 +339,7 @@ function ContainersTab({
               ))}
             </select>
             <select
-              className="input h-9 w-auto min-w-[126px] text-xs"
+              className="input h-9 w-auto min-w-32 text-xs"
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value as 'all' | 'running' | 'stopped')}
               aria-label="Filter by state"
@@ -387,7 +385,6 @@ function ContainersTab({
         <EmptyState
           icon={Container}
           title="No containers found"
-          description="No containers were reported by Docker or Podman. Deploy something from Docker Hub or create a Compose stack to get started."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Link to="/appstore" className={buttonClasses('primary', 'sm')}>
@@ -401,7 +398,6 @@ function ContainersTab({
         <EmptyState
           icon={Search}
           title="No containers match your filters"
-          description="Try a different engine, owner or search term."
           action={
             <Button variant="secondary" size="sm" icon={X} onClick={clearFilters}>
               Clear filters
@@ -415,7 +411,7 @@ function ContainersTab({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                     <th className="px-4 py-2.5 font-semibold">Container</th>
                     <th className="px-3 py-2.5 font-semibold">Engine</th>
                     <th className="px-3 py-2.5 font-semibold">Owner</th>
@@ -426,10 +422,9 @@ function ContainersTab({
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
                   {filtered.map((c) => {
-                    const running = isContainerRunning(c.state);
                     const busyRow = Boolean(busy[keyOf(c)]);
                     return (
-                      <tr key={keyOf(c)} className="group transition-colors hover:bg-white/[0.025]">
+                      <tr key={keyOf(c)} className="group transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="max-w-[300px] px-4 py-3">
                           <div className="flex items-center gap-2">
                             <span className="truncate font-medium text-zinc-100">{c.name}</span>
@@ -464,7 +459,7 @@ function ContainersTab({
                           </span>
                         </td>
                         <td className="max-w-[190px] px-3 py-3 align-top">
-                          <Badge tone={containerStateTone(c.state)} dot pulse={running}>
+                          <Badge tone={containerStateTone(c.state)} dot>
                             <span className="capitalize">{containerStateLabel(c.state)}</span>
                           </Badge>
                           <p className="mt-1 truncate text-[11px] text-zinc-500" title={c.status}>
@@ -501,7 +496,6 @@ function ContainersTab({
           {/* Mobile cards */}
           <div className="space-y-3 md:hidden">
             {filtered.map((c) => {
-              const running = isContainerRunning(c.state);
               const busyRow = Boolean(busy[keyOf(c)]);
               return (
                 <Card key={keyOf(c)} className="p-4">
@@ -520,7 +514,7 @@ function ContainersTab({
                       </div>
                       <p className="mt-1 break-all font-mono text-[11px] text-zinc-500">{c.image}</p>
                     </div>
-                    <Badge tone={containerStateTone(c.state)} dot pulse={running}>
+                    <Badge tone={containerStateTone(c.state)} dot>
                       <span className="capitalize">{containerStateLabel(c.state)}</span>
                     </Badge>
                   </div>
@@ -636,7 +630,7 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
   return (
     <section aria-label="Detected runtimes">
       <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+        <h2 className="text-xs font-medium tracking-normal text-zinc-500">
           Detected container runtimes
         </h2>
         {runtimes && (
@@ -677,8 +671,8 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
                     className={classNames(
                       'flex size-8 shrink-0 items-center justify-center rounded-lg border',
                       isPodman
-                        ? 'border-violet-500/20 bg-violet-500/10 text-violet-300'
-                        : 'border-sky-500/20 bg-sky-500/10 text-sky-300',
+                        ? 'border-white/[0.08] bg-white/[0.03] text-neutral-300'
+                        : 'border-white/[0.08] bg-white/[0.03] text-neutral-300',
                     )}
                   >
                     {isPodman ? <Container className="size-4" /> : <Server className="size-4" />}
@@ -879,11 +873,11 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     setSaveError(null);
     const name = (creating ? draftName : selectedName ?? '').trim();
     if (!name) {
-      setSaveError('Give your stack a name.');
+      setSaveError('Give your stack a name');
       return;
     }
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) {
-      setSaveError('Stack names may only contain letters, numbers, dots, dashes and underscores.');
+      setSaveError('Letters, numbers, dots, dashes and underscores only');
       return;
     }
     const yamlError = parseValidationError(composeText);
@@ -916,9 +910,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
         } else {
           toast.success(
             deploy ? `Stack "${name}" deployed` : `Stack "${name}" saved`,
-            deploy
-              ? `Compose up started on ${draftEngine}${owner ? ` as ${owner}` : ''}.`
-              : 'Saved to the stacks directory. Deploy it whenever you are ready.',
+            deploy ? `Started on ${draftEngine}${owner ? ` as ${owner}` : ''}` : undefined,
           );
         }
         const list = await loadStacks(true);
@@ -939,7 +931,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
         } else {
           toast.success(
             deploy ? `Stack "${name}" redeployed` : `Stack "${name}" saved`,
-            deploy ? 'Containers recreated with the updated compose.yaml.' : 'Changes saved without redeploying.',
+            deploy ? 'Containers recreated' : 'Changes saved',
           );
         }
         await loadStacks(true);
@@ -964,7 +956,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     setDeleting(true);
     try {
       await api(`/api/stacks/${encodeURIComponent(stack.name)}?remove_files=false`, { method: 'DELETE' });
-      toast.success(`Stack "${stack.name}" deleted`, 'Containers stopped and removed.');
+      toast.success(`Stack "${stack.name}" deleted`);
       setSelectedName(null);
       await loadStacks(true);
     } catch (err) {
@@ -1006,7 +998,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
           {loading && !stacks ? (
             <div className="space-y-2">
               {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-[74px] rounded-xl" />
+                <Skeleton key={i} className="h-[72px] rounded-xl" />
               ))}
             </div>
           ) : error && !stacks ? (
@@ -1026,16 +1018,15 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   type="button"
                   onClick={() => openStack(s)}
                   className={classNames(
-                    'w-full rounded-xl border p-3 text-left transition-all',
+                    'w-full rounded-xl border p-3 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     active
-                      ? 'border-emerald-500/35 bg-emerald-500/[0.08] ring-1 ring-emerald-500/15'
+                      ? 'border-[#5b72f5]/40 bg-[#5b72f5]/[0.08] ring-1 ring-[#5b72f5]/15'
                       : 'border-white/[0.06] bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.045]',
                   )}
                 >
                   <div className="flex items-center gap-2">
                     <StatusDot
                       status={s.status === 'running' ? 'up' : s.status === 'partial' ? 'warning' : 'unknown'}
-                      pulse={s.status === 'running'}
                     />
                     <span className="truncate text-sm font-medium text-zinc-100">{s.name}</span>
                     <span className="ml-auto shrink-0">
@@ -1080,7 +1071,6 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
           <EmptyState
             icon={Layers}
             title="Visual Compose Stacks"
-            description="Create a stack with the friendly visual form or hand-write compose.yaml — both stay in sync. Deploy to Docker or Podman (rootful or rootless) with one click."
             action={
               <Button variant="primary" icon={Plus} onClick={startCreate}>
                 New Stack
@@ -1116,7 +1106,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="truncate text-lg font-semibold text-white">{selectedStack?.name}</h2>
                     {selectedStack && (
-                      <Badge tone={stackStatusTone(selectedStack.status)} dot pulse={selectedStack.status === 'running'}>
+                      <Badge tone={stackStatusTone(selectedStack.status)} dot>
                         <span className="capitalize">{selectedStack.status}</span>
                       </Badge>
                     )}
@@ -1182,11 +1172,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
               <Field
                 label="Owner (Podman)"
                 htmlFor="stack-owner"
-                hint={
-                  draftEngine === 'podman'
-                    ? 'root = rootful; a Linux username = rootless Podman for that user.'
-                    : 'Docker stacks always deploy via the system Docker socket.'
-                }
+                hint={draftEngine === 'podman' ? 'root = rootful · user = rootless' : undefined}
               >
                 <input
                   id="stack-owner"
@@ -1221,7 +1207,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 type="button"
                 onClick={() => switchMode('visual')}
                 className={classNames(
-                  'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+                  'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   editorMode === 'visual'
                     ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
                     : 'text-zinc-400 hover:text-zinc-200',
@@ -1234,7 +1220,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 type="button"
                 onClick={() => switchMode('yaml')}
                 className={classNames(
-                  'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+                  'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   editorMode === 'yaml'
                     ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
                     : 'text-zinc-400 hover:text-zinc-200',
@@ -1280,9 +1266,7 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 </div>
               </div>
             ) : !visualModel ? (
-              <Notice tone="amber">
-                This compose file could not be parsed into the visual form. Edit it in the compose.yaml tab.
-              </Notice>
+              <Notice tone="amber">Could not parse into the visual form — edit compose.yaml directly</Notice>
             ) : (
               <div className="space-y-3">
                 {Object.keys(visualModel.extra).length > 0 && (
@@ -1295,7 +1279,6 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 {visualModel.services.length === 0 && (
                   <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center">
                     <p className="text-sm font-medium text-zinc-300">No services yet</p>
-                    <p className="mt-1 text-xs text-zinc-500">Add your first service to build the stack.</p>
                   </div>
                 )}
 
@@ -1422,7 +1405,7 @@ function ServiceCard({
         {/* Ports */}
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Ports</span>
+            <span className="text-xs font-medium tracking-normal text-zinc-500">Ports</span>
             <Button
               size="xs"
               variant="ghost"
@@ -1434,7 +1417,7 @@ function ServiceCard({
             </Button>
           </div>
           {svc.ports.length === 0 ? (
-            <p className="text-[11px] text-zinc-600">No ports published.</p>
+            <p className="text-[11px] text-zinc-600">No ports published</p>
           ) : (
             <div className="space-y-1.5">
               {svc.ports.map((p, i) => (
@@ -1467,7 +1450,7 @@ function ServiceCard({
         {/* Volumes */}
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Volumes</span>
+            <span className="text-xs font-medium tracking-normal text-zinc-500">Volumes</span>
             <Button
               size="xs"
               variant="ghost"
@@ -1479,7 +1462,7 @@ function ServiceCard({
             </Button>
           </div>
           {svc.volumes.length === 0 ? (
-            <p className="text-[11px] text-zinc-600">No volumes mounted.</p>
+            <p className="text-[11px] text-zinc-600">No volumes mounted</p>
           ) : (
             <div className="space-y-1.5">
               {svc.volumes.map((v, i) => (
@@ -1515,7 +1498,7 @@ function ServiceCard({
       {/* Environment */}
       <div className="mt-4">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Environment</span>
+          <span className="text-xs font-medium tracking-normal text-zinc-500">Environment</span>
           <Button
             size="xs"
             variant="ghost"
@@ -1527,7 +1510,7 @@ function ServiceCard({
           </Button>
         </div>
         {svc.env.length === 0 ? (
-          <p className="text-[11px] text-zinc-600">No environment variables.</p>
+          <p className="text-[11px] text-zinc-600">No environment variables</p>
         ) : (
           <div className="space-y-1.5">
             {svc.env.map((row, i) => (
@@ -1728,7 +1711,7 @@ function PodPortsEditor({
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Published ports</span>
+        <span className="text-xs font-medium tracking-normal text-zinc-500">Published ports</span>
         <Button
           size="xs"
           variant="ghost"
@@ -1740,7 +1723,7 @@ function PodPortsEditor({
         </Button>
       </div>
       {ports.length === 0 ? (
-        <p className="text-[11px] text-zinc-600">No published ports. The pod is reachable only inside its network.</p>
+        <p className="text-[11px] text-zinc-600">No published ports</p>
       ) : (
         <div className="space-y-1.5">
           {ports.map((port, i) => (
@@ -1784,7 +1767,7 @@ function PodLabelsEditor({
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Labels</span>
+        <span className="text-xs font-medium tracking-normal text-zinc-500">Labels</span>
         <Button
           size="xs"
           variant="ghost"
@@ -1796,7 +1779,7 @@ function PodLabelsEditor({
         </Button>
       </div>
       {labels.length === 0 ? (
-        <p className="text-[11px] text-zinc-600">No labels.</p>
+        <p className="text-[11px] text-zinc-600">No labels</p>
       ) : (
         <div className="space-y-1.5">
           {labels.map((row, i) => (
@@ -1856,7 +1839,6 @@ function PodMemberChips({ pod }: { pod: PodInfo }) {
         >
           <StatusDot
             status={m.state?.toLowerCase() === 'running' ? 'up' : 'unknown'}
-            pulse={m.state?.toLowerCase() === 'running'}
           />
           <span className="truncate">{m.name}</span>
           {m.state && <span className="text-zinc-600">{m.state}</span>}
@@ -2050,7 +2032,7 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
             <input
               className="input h-9 pl-8 text-xs"
-              placeholder="Search pods, members, labels, ports…"
+              placeholder="Search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search pods"
@@ -2089,7 +2071,6 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
         <EmptyState
           icon={Container}
           title="No Podman pods found"
-          description="No pods were reported by Podman. Create a pod to publish shared ports and group containers that should start and stop together."
           action={
             <Button variant="primary" size="sm" icon={Plus} onClick={() => setCreateOpen(true)}>
               Create Pod
@@ -2100,7 +2081,6 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
         <EmptyState
           icon={Search}
           title="No pods match your search"
-          description={`Nothing matched “${query}”.`}
           action={
             <Button variant="secondary" size="sm" icon={X} onClick={() => setQuery('')}>
               Clear search
@@ -2113,7 +2093,7 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1020px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10px] uppercase tracking-wider text-zinc-500">
+                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs tracking-normal text-zinc-500">
                     <th className="px-4 py-2.5 font-semibold">Pod</th>
                     <th className="px-3 py-2.5 font-semibold">Status</th>
                     <th className="px-3 py-2.5 font-semibold">Member containers</th>
@@ -2124,9 +2104,8 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 <tbody className="divide-y divide-white/[0.05]">
                   {filtered.map((pod) => {
                     const status = podStatusOf(pod);
-                    const running = isPodRunning(pod);
                     return (
-                      <tr key={keyOf(pod)} className="transition-colors hover:bg-white/[0.025]">
+                      <tr key={keyOf(pod)} className="transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
                         <td className="max-w-[260px] px-4 py-3 align-top">
                           <span className="truncate font-medium text-zinc-100">{pod.name}</span>
                           <PodBadges pod={pod} />
@@ -2137,7 +2116,7 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                           )}
                         </td>
                         <td className="px-3 py-3 align-top">
-                          <Badge tone={podStatusTone(status)} dot pulse={running}>
+                          <Badge tone={podStatusTone(status)} dot>
                             <span className="capitalize">{status}</span>
                           </Badge>
                           {pod.status && pod.status !== status && (
@@ -2169,7 +2148,6 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
           <div className="space-y-3 md:hidden">
             {filtered.map((pod) => {
               const status = podStatusOf(pod);
-              const running = isPodRunning(pod);
               return (
                 <Card key={keyOf(pod)} className="p-4">
                   <div className="flex items-start justify-between gap-2">
@@ -2177,20 +2155,20 @@ function PodsTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                       <span className="truncate text-sm font-semibold text-zinc-100">{pod.name}</span>
                       <PodBadges pod={pod} />
                     </div>
-                    <Badge tone={podStatusTone(status)} dot pulse={running}>
+                    <Badge tone={podStatusTone(status)} dot>
                       <span className="capitalize">{status}</span>
                     </Badge>
                   </div>
                   <div className="mt-3 space-y-2.5">
                     <div>
-                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+                      <p className="mb-1 text-xs font-medium tracking-normal text-zinc-600">
                         Member containers
                       </p>
                       <PodMemberChips pod={pod} />
                     </div>
                     {podLabelEntries(pod).length > 0 && (
                       <div>
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">Labels</p>
+                        <p className="mb-1 text-xs font-medium tracking-normal text-zinc-600">Labels</p>
                         <PodLabelChips pod={pod} />
                       </div>
                     )}
@@ -2261,11 +2239,11 @@ function CreatePodModal({
     setError(null);
     const cleanName = name.trim();
     if (!runtimeId) {
-      setError('No Podman runtime is available. Pick an available Podman socket first.');
+      setError('No Podman runtime available');
       return;
     }
     if (!cleanName || !POD_NAME_RE.test(cleanName)) {
-      setError('Pod names may only contain letters, numbers, dots, dashes and underscores, and must start with a letter or number.');
+      setError('Letters, numbers, dots, dashes and underscores — must start with a letter or number');
       return;
     }
     const cleanPorts = ports.map((p) => p.trim()).filter(Boolean);
@@ -2297,7 +2275,6 @@ function CreatePodModal({
       onClose={onClose}
       icon={Container}
       title="Create Pod"
-      description="A pod shares one network namespace: publish its ports once and add member containers to it."
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -2310,9 +2287,9 @@ function CreatePodModal({
       }
     >
       <form id="pod-create-form" onSubmit={onSubmit} className="space-y-4">
-        <Field label="Podman runtime" htmlFor="pod-create-runtime" hint="Rootful runs as root; rootless runs as the socket owner.">
+        <Field label="Podman runtime" htmlFor="pod-create-runtime" hint="Rootful or rootless socket">
           {podmanRuntimes.length === 0 ? (
-            <Notice tone="amber">No Podman runtimes detected. Install Podman (rootful or rootless), then refresh.</Notice>
+            <Notice tone="amber">No Podman runtime detected</Notice>
           ) : (
             <select
               id="pod-create-runtime"
@@ -2387,7 +2364,7 @@ function EditPodModal({
     setError(null);
     const cleanName = name.trim();
     if (!cleanName || !POD_NAME_RE.test(cleanName)) {
-      setError('Pod names may only contain letters, numbers, dots, dashes and underscores, and must start with a letter or number.');
+      setError('Letters, numbers, dots, dashes and underscores — must start with a letter or number');
       return;
     }
     const cleanPorts = ports.map((p) => p.trim()).filter(Boolean);
@@ -2424,7 +2401,6 @@ function EditPodModal({
       onClose={onClose}
       icon={Pencil}
       title="Edit Pod"
-      description="Rename the pod, adjust its published ports and labels. Saving recreates the pod, so pods with member containers need the force option below."
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -2444,12 +2420,12 @@ function EditPodModal({
             {pod.owner || 'root'}
           </span>
           <span className="font-mono text-zinc-600">{pod.runtime_id}</span>
-          <Badge tone={podStatusTone(podStatusOf(pod))} dot pulse={isPodRunning(pod)}>
+          <Badge tone={podStatusTone(podStatusOf(pod))} dot>
             <span className="capitalize">{podStatusOf(pod)}</span>
           </Badge>
         </div>
 
-        <Field label="Pod name" htmlFor="pod-edit-name" hint="Rename the pod. Leave unchanged to keep the current name.">
+        <Field label="Pod name" htmlFor="pod-edit-name" hint="Leave unchanged to keep the current name">
           <input
             id="pod-edit-name"
             className="input mono"
@@ -2472,7 +2448,7 @@ function EditPodModal({
             setPortsTouched(true);
           }}
           disabled={saving}
-          hint="Editing ports replaces all of the pod's published ports. Leave this untouched to keep the current ones."
+          hint="Leave unchanged to keep current ports"
         />
         <PodLabelsEditor labels={labels} onChange={setLabels} disabled={saving} />
 
@@ -2486,8 +2462,8 @@ function EditPodModal({
           />
           <span>
             <span className="block text-sm font-medium text-zinc-200">Force recreate</span>
-            <span className="mt-0.5 block text-xs leading-relaxed text-zinc-500">
-              Required when the pod has member containers: recreates the pod together with its containers.
+            <span className="mt-0.5 block text-xs text-zinc-500">
+              Required with member containers — recreates pod and containers
             </span>
           </span>
         </label>
