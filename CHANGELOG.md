@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.23] - 2026-12-20
+### Changed
+- **Sidebar collapse button** (`Layout.tsx`): reverted the wider hit area to the original size.
+- **Distro logo** (`Layout.tsx`): now shown after the hostname (`hostname [logo]`).
+
 ## [0.1.20] - 2026-12-20
 (Includes the changes developed as 0.1.13.)
 ### Added

@@ -150,7 +150,7 @@ export function Layout() {
                   <button
                     type="button"
                     onClick={() => setCollapsed((c) => !c)}
-                    className="hidden h-6 w-16 shrink-0 items-center justify-end pr-1.5 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:inline-flex"
+                    className="hidden size-6 shrink-0 items-center justify-center text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:inline-flex"
                     title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                     aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                   >
@@ -311,10 +311,10 @@ export function Layout() {
             <Menu className="size-4" />
           </button>
 
-          <DistroLogo osId={snapshot?.os_id} />
           <span className="mono min-w-0 truncate text-xs font-semibold text-[#ffffff]">
             {snapshot?.hostname || 'DSD'}
           </span>
+          <DistroLogo osId={snapshot?.os_id} />
           <NotificationBell />
         </header>
 
