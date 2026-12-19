@@ -637,7 +637,26 @@ pub async fn collect_hardware_specs() -> HardwareSpecs {
             _ => name,
         }
     };
-    let kernel = System::kernel_version().unwrap_or_default();
+    let kernel_ver = System::kernel_version().unwrap_or_default();
+    let kernel_name = std::fs::read_to_string("/proc/sys/kernel/ostype")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            match std::env::consts::OS {
+                "linux" => "Linux".to_string(),
+                "macos" => "Darwin".to_string(),
+                "freebsd" => "FreeBSD".to_string(),
+                other => other.to_string(),
+            }
+        });
+    let kernel = if kernel_ver.is_empty() {
+        kernel_name
+    } else if kernel_ver.to_lowercase().starts_with(&kernel_name.to_lowercase()) {
+        kernel_ver
+    } else {
+        format!("{kernel_name} {kernel_ver}")
+    };
 
     HardwareSpecs {
         cpu_model,

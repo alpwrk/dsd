@@ -1,34 +1,34 @@
-<img src="assets/icon.svg" width="64" height="64" alt="DSD Logo">
+<img src="assets/icon.png" width="72" height="72" alt="dsd">
 
-# DSD — Dank Server Dashboard
+# dsd
 
-A lightweight, single-binary homelab server dashboard & management plane built in **Rust (`axum` + SQLite)** with an embedded **React + TypeScript + Tailwind CSS** frontend, designed for older/constrained hardware and seamless access over **Tailscale**.
+Dank Server Dashboard (dsd) is a lightweight homelab server dashboard built as a single Rust binary with an embedded React frontend. It monitors system telemetry, manages Docker and Podman containers, stacks, and pods, checks image and host OS updates, sets up Tailscale, browses Docker Hub, manages Linux/dashboard users and systemd services, and provides persistent web terminals and webhook alerts.
 
-## Features
-- **Live System Telemetry:** CPU, RAM/Swap, Disk, Network, Temperatures, and SQLite-backed history charts.
-- **Unified Docker + Podman Engine:** Auto-detects Docker, rootful Podman, and per-user rootless Podman sockets; manage Compose stacks with a bidirectional visual/YAML editor.
-- **Docker Hub App Store:** Featured homelab templates + live Docker Hub search with guided deploy to Docker or Podman.
-- **Update Center:** Zero-pull OCI registry `HEAD` digest checking (Docker Hub, GHCR, LSCR, Quay) + 1-click container/stack updates.
-- **Seamless Tailscale GUI Wizard:** Auto-detects Tailscale, offers 1-click installation with live logs, browser auth flow, and `tailscale serve` HTTPS setup.
-- **Users & Per-User Services:** Linux users, groups, SSH keys, linger control, per-user rootless Podman & `systemd --user` services, plus DSD RBAC & audit log.
-- **Infrastructure, Terminal & Alerts:** Bookmarks + health prober, systemd (`journalctl`), optional Proxmox VE, `xterm.js` web terminal, and webhook alerts.
+Built for fun with AI. Still under development.
 
-## Quick Start
+## Install
 
-### Install (prebuilt binary, recommended for old/low-power machines)
-Downloads a single static binary from the latest GitHub release - nothing is compiled on your machine:
-
-```bash
+```sh
 curl -fsSL https://raw.githubusercontent.com/piskevalee-cpu/dsd/main/install.sh | sh
 ```
 
-The installer checks dependencies first and offers to install missing ones (curl/wget, tar, gzip, ca-certificates, coreutils), verifies the SHA-256 checksum, installs to `/usr/local/bin` (or `~/.local/bin`), and optionally registers the `dsd` systemd service on port 8440. Useful flags: `--dry-run` (print the plan, change nothing), `--yes` (unattended), `--version 0.1.4`, `--no-service`, `--uninstall`. For private repos, pass `DSD_GITHUB_TOKEN=...`. Run `sh install.sh --help` for all options. Tests: `sh tests/install_test.sh`.
+Useful flags: `--dry-run`, `--yes`, `--version <ver>`, `--no-service`, `--uninstall`. Run `sh install.sh --help` for all options.
 
-### Build from source
-```bash
+## Build from source
+
+Requires Rust (stable) and Node.js.
+
+```sh
+git clone https://github.com/piskevalee-cpu/dsd.git
+cd dsd
 make build
 ./target/release/dsd
 ```
 
-## Versioning
-This project uses Semantic Versioning tracked in [`VERSION`](VERSION) and [`CHANGELOG.md`](CHANGELOG.md).
+## Credits
+
+- [OpenCode](https://opencode.ai) for the pixel wordmark logo inspiration
+- [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), CC BY 4.0
+- [JetBrains Mono](https://www.jetbrains.com/lp/mono/)
+- [Tailscale](https://tailscale.com), [Docker](https://www.docker.com), [Podman](https://podman.io)
+- [xterm.js](https://xtermjs.org), [Lucide](https://lucide.dev), [axum](https://github.com/tokio-rs/axum)

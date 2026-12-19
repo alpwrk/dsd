@@ -556,7 +556,11 @@ export function OverviewPage() {
 
                   <HardwareRow label="Operating system">
                     <p className="text-sm font-semibold text-[#ffffff]">{hardware.os_name || '—'}</p>
-                    {hardware.kernel && <p className="mt-0.5 font-mono text-xs text-[#8c8c8c]">{hardware.kernel}</p>}
+                    {hardware.kernel && (
+                      <p className="mt-0.5 font-mono text-xs text-[#8c8c8c]">
+                        {/^kernel\b/i.test(hardware.kernel) ? hardware.kernel : `Kernel ${hardware.kernel}`}
+                      </p>
+                    )}
                   </HardwareRow>
 
                   <HardwareRow label="Graphics">

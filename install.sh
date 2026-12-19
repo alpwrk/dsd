@@ -542,6 +542,37 @@ mkdir -p "$WORK" || die "cannot create temporary directory $WORK"
 trap 'rm -rf "$WORK"' EXIT INT TERM
 
 # ===================================================================== main
+print_logo() {
+    # Pure ASCII source emitting UTF-8 block glyphs matching assets/icon.png
+    _B='\342\226\210'  # U+2588 FULL BLOCK
+    _M='\342\226\223'  # U+2593 DARK SHADE
+    _S='\342\226\222'  # U+2592 MEDIUM SHADE
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+        _W='\033[38;2;239;239;239m'
+        _G='\033[38;2;204;204;204m'
+        _D='\033[38;2;65;65;65m'
+        _R='\033[0m'
+        printf '\n'
+        printf "  ${_W}      ${_B}${_B}                  ${_B}${_B}${_R}\n"
+        printf "  ${_W}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_R}\n"
+        printf "  ${_W}${_B}${_B}    ${_B}${_B}  ${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_W}    ${_B}${_B}    ${_B}${_B}${_R}\n"
+        printf "  ${_G}${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}  ${_B}${_B}${_W}${_B}${_B}${_B}${_B}${_B}${_B}  ${_G}${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}${_R}\n"
+        printf "  ${_G}${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}    ${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}  ${_B}${_B}${_D}${_B}${_B}${_B}${_B}${_G}${_B}${_B}${_R}\n"
+        printf "  ${_G}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_R}\n"
+        printf '\n'
+    else
+        printf '\n'
+        printf "        ${_B}${_B}                  ${_B}${_B}\n"
+        printf "  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}  ${_B}${_B}${_B}${_B}${_B}${_B}${_B}${_B}\n"
+        printf "  ${_B}${_B}    ${_B}${_B}  ${_B}${_B}${_S}${_S}${_S}${_S}    ${_B}${_B}    ${_B}${_B}\n"
+        printf "  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}  ${_M}${_M}${_B}${_B}${_B}${_B}${_B}${_B}  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}\n"
+        printf "  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}    ${_S}${_S}${_S}${_S}${_M}${_M}  ${_M}${_M}${_S}${_S}${_S}${_S}${_M}${_M}\n"
+        printf "  ${_M}${_M}${_M}${_M}${_M}${_M}${_M}${_M}  ${_M}${_M}${_M}${_M}${_M}${_M}${_M}${_M}  ${_M}${_M}${_M}${_M}${_M}${_M}${_M}${_M}\n"
+        printf '\n'
+    fi
+}
+
+print_logo
 log "DSD installer - single static binary, no compilation"
 log "  repo: $REPO   arch: $ARCH_RAW -> $ASSET_ARCH   port: $PORT"
 [ "$DRY_RUN" = 1 ] && log "  mode: DRY RUN (nothing will be changed)"

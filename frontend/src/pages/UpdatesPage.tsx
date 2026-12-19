@@ -6,6 +6,7 @@ import {
   classNames,
   formatDateTime,
   formatRelative,
+  parseDate,
   shortDigest,
 } from '../lib/format';
 import type { ContainerUpdate, HostUpdateApplyResponse, HostUpdateStatus, UpdatesResponse } from '../types';
@@ -101,6 +102,29 @@ export function UpdatesPage() {
     const el = hostOutputRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [hostStatus?.output]);
+
+  const HOST_LOG_TTL_MS = 5 * 60 * 1000;
+  const [hostLogExpired, setHostLogExpired] = useState(false);
+
+  useEffect(() => {
+    if (!hostStatus || hostStatus.running) {
+      setHostLogExpired(false);
+      return;
+    }
+    const finishedDate = parseDate(hostStatus.finished_at ?? hostStatus.started_at);
+    if (!finishedDate) {
+      setHostLogExpired(false);
+      return;
+    }
+    const remaining = finishedDate.getTime() + HOST_LOG_TTL_MS - Date.now();
+    if (remaining <= 0) {
+      setHostLogExpired(true);
+      return;
+    }
+    setHostLogExpired(false);
+    const id = window.setTimeout(() => setHostLogExpired(true), remaining);
+    return () => window.clearTimeout(id);
+  }, [hostStatus, HOST_LOG_TTL_MS]);
 
   const applyHostPackages = async (sudoPassword: string) => {
     setHostApplying(true);
@@ -325,7 +349,9 @@ export function UpdatesPage() {
           </div>
         )}
 
-        {hostStatus && (hostStatus.running || hostStatus.output || hostStatus.error) && (
+        {hostStatus &&
+          !hostLogExpired &&
+          (hostStatus.running || hostStatus.output || hostStatus.error) && (
           <div className="mt-4 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-medium text-[#d4d4d4]">Host OS update</p>

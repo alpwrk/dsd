@@ -99,6 +99,10 @@ export function Layout() {
   }, [location.pathname]);
 
   useEffect(() => {
+    document.title = snapshot?.hostname || 'dsd';
+  }, [snapshot?.hostname]);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem('dsd.sidebar.collapsed', collapsed ? '1' : '0');
     } catch {

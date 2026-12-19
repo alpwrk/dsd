@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-19
+### Changed
+- **Kernel name in Hardware** (`backend/src/collectors/system.rs`, `OverviewPage.tsx`): includes the kernel sysname (e.g. `Kernel Linux 6.12.0-...`) alongside the release version.
+- **Auto-hide completed Host OS update logs** (`UpdatesPage.tsx`): stops showing host OS update logs 5 minutes after completion.
+- **New pixel-block `dsd` logo and favicon** (`assets/icon.png`, `assets/icon.svg`, `frontend/public/favicon.svg`, `Logo.tsx`): adopted the two-tone monochrome pixel `dsd` mark.
+- **Browser tab title** (`Layout.tsx`, `frontend/index.html`): displays the machine hostname dynamically once telemetry loads (defaulting to `dsd`).
+- **Installer banner** (`install.sh`): prints the pixel-block `dsd` logo at startup (3-tone ANSI grayscale on TTY, Unicode block fallback when non-TTY or `NO_COLOR` is set).
+- **Minimal README** (`README.md`): trimmed down to a concise description, install command, build instructions, and credits.
+
 ## [0.1.9] - 2026-12-19
 ### Added
 - **Multi-account & container persistent terminals** (`backend/src/terminal.rs`, `backend/src/ws.rs`, `TerminalContext.tsx`, `TerminalPage.tsx`): added `mode=user` support validated against `/etc/passwd` (`su - <user>` / `sudo -n -u <user> -i`), dynamic detection of the account DSD runs under, a unified **New** modal (**Containers** / **Accounts** / **DSD account shell**), and a **Clear** action that terminates and restarts a fresh PTY session. Sessions stay alive until manually closed or idle timeout expires.
