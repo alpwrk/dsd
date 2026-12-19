@@ -2,6 +2,8 @@
   <img src="assets/logo.png" width="220" alt="dsd">
 </p>
 
+#
+
 Dank Server Dashboard (dsd) is a lightweight homelab server dashboard built as a single Rust binary with an embedded React frontend. It monitors system telemetry, manages Docker and Podman containers, stacks, and pods, checks image and host OS updates, sets up Tailscale, browses Docker Hub, manages Linux/dashboard users and systemd services, and provides persistent web terminals and webhook alerts.
 
 Built for fun with AI. Still under development.
