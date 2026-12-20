@@ -34,14 +34,15 @@ pub fn discover_candidates() -> Vec<RuntimeCandidate> {
     }
     push("docker-system", "docker", "system", "root", Some(0), "/var/run/docker.sock");
     push("podman-system", "podman", "system", "root", Some(0), "/run/podman/podman.sock");
+    let passwd = util::parse_passwd();
     // Current user's XDG runtime
     if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
         let me = util::current_uid();
-        let uname = util::parse_passwd().into_iter().find(|e| e.uid == me).map(|e| e.username).unwrap_or_else(|| "current".into());
-        push(&format!("podman-user-{me}"), "podman", "rootless", &uname, Some(me), &format!("{xdg}/podman/podman.sock"));
+        let uname = passwd.iter().find(|e| e.uid == me).map(|e| e.username.as_str()).unwrap_or("current");
+        push(&format!("podman-user-{me}"), "podman", "rootless", uname, Some(me), &format!("{xdg}/podman/podman.sock"));
     }
     // Per-user rootless sockets
-    for e in util::parse_passwd() {
+    for e in &passwd {
         if e.uid >= 1000 {
             push(&format!("podman-user-{}", e.uid), "podman", "rootless", &e.username, Some(e.uid),
                 &format!("/run/user/{}/podman/podman.sock", e.uid));
@@ -79,33 +80,51 @@ pub async fn unix_request(socket: &str, method: &str, path: &str, body: Option<&
     };
     tokio::time::timeout(std::time::Duration::from_secs(30), read_fut).await.map_err(|_| "timeout talking to container runtime".to_string())??;
 
-    // Split headers/body
+    // Split headers/body without copying headers to a lowercased String.
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("malformed runtime response")?;
-    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
-    let mut body_bytes = raw[split + 4..].to_vec();
-    let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let lower = head.to_ascii_lowercase();
-    if lower.contains("transfer-encoding: chunked") {
-        body_bytes = decode_chunked(&body_bytes);
-    }
+    let head = &raw[..split];
+    let status: u16 = head
+        .split(|&b| b == b'\n')
+        .next()
+        .and_then(|line| line.split(|&b| b == b' ' || b == b'\t').filter(|p| !p.is_empty()).nth(1))
+        .and_then(|s| std::str::from_utf8(s).ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let is_chunked = head.split(|&b| b == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if let Some(colon) = line.iter().position(|&b| b == b':') {
+            let k = line[..colon].trim_ascii();
+            let v = line[colon + 1..].trim_ascii();
+            k.eq_ignore_ascii_case(b"transfer-encoding")
+                && v.windows(7).any(|w| w.eq_ignore_ascii_case(b"chunked"))
+        } else {
+            false
+        }
+    });
+    let body_bytes = if is_chunked {
+        decode_chunked(&raw[split + 4..])
+    } else {
+        raw.drain(..split + 4);
+        raw
+    };
     Ok((status, body_bytes))
 }
 
 fn decode_chunked(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(data.len());
     let mut pos = 0usize;
     while pos < data.len() {
-        // find CRLF line end
-        let mut end = pos;
-        while end + 1 < data.len() && !(data[end] == b'\r' && data[end + 1] == b'\n') { end += 1; }
-        if end + 1 >= data.len() { break; }
-        let size_str = String::from_utf8_lossy(&data[pos..end]).trim().split(';').next().unwrap_or("0").to_string();
-        let size = usize::from_str_radix(&size_str, 16).unwrap_or(0);
+        let Some(rel_end) = data[pos..].windows(2).position(|w| w == b"\r\n") else { break };
+        let end = pos + rel_end;
+        let line = &data[pos..end];
+        let hex_part = line.split(|&b| b == b';').next().unwrap_or(b"").trim_ascii();
+        let Ok(hex_str) = std::str::from_utf8(hex_part) else { break };
+        let Ok(size) = usize::from_str_radix(hex_str, 16) else { break };
         if size == 0 { break; }
         let start = end + 2;
-        let finish = (start + size).min(data.len());
+        let finish = start.saturating_add(size).min(data.len());
         out.extend_from_slice(&data[start..finish]);
-        pos = finish + 2; // skip trailing CRLF
+        pos = finish.saturating_add(2);
     }
     out
 }
@@ -208,6 +227,13 @@ fn map_container(v: &Value, rt: &RuntimeInfo, update: Option<bool>) -> Container
 
 pub async fn list_containers(state: &AppState) -> Vec<ContainerInfo> {
     let runtimes = discover_runtimes(state).await;
+    // Batch-load update cache once instead of issuing 2N SQLite queries.
+    let updates_map: std::collections::HashMap<(String, String), bool> = state
+        .db
+        .list_updates()
+        .into_iter()
+        .map(|u| ((u.runtime_id, u.container_id), u.update_available))
+        .collect();
     let mut out = Vec::new();
     for rt in runtimes.iter().filter(|r| r.available) {
         let (status, body) = match unix_request(&rt.socket, "GET", "/containers/json?all=true", None).await {
@@ -217,10 +243,12 @@ pub async fn list_containers(state: &AppState) -> Vec<ContainerInfo> {
         if !(200..300).contains(&status) { continue; }
         if let Ok(arr) = serde_json::from_slice::<Vec<Value>>(&body) {
             for v in &arr {
-                let cid = v.get("Id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let short = cid.chars().take(12).collect::<String>();
-                let upd = state.db.updates_for(&rt.id, &cid).map(|(u, _, _)| u)
-                    .or_else(|| state.db.updates_for(&rt.id, &short).map(|(u, _, _)| u));
+                let cid = v.get("Id").and_then(|x| x.as_str()).unwrap_or("");
+                let short: String = cid.chars().take(12).collect();
+                let upd = updates_map
+                    .get(&(rt.id.clone(), cid.to_string()))
+                    .copied()
+                    .or_else(|| updates_map.get(&(rt.id.clone(), short)).copied());
                 out.push(map_container(v, rt, upd));
             }
         }

@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -12,16 +13,26 @@ import { Logo } from './components/Logo';
 import { Button, Spinner } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { ContainersPage } from './pages/ContainersPage';
-import { AppStorePage } from './pages/AppStorePage';
-import { UpdatesPage } from './pages/UpdatesPage';
-import { TailscalePage } from './pages/TailscalePage';
-import { UsersPage } from './pages/UsersPage';
-import { InfrastructurePage } from './pages/InfrastructurePage';
-import { TerminalPage } from './pages/TerminalPage';
-import { FilesPage } from './pages/FilesPage';
-import { AlertsPage } from './pages/AlertsPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const ContainersPage = lazy(() => import('./pages/ContainersPage').then((m) => ({ default: m.ContainersPage })));
+const AppStorePage = lazy(() => import('./pages/AppStorePage').then((m) => ({ default: m.AppStorePage })));
+const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((m) => ({ default: m.UpdatesPage })));
+const TailscalePage = lazy(() => import('./pages/TailscalePage').then((m) => ({ default: m.TailscalePage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const InfrastructurePage = lazy(() => import('./pages/InfrastructurePage').then((m) => ({ default: m.InfrastructurePage })));
+const TerminalPage = lazy(() => import('./pages/TerminalPage').then((m) => ({ default: m.TerminalPage })));
+const FilesPage = lazy(() => import('./pages/FilesPage').then((m) => ({ default: m.FilesPage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+
+function PageLoader() {
+  return (
+    <div className="flex min-h-[40vh] w-full items-center justify-center gap-2 text-sm text-[#b3b3b3]">
+      <Spinner className="size-4" />
+      Loading…
+    </div>
+  );
+}
 
 function BootScreen() {
   return (
@@ -62,22 +73,24 @@ function AppRoutes() {
         <StatusProvider>
           <TerminalProvider>
             <FileManagerProvider>
-              <Routes>
-                <Route element={<Layout />}>
-                  <Route index element={<OverviewPage />} />
-                  <Route path="containers" element={<ContainersPage />} />
-                  <Route path="appstore" element={<AppStorePage />} />
-                  <Route path="updates" element={<UpdatesPage />} />
-                  <Route path="tailscale" element={<TailscalePage />} />
-                  <Route path="infrastructure" element={<InfrastructurePage />} />
-                  <Route path="terminal" element={<TerminalPage />} />
-                  <Route path="files" element={<FilesPage />} />
-                  <Route path="users" element={<UsersPage />} />
-                  <Route path="alerts" element={<AlertsPage />} />
-                  <Route path="settings" element={<SettingsPage />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Route>
-              </Routes>
+              <Suspense fallback={<PageLoader />}>
+                <Routes>
+                  <Route element={<Layout />}>
+                    <Route index element={<OverviewPage />} />
+                    <Route path="containers" element={<ContainersPage />} />
+                    <Route path="appstore" element={<AppStorePage />} />
+                    <Route path="updates" element={<UpdatesPage />} />
+                    <Route path="tailscale" element={<TailscalePage />} />
+                    <Route path="infrastructure" element={<InfrastructurePage />} />
+                    <Route path="terminal" element={<TerminalPage />} />
+                    <Route path="files" element={<FilesPage />} />
+                    <Route path="users" element={<UsersPage />} />
+                    <Route path="alerts" element={<AlertsPage />} />
+                    <Route path="settings" element={<SettingsPage />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Route>
+                </Routes>
+              </Suspense>
             </FileManagerProvider>
           </TerminalProvider>
         </StatusProvider>

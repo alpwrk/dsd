@@ -23,17 +23,27 @@ pub fn verify_password(pw: &str, stored: &str) -> bool {
     }
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize]);
+        out.push(HEX[(b & 0x0f) as usize]);
+    }
+    String::from_utf8(out).expect("hex bytes are valid ASCII")
+}
+
 /// Random hex session token (32 bytes entropy). The DB stores only its SHA-256.
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    hex_encode(&bytes)
 }
 
 pub fn token_hash(token: &str) -> String {
     let mut h = Sha256::new();
     h.update(token.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hex_encode(&h.finalize())
 }
 
 pub fn parse_cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {

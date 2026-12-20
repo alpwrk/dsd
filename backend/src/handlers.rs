@@ -67,12 +67,19 @@ fn ok_json(v: Value) -> Response { Json(v).into_response() }
 // ---------------- Health & Auth ----------------
 
 pub async fn health(State(_state): State<AppState>) -> Response {
-    ok_json(json!({
-        "status": "ok",
-        "version": env!("CARGO_PKG_VERSION"),
-        "hostname": hostname(),
-        "needs_setup": false,
-    }))
+    #[derive(serde::Serialize)]
+    struct HealthResp {
+        status: &'static str,
+        version: &'static str,
+        hostname: String,
+        needs_setup: bool,
+    }
+    Json(HealthResp {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+        hostname: hostname(),
+        needs_setup: false,
+    }).into_response()
 }
 
 #[derive(Deserialize)]
@@ -145,15 +152,22 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
 }
 
 pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    #[derive(serde::Serialize)]
+    struct MeResp {
+        user: Option<UserInfo>,
+        needs_setup: bool,
+        auth_mode: String,
+        tailscale_auth: bool,
+    }
     let user = state.authenticate(&headers);
     let mode = state.auth_mode();
     let ts = state.config.tailscale_auth && headers.contains_key("tailscale-user-login");
-    ok_json(json!({
-        "user": user,
-        "needs_setup": false,
-        "auth_mode": mode,
-        "tailscale_auth": ts,
-    }))
+    Json(MeResp {
+        user,
+        needs_setup: false,
+        auth_mode: mode,
+        tailscale_auth: ts,
+    }).into_response()
 }
 
 // ---------------- Metrics ----------------
@@ -178,6 +192,10 @@ pub async fn metrics_current(State(state): State<AppState>, headers: HeaderMap) 
 pub struct HistoryQuery { pub range: Option<String> }
 
 pub async fn metrics_history(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HistoryQuery>) -> ApiResult<Response> {
+    #[derive(serde::Serialize)]
+    struct HistoryResp {
+        points: Vec<HistoryPoint>,
+    }
     state.require(&headers, "viewer")?;
     let now = now_ts();
     let secs = match q.range.as_deref() {
@@ -185,27 +203,26 @@ pub async fn metrics_history(State(state): State<AppState>, headers: HeaderMap, 
         Some("7d") => 7 * 24 * 3600,
         _ => 3600,
     };
-    let points = state.db.metrics_history(now - secs);
-    // Downsample very large ranges so payloads stay sane (7d at 2s = 300k pts)
-    let points = if points.len() > 5000 {
-        let step = (points.len() / 5000).max(1);
-        points.into_iter().step_by(step).collect::<Vec<_>>()
-    } else { points };
-    Ok(ok_json(json!({ "points": points })))
+    let points = state.db.metrics_history_downsampled(now - secs, 5000);
+    Ok(Json(HistoryResp { points }).into_response())
 }
 
 // ---------------- Runtimes & Containers ----------------
 
 pub async fn runtimes(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    #[derive(serde::Serialize)]
+    struct RuntimesResp { runtimes: Vec<RuntimeInfo> }
     state.require(&headers, "viewer")?;
     let rt = cont::discover_runtimes(&state).await;
-    Ok(ok_json(json!({ "runtimes": rt })))
+    Ok(Json(RuntimesResp { runtimes: rt }).into_response())
 }
 
 pub async fn containers(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    #[derive(serde::Serialize)]
+    struct ContainersResp { containers: Vec<ContainerInfo> }
     state.require(&headers, "viewer")?;
     let list = cont::list_containers(&state).await;
-    Ok(ok_json(json!({ "containers": list })))
+    Ok(Json(ContainersResp { containers: list }).into_response())
 }
 
 pub async fn container_action(
@@ -332,6 +349,81 @@ pub struct SearchQuery {
     pub category: Option<String>,
     pub official: Option<bool>,
     pub verified: Option<bool>,
+    pub refresh: Option<String>,
+}
+
+const HUB_CACHE_MAX_ENTRIES: usize = 128;
+const HUB_SEARCH_TTL_SECS: u64 = 300;
+const HUB_REPO_TTL_SECS: u64 = 600;
+
+struct HubCacheEntry {
+    body: String,
+    stored_at: std::time::Instant,
+}
+
+fn hub_cache_get(
+    store: &std::sync::Mutex<HashMap<String, HubCacheEntry>>,
+    key: &str,
+    ttl_secs: u64,
+) -> Option<String> {
+    let map = store.lock().ok()?;
+    let entry = map.get(key)?;
+    if entry.stored_at.elapsed().as_secs() < ttl_secs {
+        Some(entry.body.clone())
+    } else {
+        None
+    }
+}
+
+fn hub_cache_put(
+    store: &std::sync::Mutex<HashMap<String, HubCacheEntry>>,
+    key: String,
+    body: String,
+) {
+    if let Ok(mut map) = store.lock() {
+        if map.len() >= HUB_CACHE_MAX_ENTRIES && !map.contains_key(&key) {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, v)| v.stored_at)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        map.insert(
+            key,
+            HubCacheEntry {
+                body,
+                stored_at: std::time::Instant::now(),
+            },
+        );
+    }
+}
+
+fn hub_search_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HubCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn hub_repo_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HubCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn hub_tags_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HubCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn cached_json_response(body: String) -> Response {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        body,
+    )
+        .into_response()
 }
 
 fn parse_pull_label(s: &str) -> u64 {
@@ -353,6 +445,7 @@ pub async fn appstore_search(State(state): State<AppState>, headers: HeaderMap, 
     let page = q.page.unwrap_or(1).max(1);
     let page_size = q.size.unwrap_or(24).clamp(1, 50);
     let from = (page - 1) * page_size;
+    let force_refresh = matches!(q.refresh.as_deref(), Some("1") | Some("true"));
 
     let mut params = vec![
         format!("from={from}"),
@@ -373,11 +466,43 @@ pub async fn appstore_search(State(state): State<AppState>, headers: HeaderMap, 
     }
 
     let url = format!("https://hub.docker.com/api/search/v3/catalog/search?{}", params.join("&"));
+    if !force_refresh {
+        if let Some(hit) = hub_cache_get(hub_search_cache(), &url, HUB_SEARCH_TTL_SECS) {
+            return Ok(cached_json_response(hit));
+        }
+    }
+
+    #[derive(serde::Serialize)]
+    struct HubItem<'a> {
+        name: &'a str,
+        publisher: &'a str,
+        description: &'a str,
+        logo_url: Option<&'a str>,
+        star_count: u64,
+        pull_count: u64,
+        pull_count_label: Option<&'a str>,
+        is_official: bool,
+        is_verified: bool,
+        is_open_source: bool,
+        is_automated: bool,
+        categories: Vec<&'a str>,
+        architectures: Vec<&'a str>,
+        updated_at: Option<&'a Value>,
+    }
+    #[derive(serde::Serialize)]
+    struct HubSearchResp<'a> {
+        total: u64,
+        page: u32,
+        page_size: u32,
+        results: Vec<HubItem<'a>>,
+    }
+
     let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub search failed: {e}")))?;
     let v: Value = resp.json().await.map_err(|e| ApiErr::internal(e.to_string()))?;
     let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
     let mut results = Vec::new();
     if let Some(arr) = v.get("results").and_then(|x| x.as_array()) {
+        results.reserve(arr.len());
         for r in arr {
             let slug = r.get("slug").and_then(|x| x.as_str())
                 .or_else(|| r.get("name").and_then(|x| x.as_str()))
@@ -394,45 +519,50 @@ pub async fn appstore_search(State(state): State<AppState>, headers: HeaderMap, 
             let logo_url = r.get("logo_url")
                 .and_then(|l| l.get("large").or_else(|| l.get("small")))
                 .and_then(|x| x.as_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string());
-            let categories: Vec<String> = r.get("categories")
+                .filter(|s| !s.is_empty());
+            let categories: Vec<&str> = r.get("categories")
                 .and_then(|x| x.as_array())
-                .map(|a| a.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(|s| s.to_string())).collect())
+                .map(|a| a.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str())).collect())
                 .unwrap_or_default();
-            let architectures: Vec<String> = rate_plan
+            let architectures: Vec<&str> = rate_plan
                 .and_then(|rp| rp.get("architectures"))
                 .and_then(|x| x.as_array())
-                .map(|a| a.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(|s| s.to_string())).filter(|s| s != "unknown").collect())
+                .map(|a| a.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str())).filter(|s| *s != "unknown").collect())
                 .unwrap_or_default();
             let is_official = source == "official" || repo0.and_then(|x| x.get("is_official")).and_then(|x| x.as_bool()).unwrap_or(false);
             let is_verified = source == "verified_publisher";
             let is_open_source = source == "open_source";
-            results.push(json!({
-                "name": slug,
-                "publisher": r.get("publisher").and_then(|p| p.get("name")).and_then(|x| x.as_str()).unwrap_or(""),
-                "description": r.get("short_description").and_then(|x| x.as_str()).unwrap_or("").trim(),
-                "logo_url": logo_url,
-                "star_count": r.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
-                "pull_count": pull_num,
-                "pull_count_label": if pull_label.is_empty() { Value::Null } else { json!(pull_label) },
-                "is_official": is_official,
-                "is_verified": is_verified,
-                "is_open_source": is_open_source,
-                "is_automated": repo0.and_then(|x| x.get("is_automated")).and_then(|x| x.as_bool()).unwrap_or(false),
-                "categories": categories,
-                "architectures": architectures,
-                "updated_at": r.get("updated_at"),
-            }));
+            results.push(HubItem {
+                name: slug,
+                publisher: r.get("publisher").and_then(|p| p.get("name")).and_then(|x| x.as_str()).unwrap_or(""),
+                description: r.get("short_description").and_then(|x| x.as_str()).unwrap_or("").trim(),
+                logo_url,
+                star_count: r.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
+                pull_count: pull_num,
+                pull_count_label: if pull_label.is_empty() { None } else { Some(pull_label) },
+                is_official,
+                is_verified,
+                is_open_source,
+                is_automated: repo0.and_then(|x| x.get("is_automated")).and_then(|x| x.as_bool()).unwrap_or(false),
+                categories,
+                architectures,
+                updated_at: r.get("updated_at"),
+            });
         }
     }
-    Ok(ok_json(json!({ "total": total, "page": page, "page_size": page_size, "results": results })))
+    let body = serde_json::to_string(&HubSearchResp { total, page, page_size, results })
+        .map_err(|e| ApiErr::internal(e.to_string()))?;
+    hub_cache_put(hub_search_cache(), url, body.clone());
+    Ok(cached_json_response(body))
 }
 
 pub async fn appstore_repo(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<TagsQuery>) -> ApiResult<Response> {
     state.require(&headers, "viewer")?;
     let repo_raw = q.repo.unwrap_or_default().trim().to_string();
     if repo_raw.is_empty() { return Err(ApiErr::bad("repo parameter required")); }
+    if let Some(hit) = hub_cache_get(hub_repo_cache(), &repo_raw, HUB_REPO_TTL_SECS) {
+        return Ok(cached_json_response(hit));
+    }
     let (ns, name) = if let Some((n, r)) = repo_raw.split_once('/') { (n, r) } else { ("library", repo_raw.as_str()) };
     let url = format!("https://hub.docker.com/v2/repositories/{ns}/{name}/");
     let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub repo fetch failed: {e}")))?;
@@ -445,16 +575,29 @@ pub async fn appstore_repo(State(state): State<AppState>, headers: HeaderMap, Qu
     } else {
         format!("https://hub.docker.com/r/{ns}/{name}")
     };
-    Ok(ok_json(json!({
-        "name": repo_raw,
-        "namespace": ns,
-        "description": v.get("description").and_then(|x| x.as_str()).unwrap_or(""),
-        "full_description": v.get("full_description").and_then(|x| x.as_str()).unwrap_or(""),
-        "star_count": v.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
-        "pull_count": v.get("pull_count").and_then(|x| x.as_u64()).unwrap_or(0),
-        "last_updated": v.get("last_updated"),
-        "hub_url": hub_url,
-    })))
+    #[derive(serde::Serialize)]
+    struct HubRepoResp<'a> {
+        name: &'a str,
+        namespace: &'a str,
+        description: &'a str,
+        full_description: &'a str,
+        star_count: u64,
+        pull_count: u64,
+        last_updated: Option<&'a Value>,
+        hub_url: &'a str,
+    }
+    let body = serde_json::to_string(&HubRepoResp {
+        name: &repo_raw,
+        namespace: ns,
+        description: v.get("description").and_then(|x| x.as_str()).unwrap_or(""),
+        full_description: v.get("full_description").and_then(|x| x.as_str()).unwrap_or(""),
+        star_count: v.get("star_count").and_then(|x| x.as_u64()).unwrap_or(0),
+        pull_count: v.get("pull_count").and_then(|x| x.as_u64()).unwrap_or(0),
+        last_updated: v.get("last_updated"),
+        hub_url: &hub_url,
+    }).map_err(|e| ApiErr::internal(e.to_string()))?;
+    hub_cache_put(hub_repo_cache(), repo_raw, body.clone());
+    Ok(cached_json_response(body))
 }
 
 #[derive(Deserialize)]
@@ -465,8 +608,17 @@ pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Qu
     let repo_raw = q.repo.unwrap_or_default();
     if repo_raw.is_empty() { return Err(ApiErr::bad("repo parameter required")); }
     let repo = if repo_raw.contains('/') { repo_raw.clone() } else { format!("library/{repo_raw}") };
+    if let Some(hit) = hub_cache_get(hub_tags_cache(), &repo, HUB_SEARCH_TTL_SECS) {
+        return Ok(cached_json_response(hit));
+    }
     let url = format!("https://hub.docker.com/v2/repositories/{}/tags/?page_size=50", repo);
-    let resp = state.http.get(&url).send().await.map_err(|e| ApiErr::internal(format!("docker hub tags failed: {e}")))?;
+    let latest_url = format!("https://hub.docker.com/v2/repositories/{}/tags/?name=latest&page_size=1", repo);
+    // Fetch page 1 and `latest` concurrently so `latest` pinning adds zero extra RTT.
+    let (resp_res, latest_res) = tokio::join!(
+        state.http.get(&url).send(),
+        state.http.get(&latest_url).send()
+    );
+    let resp = resp_res.map_err(|e| ApiErr::internal(format!("docker hub tags failed: {e}")))?;
     if !resp.status().is_success() {
         return Ok(ok_json(json!({ "tags": [] })));
     }
@@ -481,12 +633,8 @@ pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Qu
             }));
         }
     }
-    // The first page is ordered by last_updated, so `latest` is frequently
-    // buried hundreds of tags deep (e.g. library/nginx has 1400+ tags).
-    // Fetch it directly and pin it to the top so pickers always offer it.
     if !tags.iter().any(|t| t.get("name").and_then(|n| n.as_str()) == Some("latest")) {
-        let latest_url = format!("https://hub.docker.com/v2/repositories/{}/tags/?name=latest&page_size=1", repo);
-        if let Ok(latest_resp) = state.http.get(&latest_url).send().await {
+        if let Ok(latest_resp) = latest_res {
             if latest_resp.status().is_success() {
                 if let Ok(lv) = latest_resp.json::<Value>().await {
                     if let Some(first) = lv.get("results").and_then(|x| x.as_array()).and_then(|a| a.first()) {
@@ -500,7 +648,10 @@ pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Qu
             }
         }
     }
-    Ok(ok_json(json!({ "tags": tags })))
+    let body = serde_json::to_string(&json!({ "tags": tags }))
+        .map_err(|e| ApiErr::internal(e.to_string()))?;
+    hub_cache_put(hub_tags_cache(), repo, body.clone());
+    Ok(cached_json_response(body))
 }
 
 #[derive(Deserialize)]
@@ -1365,10 +1516,14 @@ fn proxmox_config(state: &AppState) -> Option<(String, String, String, bool)> {
     Some((url.trim_end_matches('/').to_string(), tid, secret, insecure))
 }
 
-fn proxmox_client(insecure: bool) -> reqwest::Client {
-    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15));
-    if insecure { b = b.danger_accept_invalid_certs(true); }
-    b.build().unwrap_or_default()
+fn proxmox_client(state: &AppState, insecure: bool) -> reqwest::Client {
+    if !insecure {
+        return state.http.clone();
+    }
+    let b = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .danger_accept_invalid_certs(true);
+    b.build().unwrap_or_else(|_| state.http.clone())
 }
 
 pub async fn proxmox_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
@@ -1376,7 +1531,7 @@ pub async fn proxmox_status(State(state): State<AppState>, headers: HeaderMap) -
     let Some((url, tid, secret, insecure)) = proxmox_config(&state) else {
         return Ok(ok_json(json!({ "configured": false, "connected": false, "nodes": [], "guests": [] })));
     };
-    let client = proxmox_client(insecure);
+    let client = proxmox_client(&state, insecure);
     let auth = format!("PVEAPIToken={tid}={secret}");
     let nodes_resp = client.get(format!("{url}/api2/json/nodes")).header("Authorization", &auth).send().await;
     let nodes_val = match nodes_resp {
@@ -1446,7 +1601,7 @@ pub async fn proxmox_guest_action(
     let Some((url, tid, secret, insecure)) = proxmox_config(&state) else {
         return Err(ApiErr::bad("proxmox is not configured"));
     };
-    let client = proxmox_client(insecure);
+    let client = proxmox_client(&state, insecure);
     let auth = format!("PVEAPIToken={tid}={secret}");
     let resp = client.post(format!("{url}/api2/json/nodes/{node}/{kind}/{vmid}/status/{action}"))
         .header("Authorization", &auth).send().await
@@ -1461,12 +1616,18 @@ pub async fn proxmox_guest_action(
 // ---------------- Alerts ----------------
 
 pub async fn alerts_get(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    #[derive(serde::Serialize)]
+    struct AlertsResp {
+        rules: Vec<AlertRule>,
+        events: Vec<AlertEvent>,
+        webhooks: Vec<WebhookConfig>,
+    }
     state.require(&headers, "viewer")?;
-    Ok(ok_json(json!({
-        "rules": state.db.list_rules(),
-        "events": state.db.list_events(100),
-        "webhooks": state.db.list_webhooks(),
-    })))
+    Ok(Json(AlertsResp {
+        rules: state.db.list_rules(),
+        events: state.db.list_events(100),
+        webhooks: state.db.list_webhooks(),
+    }).into_response())
 }
 
 #[derive(Deserialize)]

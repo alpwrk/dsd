@@ -9,20 +9,38 @@ pub struct Sampler {
     disks: Disks,
     components: Components,
     prev_net: HashMap<String, (u64, u64)>,
+    next_net: HashMap<String, (u64, u64)>,
     prev_at: std::time::Instant,
     cpu_primed: bool,
+    os_name: String,
+    kernel: String,
+    os_id: String,
 }
 
 impl Sampler {
     pub fn new() -> Self {
+        let os_name = {
+            let name = System::name().unwrap_or_else(|| "Linux".into());
+            match System::long_os_version() {
+                Some(v) if !v.is_empty() && v != name => {
+                    let v = v.strip_prefix(&format!("{name} ")).unwrap_or(&v).to_string();
+                    if v == name || v.is_empty() { name } else { format!("{name} {v}").replace(" Linux ", " ") }
+                }
+                _ => name,
+            }
+        };
         Self {
             sys: System::new(),
             networks: Networks::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
             components: Components::new_with_refreshed_list(),
             prev_net: HashMap::new(),
+            next_net: HashMap::new(),
             prev_at: std::time::Instant::now(),
             cpu_primed: false,
+            os_name,
+            kernel: System::kernel_version().unwrap_or_default(),
+            os_id: os_release_id(),
         }
     }
 
@@ -42,12 +60,12 @@ impl Sampler {
         let now = std::time::Instant::now();
         let elapsed = now.duration_since(self.prev_at).as_secs_f64().max(0.2);
 
-        let mut networks = Vec::new();
-        let mut cur_net: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut networks = Vec::with_capacity(self.networks.iter().size_hint().0);
+        self.next_net.clear();
         for (name, data) in self.networks.iter() {
             let rx = data.received();
             let tx = data.transmitted();
-            cur_net.insert(name.clone(), (rx, tx));
+            self.next_net.insert(name.clone(), (rx, tx));
             let (prx, ptx) = self.prev_net.get(name).copied().unwrap_or((rx, tx));
             let rx_rate = (rx.saturating_sub(prx) as f64 / elapsed) as u64;
             let tx_rate = (tx.saturating_sub(ptx) as f64 / elapsed) as u64;
@@ -55,26 +73,27 @@ impl Sampler {
                 networks.push(NetworkInfo { name: name.clone(), rx_bytes_sec: rx_rate, tx_bytes_sec: tx_rate, rx_total: rx, tx_total: tx });
             }
         }
-        self.prev_net = cur_net;
+        std::mem::swap(&mut self.prev_net, &mut self.next_net);
         self.prev_at = now;
 
-        let mut disks = Vec::new();
+        let mut disks: Vec<DiskInfo> = Vec::new();
         for d in self.disks.iter() {
             let total = d.total_space();
             let avail = d.available_space();
             if total == 0 { continue; }
-            let name = d.name().to_string_lossy().into_owned();
+            let mount = d.mount_point().to_string_lossy();
+            // De-duplicate by mount point (bind mounts etc.) without HashSet cloning.
+            if disks.iter().any(|existing| existing.mount == mount.as_ref()) {
+                continue;
+            }
             disks.push(DiskInfo {
-                name,
-                mount: d.mount_point().to_string_lossy().into_owned(),
+                name: d.name().to_string_lossy().into_owned(),
+                mount: mount.into_owned(),
                 fs: d.file_system().to_string_lossy().into_owned(),
                 used_bytes: total.saturating_sub(avail),
                 total_bytes: total,
             });
         }
-        // De-duplicate by mount point (bind mounts etc.)
-        let mut seen = std::collections::HashSet::new();
-        disks.retain(|d| seen.insert(d.mount.clone()));
 
         let mut temps = Vec::new();
         for c in self.components.iter() {
@@ -86,23 +105,13 @@ impl Sampler {
         temps.truncate(32);
 
         let load = System::load_average();
-        let os = {
-            let name = System::name().unwrap_or_else(|| "Linux".into());
-            match System::long_os_version() {
-                Some(v) if !v.is_empty() && v != name => {
-                    let v = v.strip_prefix(&format!("{name} ")).unwrap_or(&v).to_string();
-                    if v == name || v.is_empty() { name } else { format!("{name} {v}").replace(" Linux ", " ") }
-                }
-                _ => name,
-            }
-        };
 
         SystemSnapshot {
             timestamp: now_ts(),
             hostname: System::host_name().unwrap_or_else(|| "server".into()),
-            os_id: os_release_id(),
-            os,
-            kernel: System::kernel_version().unwrap_or_default(),
+            os_id: self.os_id.clone(),
+            os: self.os_name.clone(),
+            kernel: self.kernel.clone(),
             uptime_secs: System::uptime(),
             cpu_usage_pct: self.sys.global_cpu_usage(),
             cpu_cores: self.sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
@@ -140,8 +149,14 @@ pub async fn run_sampler(state: crate::state::AppState) {
         }
         state.db.insert_metric(snap.timestamp, snap.cpu_usage_pct, mem_pct(&snap), total_rx(&snap), total_tx(&snap));
 
-        let envelope = serde_json::json!({ "type": "metrics", "data": snap }).to_string();
-        let _ = state.telemetry.send(envelope);
+        #[derive(Serialize)]
+        struct Envelope<'a, T> {
+            r#type: &'static str,
+            data: &'a T,
+        }
+        if let Ok(envelope) = serde_json::to_string(&Envelope { r#type: "metrics", data: &snap }) {
+            let _ = state.telemetry.send(envelope);
+        }
 
         // Alert evaluation (throttled per rule via event-count heuristic + 60s DB age check by count)
         for rule in state.db.list_rules().into_iter().filter(|r| r.enabled) {
@@ -180,7 +195,12 @@ pub async fn run_sampler(state: crate::state::AppState) {
                 if !recent {
                     let msg = format!("Alert '{}' fired: {} {} {} (current {})", rule.name, rule.metric, rule.operator, rule.threshold, value);
                     let ev = state.db.create_event(Some(rule.id), &rule.name, &msg, Some(value));
-                    if let Ok(j) = serde_json::to_string(&serde_json::json!({ "type": "alert", "data": ev })) {
+                    #[derive(Serialize)]
+                    struct AlertEnvelope<'a> {
+                        r#type: &'static str,
+                        data: &'a AlertEvent,
+                    }
+                    if let Ok(j) = serde_json::to_string(&AlertEnvelope { r#type: "alert", data: &ev }) {
                         let _ = state.telemetry.send(j.clone());
                         dispatch_webhooks(&state, rule.webhook_id, &j).await;
                     }

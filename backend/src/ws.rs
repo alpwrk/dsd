@@ -26,7 +26,12 @@ pub async fn ws_telemetry(
             cur.clone()
         };
         if let Some(snap) = initial {
-            if let Ok(t) = serde_json::to_string(&serde_json::json!({ "type": "metrics", "data": snap })) {
+            #[derive(serde::Serialize)]
+            struct Envelope<'a, T> {
+                r#type: &'static str,
+                data: &'a T,
+            }
+            if let Ok(t) = serde_json::to_string(&Envelope { r#type: "metrics", data: &snap }) {
                 let _ = sender.send(Message::Text(t.into())).await;
             }
         }

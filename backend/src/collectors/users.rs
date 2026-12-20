@@ -3,7 +3,7 @@ use crate::util;
 
 pub fn host_users() -> Vec<HostUser> {
     let entries = util::parse_passwd();
-    let groups_map = util::parse_group();
+    let (gid_names, groups_map) = util::parse_group_full();
     let mut out = Vec::new();
     for e in entries {
         let is_human = e.uid == 0 || e.uid >= 1000;
@@ -12,7 +12,7 @@ pub fn host_users() -> Vec<HostUser> {
             if e.uid != 0 { continue; }
         }
         let mut groups = Vec::new();
-        if let Some(g) = util::primary_group_name(e.gid) { groups.push(g); }
+        if let Some(g) = gid_names.get(&e.gid) { groups.push(g.clone()); }
         for (gname, members) in &groups_map {
             if members.iter().any(|m| m == &e.username) && !groups.contains(gname) {
                 groups.push(gname.clone());

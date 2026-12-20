@@ -97,31 +97,61 @@ pub fn parse_passwd() -> Vec<PasswdEntry> {
     out
 }
 
-pub fn parse_group() -> HashMap<String, Vec<String>> {
-    // group name -> members
+pub fn parse_group_full() -> (HashMap<u32, String>, HashMap<String, Vec<String>>) {
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
     let mut gid_name: HashMap<u32, String> = HashMap::new();
     if let Ok(content) = std::fs::read_to_string("/etc/group") {
         for line in content.lines() {
-            let p: Vec<&str> = line.split(':').collect();
-            if p.len() >= 4 {
-                if let Ok(gid) = p[2].parse::<u32>() { gid_name.insert(gid, p[0].to_string()); }
-                let members: Vec<String> = if p[3].is_empty() { vec![] } else { p[3].split(',').map(|s| s.to_string()).collect() };
-                map.insert(p[0].to_string(), members);
+            let mut it = line.split(':');
+            let Some(name) = it.next() else { continue };
+            let _pw = it.next();
+            let Some(gid_s) = it.next() else { continue };
+            let Some(members_s) = it.next() else { continue };
+            if let Ok(gid) = gid_s.parse::<u32>() {
+                gid_name.insert(gid, name.to_string());
+            }
+            let members: Vec<String> = if members_s.is_empty() {
+                Vec::new()
+            } else {
+                members_s.split(',').map(|s| s.to_string()).collect()
+            };
+            map.insert(name.to_string(), members);
+        }
+    }
+    (gid_name, map)
+}
+
+#[allow(dead_code)]
+pub fn parse_group() -> HashMap<String, Vec<String>> {
+    parse_group_full().1
+}
+
+/// Fast single-pass lookup for one UID and one GID name without allocating full HashMaps.
+pub fn lookup_uid_gid_names(uid: u32, gid: u32) -> (Option<String>, Option<String>) {
+    let mut uname = None;
+    if let Ok(content) = std::fs::read_to_string("/etc/passwd") {
+        for line in content.lines() {
+            let mut it = line.split(':');
+            let Some(name) = it.next() else { continue };
+            let _pw = it.next();
+            if it.next().and_then(|s| s.parse::<u32>().ok()) == Some(uid) {
+                uname = Some(name.to_string());
+                break;
             }
         }
     }
-    // primary groups are resolved by caller via gid_name; expose combined helper below
-    let _ = gid_name;
-    map
+    let gname = primary_group_name(gid);
+    (uname, gname)
 }
 
 pub fn primary_group_name(gid: u32) -> Option<String> {
     if let Ok(content) = std::fs::read_to_string("/etc/group") {
         for line in content.lines() {
-            let p: Vec<&str> = line.split(':').collect();
-            if p.len() >= 3 {
-                if p[2].parse::<u32>().ok() == Some(gid) { return Some(p[0].to_string()); }
+            let mut it = line.split(':');
+            let Some(name) = it.next() else { continue };
+            let _pw = it.next();
+            if it.next().and_then(|s| s.parse::<u32>().ok()) == Some(gid) {
+                return Some(name.to_string());
             }
         }
     }

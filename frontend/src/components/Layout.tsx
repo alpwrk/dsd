@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { distroKey, DISTRO_LOGOS } from '../lib/distros';
 import { NotificationBell } from './NotificationControl';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
@@ -88,10 +88,24 @@ function tailscaleSummary(tailscale: ReturnType<typeof useStatus>['tailscale'], 
   return { label: 'Stopped', dot: 'bg-[#8c8c8c]' };
 }
 
+function HeaderHostStatus() {
+  const { snapshot } = useTelemetry();
+  useEffect(() => {
+    document.title = snapshot?.hostname || 'dsd';
+  }, [snapshot?.hostname]);
+  return (
+    <>
+      <span className="mono min-w-0 truncate text-xs font-semibold text-[#ffffff]">
+        {snapshot?.hostname || 'DSD'}
+      </span>
+      <DistroLogo osId={snapshot?.os_id} />
+    </>
+  );
+}
+
 export function Layout() {
   const location = useLocation();
   const { user, authMode, logout } = useAuth();
-  const { snapshot } = useTelemetry();
   const { showTailscale, tailscale, tailscaleLoading, activeAlerts } = useStatus();
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -107,10 +121,6 @@ export function Layout() {
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
-
-  useEffect(() => {
-    document.title = snapshot?.hostname || 'dsd';
-  }, [snapshot?.hostname]);
 
   useEffect(() => {
     try {
@@ -138,7 +148,7 @@ export function Layout() {
       </div>
 
       {/* Navigation with minimal color/border transition */}
-      <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+      <nav className="scroll-pane min-h-0 flex-1 overflow-y-auto px-3 py-4">
         <div className="space-y-6">
           {NAV_GROUPS.map((group) => (
             <div key={group.label}>
@@ -322,10 +332,7 @@ export function Layout() {
             <Menu className="size-4" />
           </button>
 
-          <span className="mono min-w-0 truncate text-xs font-semibold text-[#ffffff]">
-            {snapshot?.hostname || 'DSD'}
-          </span>
-          <DistroLogo osId={snapshot?.os_id} />
+          <HeaderHostStatus />
           <NotificationBell />
         </header>
 
@@ -334,7 +341,7 @@ export function Layout() {
             <Outlet />
           </main>
         ) : (
-          <main className="min-h-0 flex-1 overflow-y-auto">
+          <main className="scroll-pane min-h-0 flex-1 overflow-y-auto">
             <div key={location.pathname} className="animate-panel-in mx-auto w-full max-w-[1440px] p-4 sm:p-6">
               <Outlet />
             </div>
@@ -353,7 +360,7 @@ export function Layout() {
   );
 }
 
-function GlobalUploadTray() {
+const GlobalUploadTray = memo(function GlobalUploadTray() {
   const { uploads, cancelUpload, dismissUpload, clearFinishedUploads } = useFileManager();
   if (uploads.length === 0) return null;
   const activeCount = uploads.filter((u) => u.status === 'uploading').length;
@@ -377,7 +384,7 @@ function GlobalUploadTray() {
           </button>
         )}
       </div>
-      <div className="max-h-60 divide-y divide-white/[0.06] overflow-y-auto">
+      <div className="scroll-pane max-h-60 divide-y divide-white/[0.06] overflow-y-auto">
         {uploads.map((u) => {
           const pct = u.size > 0 ? Math.min(100, Math.round((u.loaded / u.size) * 100)) : 100;
           return (
@@ -418,7 +425,7 @@ function GlobalUploadTray() {
       </div>
     </div>
   );
-}
+});
 
 function DistroLogo({ osId }: { osId?: string }) {
   const key = distroKey(osId);

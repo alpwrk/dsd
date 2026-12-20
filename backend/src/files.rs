@@ -15,7 +15,7 @@ use crate::util;
 use axum::{
     body::Body,
     extract::{Path as AxumPath, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -26,28 +26,99 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, OnceLock};
 
-const DEFAULT_MAX_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+const DEFAULT_MAX_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024 * 1024; // 1 TiB (override via DSD_MAX_UPLOAD_BYTES)
 const PREVIEW_MAX_BYTES: usize = 256 * 1024; // 256 KiB
 const MAX_STATE_BYTES: usize = 128 * 1024;
 const DIR_SIZE_MAX_ENTRIES: usize = 10_000;
 const DIR_SIZE_MAX_MS: u64 = 40;
 const UPLOAD_WRITE_BUF_BYTES: usize = 4 * 1024 * 1024; // 4 MiB coalesced writes
 const DOWNLOAD_READ_BUF_BYTES: usize = 1024 * 1024; // 1 MiB read-ahead chunks
-const UPLOAD_SESSION_TTL_SECS: u64 = 3600;
+const UPLOAD_SESSION_IDLE_TTL_SECS: i64 = 2 * 3600; // 2h idle (never kills active 50+ GB transfers)
+const MAX_CONCURRENT_UPLOAD_SESSIONS: usize = 32;
+const MAX_RANGE_INTERVALS: usize = 4096;
 pub const DEFAULT_IDLE_TIMEOUT_HOURS: u64 = 3;
 
 #[derive(Clone)]
 struct UploadSession {
+    owner: String,
     dir: PathBuf,
     tmp_path: PathBuf,
     final_path: PathBuf,
     final_name: String,
     expected_size: u64,
     account: FileAccount,
-    file: std::sync::Arc<std::fs::File>,
-    created_at: std::time::Instant,
+    file: Arc<std::fs::File>,
+    last_activity: Arc<AtomicI64>,
+    active_parts: Arc<AtomicUsize>,
+    received: Arc<Mutex<Vec<(u64, u64)>>>,
+}
+
+struct ActivePartGuard {
+    active_parts: Arc<AtomicUsize>,
+    last_activity: Arc<AtomicI64>,
+}
+
+impl Drop for ActivePartGuard {
+    fn drop(&mut self) {
+        self.last_activity.store(crate::models::now_ts(), AtomicOrdering::Relaxed);
+        self.active_parts.fetch_sub(1, AtomicOrdering::Release);
+    }
+}
+
+/// Insert `[start, end)` into a sorted, non-overlapping interval list.
+/// Returns `Err` if fragmented adversarial writes exceed `MAX_RANGE_INTERVALS`.
+fn record_byte_range(ranges: &mut Vec<(u64, u64)>, start: u64, end: u64) -> Result<(), &'static str> {
+    if start >= end {
+        return Ok(());
+    }
+    let mut new_start = start;
+    let mut new_end = end;
+    let mut insert_at = ranges.len();
+    let mut remove_start = ranges.len();
+    let mut remove_end = ranges.len();
+
+    for (i, &(s, e)) in ranges.iter().enumerate() {
+        if e < new_start {
+            continue;
+        }
+        if s > new_end {
+            if insert_at == ranges.len() {
+                insert_at = i;
+            }
+            break;
+        }
+        if remove_start == ranges.len() {
+            remove_start = i;
+            insert_at = i;
+        }
+        remove_end = i + 1;
+        new_start = new_start.min(s);
+        new_end = new_end.max(e);
+    }
+
+    if remove_start < remove_end {
+        ranges[remove_start] = (new_start, new_end);
+        if remove_end > remove_start + 1 {
+            ranges.drain(remove_start + 1..remove_end);
+        }
+        Ok(())
+    } else {
+        if ranges.len() >= MAX_RANGE_INTERVALS {
+            return Err("too many non-contiguous upload slices");
+        }
+        ranges.insert(insert_at, (new_start, new_end));
+        Ok(())
+    }
+}
+
+fn ranges_cover_all(ranges: &[(u64, u64)], expected_size: u64) -> bool {
+    if expected_size == 0 {
+        return true;
+    }
+    ranges.len() == 1 && ranges[0].0 == 0 && ranges[0].1 == expected_size
 }
 
 fn upload_sessions() -> &'static Mutex<HashMap<String, UploadSession>> {
@@ -56,10 +127,14 @@ fn upload_sessions() -> &'static Mutex<HashMap<String, UploadSession>> {
 }
 
 fn prune_stale_upload_sessions() {
+    let now = crate::models::now_ts();
     if let Ok(mut map) = upload_sessions().lock() {
         let expired: Vec<String> = map
             .iter()
-            .filter(|(_, s)| s.created_at.elapsed().as_secs() > UPLOAD_SESSION_TTL_SECS)
+            .filter(|(_, s)| {
+                s.active_parts.load(AtomicOrdering::Acquire) == 0
+                    && now.saturating_sub(s.last_activity.load(AtomicOrdering::Relaxed)) > UPLOAD_SESSION_IDLE_TTL_SECS
+            })
             .map(|(k, _)| k.clone())
             .collect();
         for id in expired {
@@ -131,15 +206,23 @@ pub fn file_manager_timeout_hours(state: &AppState) -> u64 {
         .unwrap_or(DEFAULT_IDLE_TIMEOUT_HOURS)
 }
 
+#[inline]
+fn is_skipped_dir_root(path: &Path) -> bool {
+    SKIP_DIR_SIZE_ROOTS.iter().any(|root| path.starts_with(root))
+}
+
+#[inline]
+fn is_exact_skipped_dir(path: &Path) -> bool {
+    let s = path.as_os_str();
+    SKIP_DIR_SIZE_ROOTS.iter().any(|root| s == *root)
+}
+
 /// Fast, bounded recursive directory size calculation.
-/// Skips pseudo-filesystems and symlinks, and stops after a modest entry/time cap
-/// so browsing `/` or `/usr` stays instant.
+/// Skips pseudo-filesystems and symlinks, uses `d_type` fast path via
+/// `DirEntry::file_type()` (never follows symlinks), and stops after a modest
+/// entry/time cap so browsing `/` or `/usr` stays instant.
 pub fn dir_size_bounded(dir: &Path) -> (u64, bool) {
-    let dir_s = dir.to_string_lossy();
-    if SKIP_DIR_SIZE_ROOTS
-        .iter()
-        .any(|p| dir_s == *p || dir_s.starts_with(&format!("{p}/")))
-    {
+    if is_skipped_dir_root(dir) {
         return (0, true);
     }
     let started = std::time::Instant::now();
@@ -160,25 +243,25 @@ pub fn dir_size_bounded(dir: &Path) -> (u64, bool) {
         };
         for item in rd.flatten() {
             visited += 1;
-            if visited >= DIR_SIZE_MAX_ENTRIES || started.elapsed() >= max_dur {
+            if visited >= DIR_SIZE_MAX_ENTRIES || (visited & 63 == 0 && started.elapsed() >= max_dur) {
                 partial = true;
                 break;
             }
-            let p = item.path();
-            let Ok(md) = std::fs::symlink_metadata(&p) else { continue };
-            let ft = md.file_type();
+            let Ok(ft) = item.file_type() else { continue };
             if ft.is_symlink() {
                 continue;
             }
             if ft.is_dir() {
-                let ps = p.to_string_lossy();
-                if SKIP_DIR_SIZE_ROOTS.iter().any(|r| ps == *r) {
+                let p = item.path();
+                if is_exact_skipped_dir(&p) {
                     partial = true;
                     continue;
                 }
                 stack.push(p);
             } else if ft.is_file() {
-                total = total.saturating_add(md.len());
+                if let Ok(md) = item.metadata() {
+                    total = total.saturating_add(md.len());
+                }
             }
         }
     }
@@ -428,14 +511,49 @@ fn build_accounts() -> (String, Vec<FileAccount>) {
     (default_name, accounts)
 }
 
+/// Fast single-account resolution that avoids enumerating unrelated users'
+/// home directories, SSH keys, systemd linger flags, or `/etc/group`.
+/// Preserves the same resolution rules as `build_accounts` + `resolve_account`.
 fn resolve_account(requested: Option<&str>) -> ApiResult<FileAccount> {
-    let (default_name, accounts) = build_accounts();
+    let default_name = auth::host_account_name();
     let target = requested
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(default_name.as_str());
-    if let Some(found) = accounts.into_iter().find(|a| a.username == target) {
-        return Ok(found);
+    let passwd = util::parse_passwd();
+    if let Some(p) = passwd.into_iter().find(|e| e.username == target) {
+        let is_default = p.username == default_name;
+        let is_human = p.uid == 0 || p.uid >= 1000;
+        let shell_ok = p.uid == 0 || (!p.shell.ends_with("nologin") && !p.shell.ends_with("false"));
+        if is_default || (is_human && shell_ok) {
+            return Ok(FileAccount {
+                username: p.username,
+                uid: p.uid,
+                gid: p.gid,
+                home: p.home,
+                shell: p.shell,
+                is_default,
+                has_podman_socket: false,
+                accessible: true,
+            });
+        }
+    }
+    if target == default_name {
+        let fallback_home = std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| "/".into());
+        let uid = util::current_uid();
+        return Ok(FileAccount {
+            username: default_name,
+            uid,
+            gid: uid,
+            home: fallback_home,
+            shell: "/bin/sh".into(),
+            is_default: true,
+            has_podman_socket: false,
+            accessible: true,
+        });
     }
     Err(ApiErr::not_found(&format!("account '{target}' not found")))
 }
@@ -505,24 +623,21 @@ fn validate_entry_name(raw: &str) -> ApiResult<String> {
 }
 
 fn format_perms(mode: u32, is_dir: bool, is_symlink: bool) -> String {
-    let first = if is_symlink {
-        'l'
+    let mut buf = [b'-'; 10];
+    buf[0] = if is_symlink {
+        b'l'
     } else if is_dir {
-        'd'
+        b'd'
     } else {
-        '-'
+        b'-'
     };
-    let mut s = String::with_capacity(10);
-    s.push(first);
-    let bits = [
-        (0o400, 'r'), (0o200, 'w'), (0o100, 'x'),
-        (0o040, 'r'), (0o020, 'w'), (0o010, 'x'),
-        (0o004, 'r'), (0o002, 'w'), (0o001, 'x'),
-    ];
-    for (mask, ch) in bits {
-        s.push(if mode & mask != 0 { ch } else { '-' });
+    const CHARS: [u8; 9] = *b"rwxrwxrwx";
+    for i in 0..9 {
+        if mode & (1 << (8 - i)) != 0 {
+            buf[i + 1] = CHARS[i];
+        }
     }
-    s
+    String::from_utf8(buf.to_vec()).expect("perm bytes are ASCII")
 }
 
 fn id_maps() -> (HashMap<u32, String>, HashMap<u32, String>) {
@@ -533,10 +648,12 @@ fn id_maps() -> (HashMap<u32, String>, HashMap<u32, String>) {
     let mut gids = HashMap::new();
     if let Ok(content) = std::fs::read_to_string("/etc/group") {
         for line in content.lines() {
-            let p: Vec<&str> = line.split(':').collect();
-            if p.len() >= 3 {
-                if let Ok(gid) = p[2].parse::<u32>() {
-                    gids.insert(gid, p[0].to_string());
+            let mut it = line.split(':');
+            let Some(name) = it.next() else { continue };
+            let _pw = it.next();
+            if let Some(gid_s) = it.next() {
+                if let Ok(gid) = gid_s.parse::<u32>() {
+                    gids.insert(gid, name.to_string());
                 }
             }
         }
@@ -714,6 +831,7 @@ fn sort_entries(entries: &mut [FileEntry], key: &str, dir: &str) {
 
 /// Sniff encoding and decode a preview byte buffer safely, adapted from
 /// `rustyfiles/crates/rf-core/src/textload.rs`. Returns `None` if binary.
+#[cfg(test)]
 pub fn sniff_and_decode_text(bytes: &[u8]) -> Option<(String, &'static str)> {
     if bytes.is_empty() {
         return Some((String::new(), "UTF-8"));
@@ -750,6 +868,66 @@ pub fn sniff_and_decode_text(bytes: &[u8]) -> Option<(String, &'static str)> {
     Some((String::from_utf8_lossy(bytes).into_owned(), "ISO-8859-1"))
 }
 
+/// Owned variant of [`sniff_and_decode_text`] that avoids copying up to
+/// 256 KiB when the buffer is already valid UTF-8.
+fn sniff_and_decode_text_owned(mut bytes: Vec<u8>) -> Option<(String, &'static str)> {
+    if bytes.is_empty() {
+        return Some((String::new(), "UTF-8"));
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        bytes.drain(..3);
+        return decode_utf8_prefix_owned(bytes).map(|s| (s, "UTF-8 BOM"));
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return Some((decode_utf16(&bytes[2..], true), "UTF-16LE"));
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return Some((decode_utf16(&bytes[2..], false), "UTF-16BE"));
+    }
+    let sample = &bytes[..bytes.len().min(8192)];
+    if sample.contains(&0) {
+        return None;
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Some((s, "UTF-8")),
+        Err(e) => {
+            let err = e.utf8_error();
+            let raw = e.into_bytes();
+            if err.error_len().is_none() && raw.len() - err.valid_up_to() < 4 {
+                let mut trimmed = raw;
+                trimmed.truncate(err.valid_up_to());
+                return String::from_utf8(trimmed).ok().map(|s| (s, "UTF-8"));
+            }
+            let sample = &raw[..raw.len().min(8192)];
+            let ctrl = sample
+                .iter()
+                .filter(|&&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t' | 0x0C))
+                .count();
+            if ctrl * 20 > sample.len() {
+                return None;
+            }
+            Some((String::from_utf8_lossy(&raw).into_owned(), "ISO-8859-1"))
+        }
+    }
+}
+
+fn decode_utf8_prefix_owned(bytes: Vec<u8>) -> Option<String> {
+    match String::from_utf8(bytes) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            let err = e.utf8_error();
+            let mut raw = e.into_bytes();
+            if err.error_len().is_none() && raw.len() - err.valid_up_to() < 4 {
+                raw.truncate(err.valid_up_to());
+                String::from_utf8(raw).ok()
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn decode_utf8_prefix(bytes: &[u8]) -> Option<String> {
     match std::str::from_utf8(bytes) {
         Ok(s) => Some(s.to_string()),
@@ -927,6 +1105,9 @@ fn build_roots(acct: &FileAccount, cfg: &crate::config::Config) -> Vec<FileRootS
 }
 
 fn io_err_to_api(e: std::io::Error, ctx: &str) -> ApiErr {
+    if e.raw_os_error() == Some(28) {
+        return ApiErr(format!("{ctx}: insufficient disk space"), 507);
+    }
     match e.kind() {
         std::io::ErrorKind::NotFound => ApiErr::not_found(&format!("{ctx}: not found")),
         std::io::ErrorKind::PermissionDenied => ApiErr(format!("{ctx}: permission denied"), 403),
@@ -958,11 +1139,12 @@ fn build_entry(
         None
     };
     let effective_md = if is_symlink {
-        std::fs::metadata(full_path).unwrap_or_else(|_| lmd.clone())
+        std::fs::metadata(full_path).ok()
     } else {
-        lmd.clone()
+        None
     };
-    let ft = effective_md.file_type();
+    let md_ref = effective_md.as_ref().unwrap_or(&lmd);
+    let ft = md_ref.file_type();
     let is_dir = ft.is_dir();
     let kind = if is_dir {
         "dir"
@@ -990,7 +1172,7 @@ fn build_entry(
     } else if is_dir {
         (0, false)
     } else {
-        (effective_md.len(), false)
+        (md_ref.len(), false)
     };
     Some(FileEntry {
         name: name.to_string(),
@@ -998,7 +1180,7 @@ fn build_entry(
         kind: kind.into(),
         size,
         size_partial,
-        modified_ms: modified_ms_of(&effective_md),
+        modified_ms: modified_ms_of(md_ref),
         mode,
         perms: format_perms(mode, is_dir, is_symlink),
         owner: uids.get(&uid).cloned().unwrap_or_else(|| uid.to_string()),
@@ -1055,36 +1237,49 @@ pub async fn list(
     } else {
         target.parent().map(path_to_string)
     };
-    let (uids, gids) = id_maps();
-
-    let rd = std::fs::read_dir(&target).map_err(|e| io_err_to_api(e, &current_path))?;
-    let mut all_entries: Vec<FileEntry> = Vec::new();
-    for item in rd.flatten() {
-        let name = item.file_name().to_string_lossy().into_owned();
-        if !show_hidden && name.starts_with('.') {
-            continue;
-        }
-        if let Some(entry) = build_entry(&item.path(), &name, &uids, &gids) {
-            all_entries.push(entry);
-        }
-    }
-
-    let total_count = all_entries.len();
-    let mut entries: Vec<FileEntry> = all_entries
-        .into_iter()
-        .filter(|e| filter_q.is_empty() || e.name.to_ascii_lowercase().contains(&filter_q))
-        .collect();
-    sort_entries(&mut entries, sort_key, sort_dir);
-    let filtered_count = entries.len();
-    let total_size_bytes: u64 = entries.iter().fold(0u64, |acc, e| acc.saturating_add(e.size));
-    let max_entry_size: u64 = entries.iter().map(|e| e.size).max().unwrap_or(0);
     let roots = build_roots(&acct, &state.config);
+    let sort_key_owned = sort_key.to_string();
+    let sort_dir_owned = sort_dir.to_string();
+    let acct_username = acct.username;
+    let acct_home = acct.home;
+
+    // Offload synchronous directory traversal & bounded dir sizing so the async
+    // runtime (WS telemetry, HTTP API) is never stalled by slow filesystems.
+    let (current_path, entries, total_count, filtered_count, total_size_bytes, max_entry_size) =
+        tokio::task::spawn_blocking(move || -> ApiResult<_> {
+            let (uids, gids) = id_maps();
+            let rd = std::fs::read_dir(&target).map_err(|e| io_err_to_api(e, &current_path))?;
+            let mut entries: Vec<FileEntry> = Vec::new();
+            let mut total_count = 0usize;
+            for item in rd.flatten() {
+                let fname = item.file_name();
+                let name = fname.to_string_lossy();
+                if !show_hidden && name.starts_with('.') {
+                    continue;
+                }
+                if !filter_q.is_empty() && !name.to_ascii_lowercase().contains(&filter_q) {
+                    total_count += 1;
+                    continue;
+                }
+                if let Some(entry) = build_entry(&item.path(), &name, &uids, &gids) {
+                    total_count += 1;
+                    entries.push(entry);
+                }
+            }
+            sort_entries(&mut entries, &sort_key_owned, &sort_dir_owned);
+            let filtered_count = entries.len();
+            let total_size_bytes: u64 = entries.iter().fold(0u64, |acc, e| acc.saturating_add(e.size));
+            let max_entry_size: u64 = entries.iter().map(|e| e.size).max().unwrap_or(0);
+            Ok((current_path, entries, total_count, filtered_count, total_size_bytes, max_entry_size))
+        })
+        .await
+        .map_err(|e| ApiErr::internal(format!("list task failed: {e}")))??;
 
     Ok(Json(FileListResponse {
-        account: acct.username,
+        account: acct_username,
         current_path,
         parent_path,
-        home: acct.home,
+        home: acct_home,
         roots,
         entries,
         total_count,
@@ -1109,9 +1304,9 @@ pub async fn preview(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "/".into());
-    let (uids, gids) = id_maps();
-    let owner = uids.get(&lmd.uid()).cloned().unwrap_or_else(|| lmd.uid().to_string());
-    let group = gids.get(&lmd.gid()).cloned().unwrap_or_else(|| lmd.gid().to_string());
+    let (uid_name, gid_name) = util::lookup_uid_gid_names(lmd.uid(), lmd.gid());
+    let owner = uid_name.unwrap_or_else(|| lmd.uid().to_string());
+    let group = gid_name.unwrap_or_else(|| lmd.gid().to_string());
     let is_dir = md.is_dir();
     let perms = format_perms(lmd.mode(), is_dir, lmd.file_type().is_symlink());
     let ext = ext_of(&name, is_dir);
@@ -1186,17 +1381,19 @@ pub async fn preview(
         }));
     }
 
-    let mut f = std::fs::File::open(&target).map_err(|e| io_err_to_api(e, &path_str))?;
+    let f = std::fs::File::open(&target).map_err(|e| io_err_to_api(e, &path_str))?;
     let to_read = (md.len() as usize).min(PREVIEW_MAX_BYTES + 1);
-    let mut buf = vec![0u8; to_read];
-    let n = f.read(&mut buf).map_err(|e| io_err_to_api(e, &path_str))?;
-    buf.truncate(n);
+    let mut buf = Vec::with_capacity(to_read);
+    let n = f
+        .take(to_read as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| io_err_to_api(e, &path_str))?;
     let truncated = md.len() as usize > PREVIEW_MAX_BYTES || n > PREVIEW_MAX_BYTES;
     if buf.len() > PREVIEW_MAX_BYTES {
         buf.truncate(PREVIEW_MAX_BYTES);
     }
 
-    match sniff_and_decode_text(&buf) {
+    match sniff_and_decode_text_owned(buf) {
         Some((content, encoding)) => Ok(Json(FilePreviewResponse {
             path: path_str,
             name,
@@ -1238,6 +1435,7 @@ pub async fn preview(
 
 pub async fn raw(
     State(state): State<AppState>,
+    method: Method,
     headers: HeaderMap,
     Query(q): Query<PathQuery>,
 ) -> Response {
@@ -1266,36 +1464,150 @@ pub async fn raw(
         .unwrap_or_else(|| "file".into());
     let force_download = matches!(q.download.as_deref(), Some("1") | Some("true") | Some("yes"));
 
-    let file = match std::fs::File::open(&target) {
-        Ok(f) => f,
-        Err(e) => return io_err_to_api(e, &path_str).into_response(),
-    };
     let total_len = md.len();
-    stream_file(file, total_len, &name, &headers, force_download, |file, start| {
-        file.seek(SeekFrom::Start(start)).map(|_| ())
-    })
+    let mtime_secs = md.mtime();
+    let mtime_nsec = md.mtime_nsec();
+    let etag = format!("\"{:x}-{:x}-{:x}-{:x}\"", md.ino(), total_len, mtime_secs, mtime_nsec);
+    let last_modified = chrono::DateTime::<chrono::Utc>::from_timestamp(mtime_secs, 0)
+        .map(|dt| dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string());
+
+    stream_file_with_meta(
+        method == Method::HEAD,
+        Some(etag),
+        last_modified,
+        total_len,
+        &name,
+        &headers,
+        force_download,
+        move || std::fs::File::open(&target).map_err(|e| io_err_to_api(e, &path_str)),
+        |file, start| file.seek(SeekFrom::Start(start)).map(|_| ()),
+    )
 }
 
 fn stream_file<R: Read + Send + 'static>(
-    file: R, total_len: u64, name: &str, headers: &HeaderMap, force_download: bool,
+    file: R,
+    total_len: u64,
+    name: &str,
+    headers: &HeaderMap,
+    force_download: bool,
+    seek: impl FnOnce(&mut R, u64) -> std::io::Result<()> + Send + 'static,
+) -> Response {
+    let mut file = Some(file);
+    stream_file_with_meta(
+        false,
+        None,
+        None,
+        total_len,
+        name,
+        headers,
+        force_download,
+        move || file.take().ok_or_else(|| ApiErr::internal("file already consumed".into())),
+        seek,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_file_with_meta<R: Read + Send + 'static>(
+    is_head: bool,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    total_len: u64,
+    name: &str,
+    headers: &HeaderMap,
+    force_download: bool,
+    open_reader: impl FnOnce() -> Result<R, ApiErr>,
     seek: impl FnOnce(&mut R, u64) -> std::io::Result<()> + Send + 'static,
 ) -> Response {
     let mime = mime_for_ext(&ext_of(name, false));
-    let range = headers
-        .get(header::RANGE)
+    // Honor If-Range so resumable 50+ GB downloads never splice bytes from a modified file.
+    let if_range_matches = headers
+        .get(header::IF_RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| parse_range_header(s, total_len));
-    if headers.contains_key(header::RANGE) && range.is_none() && total_len > 0 {
-        return Response::builder()
+        .map(|val| {
+            let trimmed = val.trim();
+            etag.as_deref() == Some(trimmed) || last_modified.as_deref() == Some(trimmed)
+        })
+        .unwrap_or(true);
+
+    let range = if if_range_matches {
+        headers
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| parse_range_header(s, total_len))
+    } else {
+        None
+    };
+    if if_range_matches && headers.contains_key(header::RANGE) && range.is_none() && total_len > 0 {
+        let mut resp = Response::builder()
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
+            .header(header::CONTENT_RANGE, format!("bytes */{total_len}"));
+        if let Some(tag) = &etag {
+            resp = resp.header(header::ETAG, tag);
+        }
+        return resp
             .body(Body::empty())
             .unwrap_or_else(|e| ApiErr::internal(format!("response build failed: {e}")).into_response());
     }
     let (start, end) = range.unwrap_or((0, total_len.saturating_sub(1)));
     let content_len = if total_len == 0 { 0 } else { end - start + 1 };
 
-    // Dedicated read-ahead blocking task feeding 1 MiB chunks overlapped with socket writes.
+    let safe_name = sanitize_header_filename(name);
+    let cache_ctrl = if force_download || !is_safe_inline_image(mime) {
+        "private, no-transform"
+    } else {
+        "private, max-age=60"
+    };
+    let mut builder = Response::builder()
+        .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, content_len)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, cache_ctrl);
+    if let Some(tag) = &etag {
+        builder = builder.header(header::ETAG, tag);
+    }
+    if let Some(lm) = &last_modified {
+        builder = builder.header(header::LAST_MODIFIED, lm);
+    }
+    if range.is_some() {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total_len}"));
+    }
+
+    if force_download {
+        builder = builder.header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{safe_name}\""),
+        );
+    } else if mime == "image/svg+xml" {
+        builder = builder
+            .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{safe_name}\""));
+    } else if is_safe_inline_image(mime) {
+        builder = builder.header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"{safe_name}\""),
+        );
+    } else {
+        builder = builder.header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{safe_name}\""),
+        );
+    }
+
+    // Short-circuit HEAD without opening the file or spawning a blocking reader task.
+    if is_head {
+        return builder.body(Body::empty()).unwrap_or_else(|e| {
+            ApiErr::internal(format!("response build failed: {e}")).into_response()
+        });
+    }
+
+    let file = match open_reader() {
+        Ok(f) => f,
+        Err(e) => return e.into_response(),
+    };
+
+    // Dedicated read-ahead blocking task feeding zero-copy 1 MiB chunks overlapped with socket writes.
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(8);
     tokio::task::spawn_blocking(move || {
         let mut f = file;
@@ -1306,15 +1618,14 @@ fn stream_file<R: Read + Send + 'static>(
             }
         }
         let mut remaining = content_len;
-        let mut buf = vec![0u8; DOWNLOAD_READ_BUF_BYTES];
         while remaining > 0 {
-            let want = (remaining as usize).min(buf.len());
-            match f.read(&mut buf[..want]) {
+            let want = (remaining as usize).min(DOWNLOAD_READ_BUF_BYTES);
+            let mut chunk = Vec::with_capacity(want);
+            match (&mut f).take(want as u64).read_to_end(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
                     remaining -= n as u64;
-                    let bytes = axum::body::Bytes::copy_from_slice(&buf[..n]);
-                    if tx.blocking_send(Ok(bytes)).is_err() {
+                    if tx.blocking_send(Ok(axum::body::Bytes::from(chunk))).is_err() {
                         break;
                     }
                 }
@@ -1329,41 +1640,6 @@ fn stream_file<R: Read + Send + 'static>(
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     });
-
-    let safe_name = sanitize_header_filename(name);
-    let mut builder = Response::builder()
-        .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CONTENT_LENGTH, content_len)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::CACHE_CONTROL, "private, max-age=60");
-    if range.is_some() {
-        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total_len}"));
-    }
-
-    if force_download {
-        builder = builder.header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{safe_name}\""),
-        );
-    } else if mime == "image/svg+xml" {
-        // Allow SVG preview safely in <img> with sandbox CSP to block scripts.
-        builder = builder
-            .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-            .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{safe_name}\""));
-    } else if is_safe_inline_image(mime) {
-        builder = builder.header(
-            header::CONTENT_DISPOSITION,
-            format!("inline; filename=\"{safe_name}\""),
-        );
-    } else {
-        // Active content types (html, js, xml, etc.) always download as attachment.
-        builder = builder.header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{safe_name}\""),
-        );
-    }
 
     builder.body(Body::from_stream(stream)).unwrap_or_else(|e| {
         ApiErr::internal(format!("response build failed: {e}")).into_response()
@@ -1521,8 +1797,17 @@ pub async fn upload_init(
     headers: HeaderMap,
     Json(body): Json<UploadInitBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    state.require(&headers, "operator")?;
+    let user = state.require(&headers, "operator")?;
+    let owner = actor_name(&user);
     prune_stale_upload_sessions();
+    {
+        let map = upload_sessions()
+            .lock()
+            .map_err(|_| ApiErr::internal("upload session lock poisoned".into()))?;
+        if map.len() >= MAX_CONCURRENT_UPLOAD_SESSIONS {
+            return Err(ApiErr("too many concurrent uploads in progress".into(), 429));
+        }
+    }
     let acct = resolve_account(body.account.as_deref())?;
     let dir = normalize_abs_path(&body.dir, &acct.home)?;
     let name = validate_entry_name(&body.name)?;
@@ -1546,25 +1831,38 @@ pub async fn upload_init(
     let id = uuid::Uuid::new_v4().to_string();
     let tmp_path = dir.join(format!(".dsd-upload-{id}.part"));
 
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .map_err(|e| io_err_to_api(e, &path_to_string(&dir)))?;
-    if body.size > 0 {
-        file.set_len(body.size)
-            .map_err(|e| io_err_to_api(e, "upload preallocate"))?;
-    }
+    let tmp_for_init = tmp_path.clone();
+    let dir_str = path_to_string(&dir);
+    let expected_size = body.size;
+    let file = tokio::task::spawn_blocking(move || -> ApiResult<std::fs::File> {
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_for_init)
+            .map_err(|e| io_err_to_api(e, &dir_str))?;
+        if expected_size > 0 {
+            if let Err(e) = f.set_len(expected_size) {
+                let _ = std::fs::remove_file(&tmp_for_init);
+                return Err(io_err_to_api(e, "upload preallocate"));
+            }
+        }
+        Ok(f)
+    })
+    .await
+    .map_err(|e| ApiErr::internal(format!("upload init task failed: {e}")))??;
 
     let session = UploadSession {
+        owner,
         dir,
         tmp_path,
         final_path,
         final_name: final_name.clone(),
         expected_size: body.size,
         account: acct,
-        file: std::sync::Arc::new(file),
-        created_at: std::time::Instant::now(),
+        file: Arc::new(file),
+        last_activity: Arc::new(AtomicI64::new(crate::models::now_ts())),
+        active_parts: Arc::new(AtomicUsize::new(0)),
+        received: Arc::new(Mutex::new(Vec::new())),
     };
     upload_sessions()
         .lock()
@@ -1586,15 +1884,31 @@ pub async fn upload_part(
     Query(q): Query<UploadPartQuery>,
     body: Body,
 ) -> ApiResult<Json<serde_json::Value>> {
-    state.require(&headers, "operator")?;
-    let (file, expected_size) = {
+    let user = state.require(&headers, "operator")?;
+    let actor = actor_name(&user);
+    let (file, expected_size, last_activity, received_arc, _guard) = {
         let map = upload_sessions()
             .lock()
             .map_err(|_| ApiErr::internal("upload session lock poisoned".into()))?;
         let sess = map
             .get(&q.id)
             .ok_or_else(|| ApiErr::not_found("upload session not found or expired"))?;
-        (sess.file.clone(), sess.expected_size)
+        if sess.owner != actor {
+            return Err(ApiErr::forbidden());
+        }
+        sess.active_parts.fetch_add(1, AtomicOrdering::AcqRel);
+        sess.last_activity.store(crate::models::now_ts(), AtomicOrdering::Relaxed);
+        let guard = ActivePartGuard {
+            active_parts: sess.active_parts.clone(),
+            last_activity: sess.last_activity.clone(),
+        };
+        (
+            sess.file.clone(),
+            sess.expected_size,
+            sess.last_activity.clone(),
+            sess.received.clone(),
+            guard,
+        )
     };
     if q.offset > expected_size {
         return Err(ApiErr::bad("offset exceeds declared upload size"));
@@ -1603,6 +1917,7 @@ pub async fn upload_part(
     // Coalesce incoming chunks into 4 MiB positional writes for maximum disk throughput.
     let (tx, mut rx) = tokio::sync::mpsc::channel::<axum::body::Bytes>(16);
     let mut base_offset = q.offset;
+    let writer_last_activity = last_activity.clone();
     let writer_handle = tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
         let mut buf: Vec<u8> = Vec::with_capacity(UPLOAD_WRITE_BUF_BYTES);
         let mut total: u64 = 0;
@@ -1611,6 +1926,7 @@ pub async fn upload_part(
                 file.write_all_at(&buf, base_offset)?;
                 base_offset += buf.len() as u64;
                 buf.clear();
+                writer_last_activity.store(crate::models::now_ts(), AtomicOrdering::Relaxed);
             }
             if chunk.len() >= UPLOAD_WRITE_BUF_BYTES {
                 if !buf.is_empty() {
@@ -1620,6 +1936,7 @@ pub async fn upload_part(
                 }
                 file.write_all_at(&chunk, base_offset)?;
                 base_offset += chunk.len() as u64;
+                writer_last_activity.store(crate::models::now_ts(), AtomicOrdering::Relaxed);
             } else {
                 buf.extend_from_slice(&chunk);
             }
@@ -1661,6 +1978,14 @@ pub async fn upload_part(
         return Err(err);
     }
 
+    if written > 0 {
+        let mut ranges = received_arc
+            .lock()
+            .map_err(|_| ApiErr::internal("upload range lock poisoned".into()))?;
+        record_byte_range(&mut ranges, q.offset, q.offset.saturating_add(written))
+            .map_err(ApiErr::bad)?;
+    }
+
     Ok(Json(serde_json::json!({ "ok": true, "written": written })))
 }
 
@@ -1670,26 +1995,60 @@ pub async fn upload_complete(
     Json(body): Json<UploadCompleteBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let user = state.require(&headers, "operator")?;
-    let sess = upload_sessions()
-        .lock()
-        .map_err(|_| ApiErr::internal("upload session lock poisoned".into()))?
-        .remove(&body.id)
-        .ok_or_else(|| ApiErr::not_found("upload session not found or expired"))?;
+    let actor = actor_name(&user);
+    let sess = {
+        let mut map = upload_sessions()
+            .lock()
+            .map_err(|_| ApiErr::internal("upload session lock poisoned".into()))?;
+        let s = map
+            .get(&body.id)
+            .ok_or_else(|| ApiErr::not_found("upload session not found or expired"))?;
+        if s.owner != actor {
+            return Err(ApiErr::forbidden());
+        }
+        if s.active_parts.load(AtomicOrdering::Acquire) > 0 {
+            return Err(ApiErr("upload parts still in progress".into(), 409));
+        }
+        let ranges = s
+            .received
+            .lock()
+            .map_err(|_| ApiErr::internal("upload range lock poisoned".into()))?;
+        if !ranges_cover_all(&ranges, s.expected_size) {
+            return Err(ApiErr("upload incomplete: missing byte ranges".into(), 409));
+        }
+        drop(ranges);
+        map.remove(&body.id)
+            .ok_or_else(|| ApiErr::not_found("upload session not found or expired"))?
+    };
 
-    if upload_fsync_enabled() {
-        let _ = sess.file.sync_all();
-    }
     let final_path = sess.final_path.clone();
     let tmp_path = sess.tmp_path.clone();
-    drop(sess.file);
+    let dir = sess.dir.clone();
+    let account = sess.account.clone();
+    let file = sess.file;
+    let fsync = upload_fsync_enabled();
 
-    if let Err(e) = std::fs::rename(&tmp_path, &final_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(io_err_to_api(e, "upload commit"));
-    }
-    maybe_chown_for_account(&final_path, &sess.account, &sess.dir);
-    let final_str = path_to_string(&final_path);
-    state.db.audit(&actor_name(&user), "file-upload", &final_str);
+    tokio::task::spawn_blocking(move || -> ApiResult<()> {
+        if fsync {
+            if let Err(e) = file.sync_all() {
+                drop(file);
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(io_err_to_api(e, "upload fsync"));
+            }
+        }
+        drop(file);
+        if let Err(e) = std::fs::rename(&tmp_path, &final_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(io_err_to_api(e, "upload commit"));
+        }
+        maybe_chown_for_account(&final_path, &account, &dir);
+        Ok(())
+    })
+    .await
+    .map_err(|e| ApiErr::internal(format!("upload commit task failed: {e}")))??;
+
+    let final_str = path_to_string(&sess.final_path);
+    state.db.audit(&actor, "file-upload", &final_str);
 
     Ok(Json(serde_json::json!({
         "ok": true,
@@ -1704,8 +2063,14 @@ pub async fn upload_abort(
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    state.require(&headers, "operator")?;
+    let user = state.require(&headers, "operator")?;
+    let actor = actor_name(&user);
     if let Ok(mut map) = upload_sessions().lock() {
+        if let Some(s) = map.get(&id) {
+            if s.owner != actor {
+                return Err(ApiErr::forbidden());
+            }
+        }
         if let Some(sess) = map.remove(&id) {
             let _ = std::fs::remove_file(&sess.tmp_path);
         }
@@ -1996,5 +2361,28 @@ mod tests {
         sort_entries(&mut items, "size", "desc");
         let order: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(order, vec!["big_dir", "small_dir", "big_file", "tiny_file"]);
+    }
+
+    #[test]
+    fn byte_range_tracking_handles_out_of_order_retries_and_50gb_offsets() {
+        let fifty_gb: u64 = 50 * 1024 * 1024 * 1024;
+        let slice: u64 = 64 * 1024 * 1024;
+        let mut ranges = Vec::new();
+        // Out-of-order + overlapping retry
+        record_byte_range(&mut ranges, slice, slice * 2).unwrap();
+        record_byte_range(&mut ranges, 0, slice).unwrap();
+        record_byte_range(&mut ranges, slice / 2, slice * 2).unwrap();
+        assert_eq!(ranges, vec![(0, slice * 2)]);
+        assert!(!ranges_cover_all(&ranges, fifty_gb));
+        // Fill remaining tail
+        record_byte_range(&mut ranges, slice * 2, fifty_gb).unwrap();
+        assert_eq!(ranges, vec![(0, fifty_gb)]);
+        assert!(ranges_cover_all(&ranges, fifty_gb));
+        // Large 50 GiB HTTP Range header check
+        assert_eq!(
+            parse_range_header(&format!("bytes={}-{}", fifty_gb - 1024, fifty_gb - 1), fifty_gb),
+            Some((fifty_gb - 1024, fifty_gb - 1))
+        );
+        assert!(ranges_cover_all(&[], 0));
     }
 }

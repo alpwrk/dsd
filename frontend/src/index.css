@@ -178,7 +178,7 @@
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
+    text-rendering: auto;
     overflow: hidden;
   }
 
@@ -344,12 +344,30 @@
     border-radius: 0px;
     border: 1px solid var(--border-hairline);
     background-color: var(--surface-raised);
+    contain: layout style;
   }
 
   .card-hover {
     transition:
       border-color 0.12s ease-out,
       background-color 0.12s ease-out;
+    contain: layout style;
+  }
+
+  /* Skip layout & paint for off-screen cards/rows during 120fps scrolling */
+  .cv-auto {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 196px;
+  }
+
+  .cv-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 44px;
+  }
+
+  .scroll-pane {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   .card-hover:hover {

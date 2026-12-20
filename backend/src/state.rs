@@ -79,11 +79,7 @@ impl AppState {
 
     /// Auth mode persisted in settings: "always" (default), "once_per_device", or "disabled".
     pub fn auth_mode(&self) -> String {
-        match self.db.setting_get("auth_mode").as_deref() {
-            Some("once_per_device") => "once_per_device".into(),
-            Some("disabled") => "disabled".into(),
-            _ => "always".into(),
-        }
+        self.db.auth_mode_cached().into()
     }
 
     /// Look up or create the backing DB user row for the host account DSD runs under.
@@ -110,7 +106,7 @@ impl AppState {
     /// - Session cookie `dsd_session`
     /// - Optional `Tailscale-User-Login` header passthrough (find-or-create admin)
     pub fn authenticate(&self, headers: &axum::http::HeaderMap) -> Option<crate::models::UserInfo> {
-        if self.auth_mode() == "disabled" {
+        if self.db.auth_mode_cached() == "disabled" {
             return Some(self.ensure_host_user());
         }
         if self.config.tailscale_auth {
@@ -140,7 +136,7 @@ impl AppState {
     }
 
     pub fn require(&self, headers: &axum::http::HeaderMap, min_role: &str) -> Result<Option<crate::models::UserInfo>, crate::auth::ApiErr> {
-        if self.auth_mode() == "disabled" {
+        if self.db.auth_mode_cached() == "disabled" {
             return Ok(Some(self.ensure_host_user()));
         }
         if self.db.needs_setup() {

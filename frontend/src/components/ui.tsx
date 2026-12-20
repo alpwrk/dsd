@@ -588,7 +588,7 @@ export function Modal({
           </div>
           <IconButton label="Close" icon={X} onClick={onClose} />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="scroll-pane min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.08] bg-[#0a0a0a] px-5 py-3">
             {footer}
@@ -655,7 +655,7 @@ export function Drawer({
             <IconButton label="Close" icon={X} onClick={onClose} />
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        <div className="scroll-pane min-h-0 flex-1 overflow-y-auto">{children}</div>
       </aside>
     </div>,
     document.body,

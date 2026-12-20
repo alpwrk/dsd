@@ -11,7 +11,10 @@ name = "dsd"
 path = "backend/src/main.rs"
 
 [profile.release]
-opt-level = 2
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws", "json", "query"] }

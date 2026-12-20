@@ -24,12 +24,24 @@ const LEGACY_STORAGE_KEY = 'dsd.fileManager.state.v1';
 const IDLE_HOURS_KEY = 'dsd.fileManager.idleHours';
 const DEFAULT_IDLE_TIMEOUT_HOURS = 3;
 
-// Adaptive high-speed transfer parameters (benchmarked: pipelined 4 MiB single-stream
-// peaks at ~1.5 GB/s locally; parallel sliced pwrite engages for huge >= 32 MiB files)
+// Adaptive high-speed transfer parameters:
+// - Single pipelined stream for < 32 MiB files
+// - Parallel sliced pwrite with adaptive slice sizing for huge files (50+ GB -> 800 slices at 64 MiB)
+// - Automatic per-slice retry with exponential backoff so transient blips never abort multi-hour transfers
 const PARALLEL_THRESHOLD_BYTES = 32 * 1024 * 1024;
-const PARALLEL_SLICE_BYTES = 16 * 1024 * 1024;
+const SLICE_16M = 16 * 1024 * 1024;
+const SLICE_32M = 32 * 1024 * 1024;
+const SLICE_64M = 64 * 1024 * 1024;
 const PARALLEL_STREAMS = 4;
 const SMALL_FILE_CONCURRENCY = 4;
+const MAX_SLICE_RETRIES = 5;
+const PROGRESS_THROTTLE_MS = 100; // ~10 Hz UI updates (prevents 200 Hz full-app re-renders)
+
+function sliceSizeForFile(size: number): number {
+  if (size >= 10 * 1024 * 1024 * 1024) return SLICE_64M;
+  if (size >= 1024 * 1024 * 1024) return SLICE_32M;
+  return SLICE_16M;
+}
 
 export interface FileUploadItem {
   id: number;
@@ -393,6 +405,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
           return;
         }
         const started = performance.now();
+        let lastUiAt = 0;
         const params = new URLSearchParams({
           account: job.account,
           dir: job.dir,
@@ -407,7 +420,10 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
         xhr.setRequestHeader('X-DSD-File-Size', String(job.file.size));
         xhr.upload.onprogress = (ev) => {
           if (!ev.lengthComputable) return;
-          const elapsed = Math.max(0.001, (performance.now() - started) / 1000);
+          const now = performance.now();
+          if (now - lastUiAt < PROGRESS_THROTTLE_MS && ev.loaded < ev.total) return;
+          lastUiAt = now;
+          const elapsed = Math.max(0.001, (now - started) / 1000);
           updateUpload(job.id, { loaded: ev.loaded, speedBps: ev.loaded / elapsed });
         };
         const finish = (ok: boolean, status: number, text: string) => {
@@ -439,30 +455,49 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
             overwrite: false,
           },
         });
-      } catch {
-        return { ok: false, fallback: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Upload init failed';
+        const status = (err as { status?: number })?.status;
+        // Only fall back to single-stream on older backends lacking sliced upload endpoints.
+        if (status === 404 || status === 405 || status === 501) {
+          return { ok: false, fallback: true };
+        }
+        return { ok: false, error: msg };
       }
       ctrl.sessionId = initRes.id;
       const started = performance.now();
       const totalSize = job.file.size;
+      const sliceBytes = sliceSizeForFile(totalSize);
       const slices: Array<{ offset: number; end: number }> = [];
-      for (let off = 0; off < totalSize; off += PARALLEL_SLICE_BYTES) {
-        slices.push({ offset: off, end: Math.min(totalSize, off + PARALLEL_SLICE_BYTES) });
+      for (let off = 0; off < totalSize; off += sliceBytes) {
+        slices.push({ offset: off, end: Math.min(totalSize, off + sliceBytes) });
       }
       const perSliceLoaded = new Array<number>(slices.length).fill(0);
+      let totalLoaded = 0;
+      let lastUiAt = 0;
       let nextIdx = 0;
       let failedError: string | null = null;
 
-      const reportProgress = () => {
-        const sum = perSliceLoaded.reduce((a, b) => a + b, 0);
-        const elapsed = Math.max(0.001, (performance.now() - started) / 1000);
-        updateUpload(job.id, { loaded: sum, speedBps: sum / elapsed });
+      const setSliceLoaded = (idx: number, nextVal: number, force = false) => {
+        const clamped = Math.max(0, Math.min(nextVal, slices[idx].end - slices[idx].offset));
+        totalLoaded += clamped - perSliceLoaded[idx];
+        perSliceLoaded[idx] = clamped;
+        const now = performance.now();
+        if (!force && now - lastUiAt < PROGRESS_THROTTLE_MS) return;
+        lastUiAt = now;
+        const elapsed = Math.max(0.001, (now - started) / 1000);
+        updateUpload(job.id, { loaded: totalLoaded, speedBps: totalLoaded / elapsed });
       };
 
-      const sendSlice = (idx: number): Promise<void> =>
+      const sleep = (ms: number) =>
+        new Promise<void>((res) => {
+          window.setTimeout(res, ms);
+        });
+
+      const sendSliceOnce = (idx: number): Promise<{ ok: boolean; retryable: boolean; error?: string }> =>
         new Promise((resolve) => {
           if (ctrl.aborted || failedError) {
-            resolve();
+            resolve({ ok: false, retryable: false });
             return;
           }
           const s = slices[idx];
@@ -475,38 +510,49 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
           xhr.setRequestHeader('Content-Type', 'application/octet-stream');
           xhr.upload.onprogress = (ev) => {
             if (ev.lengthComputable) {
-              perSliceLoaded[idx] = ev.loaded;
-              reportProgress();
+              setSliceLoaded(idx, ev.loaded);
             }
           };
-          const done = () => {
+          const finish = (ok: boolean, retryable: boolean, error?: string) => {
             ctrl.xhrs.delete(xhr);
-            resolve();
+            resolve({ ok, retryable, error });
           };
           xhr.onload = () => {
             if (xhr.status >= 200 && xhr.status < 300) {
-              perSliceLoaded[idx] = s.end - s.offset;
-              reportProgress();
+              setSliceLoaded(idx, s.end - s.offset, true);
+              finish(true, false);
             } else {
-              failedError = failedError ?? (xhr.responseText || `Upload part failed (${xhr.status})`);
+              const retryable = xhr.status === 408 || xhr.status === 429 || xhr.status >= 500;
+              finish(false, retryable, xhr.responseText || `Upload part failed (${xhr.status})`);
             }
-            done();
           };
-          xhr.onerror = () => {
-            failedError = failedError ?? 'Network error during part upload';
-            done();
-          };
-          xhr.onabort = () => {
-            done();
-          };
+          xhr.onerror = () => finish(false, true, 'Network error during part upload');
+          xhr.onabort = () => finish(false, false);
           xhr.send(blob);
         });
+
+      const sendSliceWithRetry = async (idx: number): Promise<void> => {
+        for (let attempt = 0; attempt <= MAX_SLICE_RETRIES; attempt++) {
+          if (ctrl.aborted || failedError) return;
+          const res = await sendSliceOnce(idx);
+          if (res.ok) return;
+          if (!res.retryable || attempt === MAX_SLICE_RETRIES || ctrl.aborted) {
+            if (!ctrl.aborted && res.error) {
+              failedError = failedError ?? res.error;
+            }
+            return;
+          }
+          // Roll back partial progress for this slice and retry idempotently at the exact offset.
+          setSliceLoaded(idx, 0, true);
+          await sleep(Math.min(8000, 500 * 2 ** attempt));
+        }
+      };
 
       const worker = async () => {
         while (!ctrl.aborted && !failedError) {
           const i = nextIdx++;
           if (i >= slices.length) break;
-          await sendSlice(i);
+          await sendSliceWithRetry(i);
         }
       };
 

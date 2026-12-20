@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BadgeCheck,
@@ -42,7 +42,20 @@ const HUB_CATEGORIES = [
   { id: 'Analytics', label: 'Analytics' },
 ];
 
-function RepoLogo({ logoUrl, name }: { logoUrl?: string | null; name: string }) {
+const HUB_CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const HUB_CLIENT_CACHE_MAX = 64;
+const hubSearchClientCache = new Map<string, { results: HubSearchResult[]; total: number; at: number }>();
+const hubRepoClientCache = new Map<string, { detail: HubRepoDetail; at: number }>();
+
+function cacheSetBounded<V>(map: Map<string, V>, key: string, val: V) {
+  if (map.size >= HUB_CLIENT_CACHE_MAX && !map.has(key)) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
+const RepoLogo = memo(function RepoLogo({ logoUrl, name }: { logoUrl?: string | null; name: string }) {
   const [broken, setBroken] = useState(false);
   const short = name.split('/').pop() ?? name;
   const initials = short.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'DH';
@@ -53,7 +66,10 @@ function RepoLogo({ logoUrl, name }: { logoUrl?: string | null; name: string }) 
         <img
           src={logoUrl}
           alt={name}
+          width={32}
+          height={32}
           loading="lazy"
+          decoding="async"
           className="size-full object-contain"
           onError={() => setBroken(true)}
         />
@@ -66,7 +82,71 @@ function RepoLogo({ logoUrl, name }: { logoUrl?: string | null; name: string }) 
       {initials}
     </div>
   );
-}
+});
+
+const RepoCard = memo(function RepoCard({
+  item,
+  onDetails,
+  onInstall,
+}: {
+  item: HubSearchResult;
+  onDetails: (item: HubSearchResult) => void;
+  onInstall: (item: HubSearchResult) => void;
+}) {
+  return (
+    <Card className="card-hover cv-auto flex flex-col p-4">
+      <div className="flex items-start gap-3">
+        <RepoLogo logoUrl={item.logo_url} name={item.name} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <h3 className="truncate font-mono text-[13px] font-medium text-[#ffffff]" title={item.name}>
+              {item.name}
+            </h3>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            {item.is_official && <Badge tone="cyan">Official</Badge>}
+            {!item.is_official && item.is_verified && <Badge tone="zinc">Verified</Badge>}
+            {!item.is_official && !item.is_verified && item.is_open_source && (
+              <Badge tone="zinc">Open Source</Badge>
+            )}
+            {item.categories?.[0] && (
+              <span className="truncate text-[11px] text-[#8c8c8c]">{item.categories[0]}</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <p className="mt-3 line-clamp-2 min-h-[2.25rem] text-xs leading-relaxed text-[#b3b3b3]">
+        {item.description || 'No description provided'}
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#8c8c8c]">
+        <span className="inline-flex items-center gap-1">
+          <Download className="size-3" />
+          {item.pull_count_label || formatCompact(item.pull_count)}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Star className="size-3" />
+          {formatCompact(item.star_count)}
+        </span>
+        {item.architectures && item.architectures.length > 0 && (
+          <span className="truncate text-[#8c8c8c]">
+            {item.architectures.slice(0, 3).join(', ')}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3">
+        <Button variant="ghost" size="xs" icon={BookOpen} onClick={() => onDetails(item)}>
+          Details
+        </Button>
+        <Button variant="primary" size="xs" icon={Rocket} onClick={() => onInstall(item)}>
+          Install
+        </Button>
+      </div>
+    </Card>
+  );
+});
 
 export function AppStorePage() {
   const navigate = useNavigate();
@@ -89,37 +169,65 @@ export function AppStorePage() {
   const [repoLoading, setRepoLoading] = useState(false);
   const [repoError, setRepoError] = useState<string | null>(null);
 
+  const abortRef = useRef<AbortController | null>(null);
   const pageSize = 24;
 
-  const fetchHub = useCallback(async () => {
+  const fetchHub = useCallback(async (force = false) => {
+    const params = new URLSearchParams();
+    if (activeQuery.trim()) params.set('q', activeQuery.trim());
+    params.set('page', String(page));
+    params.set('size', String(pageSize));
+    if (category !== 'All') params.set('category', category);
+    if (officialOnly) params.set('official', 'true');
+    if (verifiedOnly) params.set('verified', 'true');
+    const cacheKey = params.toString();
+
+    if (!force) {
+      const hit = hubSearchClientCache.get(cacheKey);
+      if (hit && Date.now() - hit.at < HUB_CLIENT_CACHE_TTL_MS) {
+        setResults(hit.results);
+        setTotal(hit.total);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (activeQuery.trim()) params.set('q', activeQuery.trim());
-      params.set('page', String(page));
-      params.set('size', String(pageSize));
-      if (category !== 'All') params.set('category', category);
-      if (officialOnly) params.set('official', 'true');
-      if (verifiedOnly) params.set('verified', 'true');
-
+      if (force) params.set('refresh', '1');
       const res = await api<{
         total?: number;
         page?: number;
         results: HubSearchResult[];
-      }>(`/api/appstore/search?${params.toString()}`);
+      }>(`/api/appstore/search?${params.toString()}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
 
-      setResults(res.results ?? []);
-      setTotal(res.total ?? res.results?.length ?? 0);
+      const items = res.results ?? [];
+      const count = res.total ?? items.length ?? 0;
+      cacheSetBounded(hubSearchClientCache, cacheKey, { results: items, total: count, at: Date.now() });
+      setResults(items);
+      setTotal(count);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(getErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [activeQuery, category, officialOnly, verifiedOnly, page]);
 
   useEffect(() => {
     void fetchHub();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [fetchHub]);
 
   // Debounce live typing search
@@ -133,22 +241,29 @@ export function AppStorePage() {
     return () => window.clearTimeout(timer);
   }, [queryInput, activeQuery]);
 
-  const openDetails = async (item: HubSearchResult) => {
+  const openDetails = useCallback(async (item: HubSearchResult) => {
     setInspectRepo(item);
-    setRepoDetail(null);
     setRepoError(null);
+    const cached = hubRepoClientCache.get(item.name);
+    if (cached && Date.now() - cached.at < HUB_CLIENT_CACHE_TTL_MS) {
+      setRepoDetail(cached.detail);
+      setRepoLoading(false);
+      return;
+    }
+    setRepoDetail(null);
     setRepoLoading(true);
     try {
       const detail = await api<HubRepoDetail>(`/api/appstore/repo?repo=${encodeURIComponent(item.name)}`);
+      cacheSetBounded(hubRepoClientCache, item.name, { detail, at: Date.now() });
       setRepoDetail(detail);
     } catch (err) {
       setRepoError(getErrorMessage(err));
     } finally {
       setRepoLoading(false);
     }
-  };
+  }, []);
 
-  const openInstall = (item: HubSearchResult) => {
+  const openInstall = useCallback((item: HubSearchResult) => {
     const shortName = item.name.split('/').pop() ?? item.name;
     setDeploySeed({
       name: sanitizeName(shortName) || 'service',
@@ -156,7 +271,7 @@ export function AppStorePage() {
       tag: 'latest',
       description: item.description,
     });
-  };
+  }, []);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -165,7 +280,7 @@ export function AppStorePage() {
       <PageHeader
         title="Docker Hub"
         actions={
-          <Button variant="secondary" size="sm" icon={RefreshCw} loading={loading} onClick={() => void fetchHub()}>
+          <Button variant="secondary" size="sm" icon={RefreshCw} loading={loading} onClick={() => void fetchHub(true)}>
             Refresh
           </Button>
         }
@@ -350,58 +465,12 @@ export function AppStorePage() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {results.map((item) => (
-            <Card key={item.name} className="card-hover flex flex-col p-4">
-              <div className="flex items-start gap-3">
-                <RepoLogo logoUrl={item.logo_url} name={item.name} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="truncate font-mono text-[13px] font-medium text-[#ffffff]" title={item.name}>
-                      {item.name}
-                    </h3>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    {item.is_official && <Badge tone="cyan">Official</Badge>}
-                    {!item.is_official && item.is_verified && <Badge tone="zinc">Verified</Badge>}
-                    {!item.is_official && !item.is_verified && item.is_open_source && (
-                      <Badge tone="zinc">Open Source</Badge>
-                    )}
-                    {item.categories?.[0] && (
-                      <span className="truncate text-[11px] text-[#8c8c8c]">{item.categories[0]}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <p className="mt-3 line-clamp-2 min-h-[2.25rem] text-xs leading-relaxed text-[#b3b3b3]">
-                {item.description || 'No description provided'}
-              </p>
-
-              {/* Metadata */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#8c8c8c]">
-                <span className="inline-flex items-center gap-1">
-                  <Download className="size-3" />
-                  {item.pull_count_label || formatCompact(item.pull_count)}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Star className="size-3" />
-                  {formatCompact(item.star_count)}
-                </span>
-                {item.architectures && item.architectures.length > 0 && (
-                  <span className="truncate text-[#8c8c8c]">
-                    {item.architectures.slice(0, 3).join(', ')}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3">
-                <Button variant="ghost" size="xs" icon={BookOpen} onClick={() => void openDetails(item)}>
-                  Details
-                </Button>
-                <Button variant="primary" size="xs" icon={Rocket} onClick={() => openInstall(item)}>
-                  Install
-                </Button>
-              </div>
-            </Card>
+            <RepoCard
+              key={item.name}
+              item={item}
+              onDetails={openDetails}
+              onInstall={openInstall}
+            />
           ))}
         </div>
       )}

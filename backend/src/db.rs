@@ -1,10 +1,35 @@
 use crate::models::*;
 use rusqlite::{params, Connection};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
+
+const AUTH_MODE_ALWAYS: u8 = 0;
+const AUTH_MODE_ONCE_PER_DEVICE: u8 = 1;
+const AUTH_MODE_DISABLED: u8 = 2;
+const METRIC_PRUNE_EVERY: u64 = 60;
+
+fn encode_auth_mode(s: &str) -> u8 {
+    match s {
+        "once_per_device" => AUTH_MODE_ONCE_PER_DEVICE,
+        "disabled" => AUTH_MODE_DISABLED,
+        _ => AUTH_MODE_ALWAYS,
+    }
+}
+
+fn decode_auth_mode(v: u8) -> &'static str {
+    match v {
+        AUTH_MODE_ONCE_PER_DEVICE => "once_per_device",
+        AUTH_MODE_DISABLED => "disabled",
+        _ => "always",
+    }
+}
 
 pub struct Db {
     pub conn: Mutex<Connection>,
+    auth_mode_cache: AtomicU8,
+    has_users: AtomicBool,
+    metric_inserts_since_prune: AtomicU64,
 }
 
 const SCHEMA: &str = r#"
@@ -106,6 +131,23 @@ fn migrate(conn: &Connection) {
 }
 
 impl Db {
+    fn from_conn(conn: Connection) -> Self {
+        let auth_mode = conn
+            .query_row("SELECT value FROM settings WHERE key='auth_mode'", [], |r| r.get::<_, String>(0))
+            .map(|s| encode_auth_mode(&s))
+            .unwrap_or(AUTH_MODE_ALWAYS);
+        let has_users: bool = conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |r| r.get::<_, i64>(0))
+            .map(|v| v != 0)
+            .unwrap_or(false);
+        Self {
+            conn: Mutex::new(conn),
+            auth_mode_cache: AtomicU8::new(auth_mode),
+            has_users: AtomicBool::new(has_users),
+            metric_inserts_since_prune: AtomicU64::new(0),
+        }
+    }
+
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -118,7 +160,7 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn);
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self::from_conn(conn))
     }
 
     #[cfg(test)]
@@ -126,17 +168,19 @@ impl Db {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn);
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self::from_conn(conn))
     }
 
     fn lock(&self) -> anyhow::Result<std::sync::MutexGuard<'_, Connection>> {
         Ok(self.conn.lock().map_err(|e| anyhow::anyhow!("db lock poisoned: {e}"))?)
     }
 
+    pub fn auth_mode_cached(&self) -> &'static str {
+        decode_auth_mode(self.auth_mode_cache.load(Ordering::Acquire))
+    }
+
     pub fn needs_setup(&self) -> bool {
-        let c = self.lock().unwrap();
-        let n: i64 = c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
-        n == 0
+        !self.has_users.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -148,65 +192,85 @@ impl Db {
     pub fn create_user(&self, username: &str, hash: &str, role: &str) -> anyhow::Result<UserInfo> {
         let c = self.lock()?;
         let created = now_rfc3339();
-        c.execute("INSERT INTO users(username,password_hash,role,created_at) VALUES(?1,?2,?3,?4)",
-            params![username, hash, role, created])?;
+        let mut stmt = c.prepare_cached("INSERT INTO users(username,password_hash,role,created_at) VALUES(?1,?2,?3,?4)")?;
+        stmt.execute(params![username, hash, role, created])?;
         let id = c.last_insert_rowid();
+        self.has_users.store(true, Ordering::Release);
         Ok(UserInfo { id, username: username.into(), role: role.into(), created_at: created })
     }
 
     pub fn get_user_by_name(&self, username: &str) -> Option<(UserInfo, String)> {
         let c = self.lock().ok()?;
-        let mut stmt = c.prepare("SELECT id,username,password_hash,role,created_at FROM users WHERE username=?1").ok()?;
+        let mut stmt = c.prepare_cached("SELECT id,username,password_hash,role,created_at FROM users WHERE username=?1").ok()?;
         let row = stmt.query_row(params![username], |r| {
             Ok((UserInfo { id: r.get(0)?, username: r.get(1)?, role: r.get(3)?, created_at: r.get(4)? }, r.get::<_, String>(2)?))
         }).ok()?;
         Some(row)
     }
 
+    #[allow(dead_code)]
     pub fn get_user_by_id(&self, id: i64) -> Option<UserInfo> {
         let c = self.lock().ok()?;
-        let mut stmt = c.prepare("SELECT id,username,role,created_at FROM users WHERE id=?1").ok()?;
+        let mut stmt = c.prepare_cached("SELECT id,username,role,created_at FROM users WHERE id=?1").ok()?;
         stmt.query_row(params![id], |r| Ok(UserInfo { id: r.get(0)?, username: r.get(1)?, role: r.get(2)?, created_at: r.get(3)? })).ok()
     }
 
     pub fn list_users(&self) -> Vec<UserInfo> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,username,role,created_at FROM users ORDER BY id").unwrap();
+        let mut stmt = c.prepare_cached("SELECT id,username,role,created_at FROM users ORDER BY id").unwrap();
         let rows = stmt.query_map([], |r| Ok(UserInfo { id: r.get(0)?, username: r.get(1)?, role: r.get(2)?, created_at: r.get(3)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
 
     pub fn delete_user(&self, id: i64) -> bool {
         let c = self.lock().unwrap();
-        c.execute("DELETE FROM users WHERE id=?1", params![id]).unwrap_or(0) > 0
+        let deleted = c.prepare_cached("DELETE FROM users WHERE id=?1")
+            .and_then(|mut stmt| stmt.execute(params![id]))
+            .unwrap_or(0) > 0;
+        if deleted {
+            let exists = c.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |r| r.get::<_, i64>(0))
+                .map(|v| v != 0)
+                .unwrap_or(false);
+            self.has_users.store(exists, Ordering::Release);
+        }
+        deleted
     }
 
     // sessions
     pub fn create_session(&self, token_hash: &str, user_id: i64) {
         if let Ok(c) = self.lock() {
-            let _ = c.execute("INSERT OR REPLACE INTO sessions(token_hash,user_id,created_at) VALUES(?1,?2,?3)",
-                params![token_hash, user_id, now_rfc3339()]);
+            if let Ok(mut stmt) = c.prepare_cached("INSERT OR REPLACE INTO sessions(token_hash,user_id,created_at) VALUES(?1,?2,?3)") {
+                let _ = stmt.execute(params![token_hash, user_id, now_rfc3339()]);
+            }
         }
     }
     pub fn user_for_token(&self, token_hash: &str) -> Option<UserInfo> {
         let c = self.lock().ok()?;
-        let uid: i64 = c.query_row("SELECT user_id FROM sessions WHERE token_hash=?1", params![token_hash], |r| r.get(0)).ok()?;
-        drop(c);
-        self.get_user_by_id(uid)
+        let mut stmt = c.prepare_cached(
+            "SELECT u.id,u.username,u.role,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?1"
+        ).ok()?;
+        stmt.query_row(params![token_hash], |r| {
+            Ok(UserInfo { id: r.get(0)?, username: r.get(1)?, role: r.get(2)?, created_at: r.get(3)? })
+        }).ok()
     }
     pub fn delete_session(&self, token_hash: &str) {
-        if let Ok(c) = self.lock() { let _ = c.execute("DELETE FROM sessions WHERE token_hash=?1", params![token_hash]); }
+        if let Ok(c) = self.lock() {
+            if let Ok(mut stmt) = c.prepare_cached("DELETE FROM sessions WHERE token_hash=?1") {
+                let _ = stmt.execute(params![token_hash]);
+            }
+        }
     }
 
     pub fn audit(&self, username: &str, action: &str, target: &str) {
         if let Ok(c) = self.lock() {
-            let _ = c.execute("INSERT INTO audit_log(username,action,target,created_at) VALUES(?1,?2,?3,?4)",
-                params![username, action, target, now_rfc3339()]);
+            if let Ok(mut stmt) = c.prepare_cached("INSERT INTO audit_log(username,action,target,created_at) VALUES(?1,?2,?3,?4)") {
+                let _ = stmt.execute(params![username, action, target, now_rfc3339()]);
+            }
         }
     }
     pub fn audit_log(&self, limit: i64) -> Vec<AuditEntry> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,username,action,target,created_at FROM audit_log ORDER BY id DESC LIMIT ?1").unwrap();
+        let mut stmt = c.prepare_cached("SELECT id,username,action,target,created_at FROM audit_log ORDER BY id DESC LIMIT ?1").unwrap();
         let rows = stmt.query_map(params![limit], |r| Ok(AuditEntry { id: r.get(0)?, username: r.get(1)?, action: r.get(2)?, target: r.get(3)?, created_at: r.get(4)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
@@ -214,30 +278,78 @@ impl Db {
     // metrics history
     pub fn insert_metric(&self, ts: i64, cpu: f32, mem_pct: f32, rx: u64, tx: u64) {
         if let Ok(c) = self.lock() {
-            let _ = c.execute("INSERT INTO metrics_history(timestamp,cpu_pct,mem_pct,net_rx,net_tx) VALUES(?1,?2,?3,?4,?5)",
-                params![ts, cpu, mem_pct, rx as i64, tx as i64]);
-            // prune: older than 7 days
-            let cutoff = ts - 7 * 24 * 3600;
-            let _ = c.execute("DELETE FROM metrics_history WHERE timestamp < ?1", params![cutoff]);
+            if let Ok(mut stmt) = c.prepare_cached("INSERT INTO metrics_history(timestamp,cpu_pct,mem_pct,net_rx,net_tx) VALUES(?1,?2,?3,?4,?5)") {
+                let _ = stmt.execute(params![ts, cpu, mem_pct, rx as i64, tx as i64]);
+            }
+            // Prune rows older than 7 days periodically (~every 2 minutes at 2s sampling)
+            if self.metric_inserts_since_prune.fetch_add(1, Ordering::Relaxed) % METRIC_PRUNE_EVERY == 0 {
+                let cutoff = ts - 7 * 24 * 3600;
+                if let Ok(mut stmt) = c.prepare_cached("DELETE FROM metrics_history WHERE timestamp < ?1") {
+                    let _ = stmt.execute(params![cutoff]);
+                }
+            }
         }
     }
+    #[allow(dead_code)]
     pub fn metrics_history(&self, since: i64) -> Vec<HistoryPoint> {
+        self.metrics_history_downsampled(since, usize::MAX)
+    }
+    pub fn metrics_history_downsampled(&self, since: i64, max_points: usize) -> Vec<HistoryPoint> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT timestamp,cpu_pct,mem_pct,net_rx,net_tx FROM metrics_history WHERE timestamp>=?1 ORDER BY timestamp ASC").unwrap();
-        let rows = stmt.query_map(params![since], |r| Ok(HistoryPoint {
-            timestamp: r.get(0)?, cpu_pct: r.get(1)?, mem_pct: r.get(2)?,
-            net_rx: r.get::<_, i64>(3)? as u64, net_tx: r.get::<_, i64>(4)? as u64,
-        })).unwrap();
-        rows.filter_map(|r| r.ok()).collect()
+        let count: usize = c.prepare_cached("SELECT COUNT(*) FROM metrics_history WHERE timestamp>=?1")
+            .and_then(|mut s| s.query_row(params![since], |r| r.get::<_, i64>(0)))
+            .unwrap_or(0)
+            .max(0) as usize;
+        if count == 0 {
+            return Vec::new();
+        }
+        let step = if max_points > 0 && count > max_points {
+            (count / max_points).max(1)
+        } else {
+            1
+        };
+        let cap = (count / step) + 1;
+        let mut out = Vec::with_capacity(cap.min(max_points.saturating_add(1024)));
+        let mut stmt = c.prepare_cached(
+            "SELECT timestamp,cpu_pct,mem_pct,net_rx,net_tx FROM metrics_history WHERE timestamp>=?1 ORDER BY timestamp ASC"
+        ).unwrap();
+        let mut rows = stmt.query(params![since]).unwrap();
+        let mut idx = 0usize;
+        while let Ok(Some(r)) = rows.next() {
+            if step == 1 || idx % step == 0 {
+                if let (Ok(timestamp), Ok(cpu_pct), Ok(mem_pct), Ok(net_rx), Ok(net_tx)) = (
+                    r.get::<_, i64>(0),
+                    r.get::<_, f32>(1),
+                    r.get::<_, f32>(2),
+                    r.get::<_, i64>(3),
+                    r.get::<_, i64>(4),
+                ) {
+                    out.push(HistoryPoint {
+                        timestamp,
+                        cpu_pct,
+                        mem_pct,
+                        net_rx: net_rx as u64,
+                        net_tx: net_tx as u64,
+                    });
+                }
+            }
+            idx += 1;
+        }
+        out
     }
     // settings kv
     pub fn setting_get(&self, key: &str) -> Option<String> {
         let c = self.lock().ok()?;
-        c.query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0)).ok()
+        let mut stmt = c.prepare_cached("SELECT value FROM settings WHERE key=?1").ok()?;
+        stmt.query_row(params![key], |r| r.get(0)).ok()
     }
     pub fn setting_set(&self, key: &str, value: &str) {
         if let Ok(c) = self.lock() {
-            let _ = c.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]);
+            if let Ok(mut stmt) = c.prepare_cached("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value") {
+                if stmt.execute(params![key, value]).is_ok() && key == "auth_mode" {
+                    self.auth_mode_cache.store(encode_auth_mode(value), Ordering::Release);
+                }
+            }
         }
     }
 
@@ -280,7 +392,7 @@ impl Db {
     // alerts
     pub fn list_rules(&self) -> Vec<AlertRule> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,name,metric,operator,threshold,duration_secs,severity,enabled,webhook_id,created_at FROM alert_rules ORDER BY id").unwrap();
+        let mut stmt = c.prepare_cached("SELECT id,name,metric,operator,threshold,duration_secs,severity,enabled,webhook_id,created_at FROM alert_rules ORDER BY id").unwrap();
         let rows = stmt.query_map([], |r| Ok(AlertRule { id: r.get(0)?, name: r.get(1)?, metric: r.get(2)?, operator: r.get(3)?, threshold: r.get(4)?, duration_secs: r.get(5)?, severity: r.get(6)?, enabled: r.get::<_, i64>(7)? != 0, webhook_id: r.get(8)?, created_at: r.get(9)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
@@ -295,7 +407,7 @@ impl Db {
     }
     pub fn list_events(&self, limit: i64) -> Vec<AlertEvent> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,rule_id,name,message,value,created_at FROM alert_events ORDER BY id DESC LIMIT ?1").unwrap();
+        let mut stmt = c.prepare_cached("SELECT id,rule_id,name,message,value,created_at FROM alert_events ORDER BY id DESC LIMIT ?1").unwrap();
         let rows = stmt.query_map(params![limit], |r| Ok(AlertEvent { id: r.get(0)?, rule_id: r.get(1)?, name: r.get(2)?, message: r.get(3)?, value: r.get(4)?, created_at: r.get(5)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
@@ -308,7 +420,7 @@ impl Db {
     }
     pub fn list_webhooks(&self) -> Vec<WebhookConfig> {
         let c = self.lock().unwrap();
-        let mut stmt = c.prepare("SELECT id,name,url,kind,enabled,created_at FROM webhooks ORDER BY id").unwrap();
+        let mut stmt = c.prepare_cached("SELECT id,name,url,kind,enabled,created_at FROM webhooks ORDER BY id").unwrap();
         let rows = stmt.query_map([], |r| Ok(WebhookConfig { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, kind: r.get(3)?, enabled: r.get::<_, i64>(4)? != 0, created_at: r.get(5)? })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
@@ -330,6 +442,7 @@ impl Db {
                 params![u.runtime_id, u.container_id, u.image, u.local_digest, u.remote_digest, u.update_available as i64, u.checked_at]);
         }
     }
+    #[allow(dead_code)]
     pub fn updates_for(&self, runtime_id: &str, container_id: &str) -> Option<(bool, Option<String>, Option<String>)> {
         let c = self.lock().ok()?;
         c.query_row("SELECT update_available,local_digest,remote_digest FROM update_cache WHERE runtime_id=?1 AND container_id=?2",

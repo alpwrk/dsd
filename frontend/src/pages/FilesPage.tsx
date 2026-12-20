@@ -1660,7 +1660,7 @@ export function FilesPage() {
 
           <div
             className={classNames(
-              'min-h-0 flex-1 overflow-auto transition-opacity duration-150 ease-out',
+              'scroll-pane min-h-0 flex-1 overflow-auto transition-opacity duration-150 ease-out',
               loading && data ? 'opacity-60' : 'opacity-100',
             )}
           >
@@ -2228,6 +2228,7 @@ function ListRow({
               src={rawUrl(account, entry.path, false)}
               alt=""
               loading="lazy"
+              decoding="async"
               className={classNames('shrink-0 border border-white/[0.1] bg-[#000000] object-cover', sc.rowThumb)}
             />
           ) : (
@@ -2334,7 +2335,7 @@ function GridTile({
         }
       }}
       className={classNames(
-        'relative cursor-pointer border bg-[#0a0a0a] transition-[background-color,border-color] duration-150 ease-out',
+        'cv-auto relative cursor-pointer border bg-[#0a0a0a] transition-[background-color,border-color] duration-150 ease-out',
         entry.is_hidden && 'opacity-75',
         selected ? 'border-[#2563eb] bg-[#161616]' : 'border-white/[0.09] hover:border-white/[0.2] hover:bg-[#111111]',
         dropTarget && 'border-dashed border-[#2563eb] bg-[#2563eb]/15',
@@ -2348,7 +2349,7 @@ function GridTile({
       )}
       <div className={classNames('flex items-center justify-center overflow-hidden bg-[#000000]', sc.gridThumbH)}>
         {entry.is_image && entry.kind === 'file' ? (
-          <img src={rawUrl(account, entry.path, false)} alt={entry.name} loading="lazy" className="h-full w-full object-cover" />
+          <img src={rawUrl(account, entry.path, false)} alt={entry.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
         ) : (
           <EntryIcon entry={entry} className={classNames(entry.kind === 'dir' ? sc.gridFolder : sc.gridIcon, 'text-[#8c8c8c]')} />
         )}
@@ -2439,7 +2440,7 @@ function PreviewPanel({
         <IconButton label="Close preview" icon={X} onClick={onClose} />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="scroll-pane min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
         {previewError && <Notice tone="rose">{previewError}</Notice>}
 
         {entry.is_image && entry.kind === 'file' && (
