@@ -134,6 +134,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/containers/{runtime_id}/{id}/{action}", post(handlers::container_action))
         .route("/api/containers/{runtime_id}/{id}/logs", get(handlers::container_logs))
         .route("/api/ws/containers/{runtime_id}/{id}/logs", get(ws::ws_container_logs))
+        .nest("/api/containers/{runtime_id}/{id}/files", files::container::routes())
         // Podman pods
         .route("/api/pods", get(handlers::pods_list).post(handlers::pod_create))
         .route("/api/pods/{runtime_id}/{name}", put(handlers::pod_update))

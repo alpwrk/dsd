@@ -27,7 +27,7 @@ argon2 = "0.5"
 rand = "0.8"
 sha2 = "0.10"
 sysinfo = "0.33"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
 portable-pty = "0.8"
 rust-embed = "8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -38,6 +38,11 @@ anyhow = "1"
 futures-util = "0.3"
 base64 = "0.22"
 url = "2"
+
+tokio-util = { version = "0.7", features = ["io-util"] }
+rustix = { version = "1", features = ["fs"] }
+tar = { version = "0.4.46", default-features = false }
+tempfile = "3"
 
 [dev-dependencies]
 # (tests use tokio + axum oneshot via main deps)
