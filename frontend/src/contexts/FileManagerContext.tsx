@@ -315,15 +315,27 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       accountsRef.current = list;
       setAccounts(list);
       if (res.default_account) setDefaultAccount(res.default_account);
-      setOpenAccounts((prev) => {
-        if (prev.length > 0) return prev;
-        const fallback = res.default_account || list[0]?.username || '';
-        if (!fallback) return prev;
-        const home = list.find((a) => a.username === fallback)?.home || '/';
-        setWorkspaces((cur) => (cur[fallback] ? cur : { ...cur, [fallback]: makeWorkspace(fallback, home) }));
-        setActiveAccountState(fallback);
-        return [fallback];
-      });
+      if (list.length > 0) {
+        const allUsernames = list.map((a) => a.username);
+        setWorkspaces((cur) => {
+          let changed = false;
+          const next = { ...cur };
+          for (const a of list) {
+            if (!next[a.username] || next[a.username].tabs.length === 0) {
+              next[a.username] = makeWorkspace(a.username, a.home || '/');
+              changed = true;
+            }
+          }
+          return changed ? next : cur;
+        });
+        setOpenAccounts((prev) => {
+          const merged = Array.from(new Set([...prev, ...allUsernames]));
+          return merged.length === prev.length ? prev : merged;
+        });
+        setActiveAccountState((cur) =>
+          cur && allUsernames.includes(cur) ? cur : res.default_account || allUsernames[0],
+        );
+      }
     } catch {
       // ignore transient failures
     }
@@ -356,40 +368,51 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       }
 
       const chosen = serverState ?? loadLocalState();
+      const allHostAccounts = list.map((a) => a.username);
+      const defaultAcct = accountsRes?.default_account || allHostAccounts[0] || '';
       if (chosen && chosen.workspaces) {
         const nextWs: Record<string, FileAccountWorkspace> = { ...chosen.workspaces };
-        for (const u of chosen.openAccounts) {
+        // Keep every host account open by default (non-closeable)
+        const mergedAccounts = Array.from(
+          new Set([
+            ...chosen.openAccounts,
+            ...stateRef.current.openAccounts,
+            ...allHostAccounts,
+          ]),
+        );
+        // Put default account first when it wasn't explicitly ordered earlier
+        if (defaultAcct && !chosen.openAccounts.includes(defaultAcct) && mergedAccounts.includes(defaultAcct)) {
+          const withoutDefault = mergedAccounts.filter((u) => u !== defaultAcct);
+          mergedAccounts.splice(0, mergedAccounts.length, defaultAcct, ...withoutDefault);
+        }
+        for (const u of mergedAccounts) {
+          if (stateRef.current.workspaces[u] && !chosen.workspaces[u]) {
+            nextWs[u] = stateRef.current.workspaces[u];
+          }
           if (!nextWs[u] || nextWs[u].tabs.length === 0) {
             nextWs[u] = makeWorkspace(u, list.find((a) => a.username === u)?.home || '/');
           }
         }
-        // Merge any deep-link tabs opened before hydration completed
-        const extraAccounts = stateRef.current.openAccounts.filter(
+        const deepLinkExtras = stateRef.current.openAccounts.filter(
           (u) => !chosen.openAccounts.includes(u),
         );
-        const mergedAccounts = [...chosen.openAccounts, ...extraAccounts];
-        for (const u of extraAccounts) {
-          nextWs[u] =
-            stateRef.current.workspaces[u] ??
-            makeWorkspace(u, list.find((a) => a.username === u)?.home || '/');
-        }
         setWorkspaces(nextWs);
         setOpenAccounts(mergedAccounts);
         setActiveAccountState(
-          extraAccounts.length > 0 && mergedAccounts.includes(stateRef.current.activeAccount)
+          deepLinkExtras.length > 0 && mergedAccounts.includes(stateRef.current.activeAccount)
             ? stateRef.current.activeAccount
-            : chosen.openAccounts.includes(chosen.activeAccount)
+            : mergedAccounts.includes(chosen.activeAccount)
               ? chosen.activeAccount
-              : mergedAccounts[0],
+              : defaultAcct || mergedAccounts[0],
         );
-      } else if (accountsRes) {
-        const fallback = accountsRes.default_account || list[0]?.username || '';
-        if (fallback) {
-          const home = list.find((a) => a.username === fallback)?.home || '/';
-          setWorkspaces({ [fallback]: makeWorkspace(fallback, home) });
-          setOpenAccounts([fallback]);
-          setActiveAccountState(fallback);
+      } else if (accountsRes && list.length > 0) {
+        const nextWs: Record<string, FileAccountWorkspace> = {};
+        for (const a of list) {
+          nextWs[a.username] = makeWorkspace(a.username, a.home || '/');
         }
+        setWorkspaces(nextWs);
+        setOpenAccounts(allHostAccounts);
+        setActiveAccountState(defaultAcct);
       }
 
       hydratedRef.current = true;
@@ -427,22 +450,8 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
     [homeFor],
   );
 
-  const closeAccount = useCallback((username: string) => {
-    setOpenAccounts((prev) => {
-      if (prev.length <= 1 || !prev.includes(username)) return prev;
-      const idx = prev.indexOf(username);
-      const next = prev.filter((u) => u !== username);
-      setActiveAccountState((cur) => {
-        if (cur !== username) return cur;
-        return next[Math.min(idx, next.length - 1)] ?? next[0];
-      });
-      setWorkspaces((ws) => {
-        const copy = { ...ws };
-        delete copy[username];
-        return copy;
-      });
-      return next;
-    });
+  const closeAccount = useCallback((_username: string) => {
+    // Account file explorers stay permanently open and cannot be closed.
   }, []);
 
   const setActiveAccount = useCallback(

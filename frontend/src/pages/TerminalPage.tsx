@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import {
   Clock,
   Container,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -39,6 +40,23 @@ function formatIdleLimit(mins: number): string {
   return `${mins}m`;
 }
 
+const TERMINAL_FONT_SIZE_KEY = 'dsd.terminal.fontSize';
+const DEFAULT_TERMINAL_FONT_SIZE = 12;
+const MIN_TERMINAL_FONT_SIZE = 8;
+const MAX_TERMINAL_FONT_SIZE = 28;
+
+function loadTerminalFontSize(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(TERMINAL_FONT_SIZE_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_TERMINAL_FONT_SIZE && raw <= MAX_TERMINAL_FONT_SIZE) {
+      return Math.round(raw);
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_TERMINAL_FONT_SIZE;
+}
+
 export function TerminalPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { snapshot } = useTelemetry();
@@ -58,7 +76,18 @@ export function TerminalPage() {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [fontSize, setFontSize] = useState<number>(loadTerminalFontSize);
   const paramsClearedRef = useRef(false);
+
+  const changeFontSize = useCallback((next: number) => {
+    const clamped = Math.min(MAX_TERMINAL_FONT_SIZE, Math.max(MIN_TERMINAL_FONT_SIZE, Math.round(next)));
+    setFontSize(clamped);
+    try {
+      window.localStorage.setItem(TERMINAL_FONT_SIZE_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     void refreshSessions();
@@ -188,6 +217,42 @@ export function TerminalPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <div
+            className="inline-flex h-8 items-center border border-white/[0.1] bg-[#000000]"
+            role="group"
+            aria-label="Terminal font size"
+          >
+            <button
+              type="button"
+              onClick={() => changeFontSize(fontSize - 1)}
+              disabled={fontSize <= MIN_TERMINAL_FONT_SIZE}
+              aria-label="Decrease terminal font size"
+              title="Smaller font"
+              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+            >
+              <Minus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => changeFontSize(DEFAULT_TERMINAL_FONT_SIZE)}
+              aria-label="Reset terminal font size"
+              title={`Reset font size to ${DEFAULT_TERMINAL_FONT_SIZE}px`}
+              className="mono min-w-[38px] border-x border-white/[0.08] px-1.5 text-[11px] font-medium text-[#b3b3b3] transition-colors hover:text-white"
+            >
+              {fontSize}px
+            </button>
+            <button
+              type="button"
+              onClick={() => changeFontSize(fontSize + 1)}
+              disabled={fontSize >= MAX_TERMINAL_FONT_SIZE}
+              aria-label="Increase terminal font size"
+              title="Bigger font"
+              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+            >
+              <Plus className="size-3.5" />
+            </button>
+          </div>
+
           <Link
             to="/settings"
             className="hidden h-8 items-center gap-1.5 border border-white/[0.1] px-2 font-mono text-[11px] font-medium text-[#8c8c8c] transition-colors duration-120 ease-out hover:border-white/[0.2] hover:text-white sm:inline-flex"
@@ -217,6 +282,7 @@ export function TerminalPage() {
             key={target.sessionId}
             target={target}
             active={target.key === activeKey}
+            fontSize={fontSize}
             onStatusChange={handleStatusChange}
           />
         ))}
@@ -241,10 +307,12 @@ export function TerminalPage() {
 function TerminalPane({
   target,
   active,
+  fontSize,
   onStatusChange,
 }: {
   target: TerminalTarget;
   active: boolean;
+  fontSize: number;
   onStatusChange: (sessionId: string, status: ConnStatus) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -274,7 +342,7 @@ function TerminalPane({
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'block',
-      fontSize: 13,
+      fontSize,
       lineHeight: 1.3,
       fontFamily: '"SF Mono", SFMono-Regular, ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace',
       fontWeight: '500',
@@ -466,6 +534,21 @@ function TerminalPane({
     });
     return () => window.cancelAnimationFrame(raf);
   }, [active, fitTerminal]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    if (term.options.fontSize === fontSize) return;
+    term.options.fontSize = fontSize;
+    const raf = window.requestAnimationFrame(() => {
+      fitTerminal();
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [fontSize, fitTerminal]);
 
   return (
     <div className={classNames('relative min-h-0 flex-1 bg-[#000000]', active ? 'flex' : 'hidden')}>

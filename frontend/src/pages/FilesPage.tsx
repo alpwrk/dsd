@@ -28,13 +28,13 @@ import {
   HardDrive,
   List,
   LayoutGrid,
+  Minus,
   Move,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   Trash2,
-  TriangleAlert,
   Upload,
   User,
   X,
@@ -78,6 +78,73 @@ const SPRING_SLOP_PX = 6;
 const INTERNAL_DRAG_MIME = 'application/x-dsd-files';
 const TAB_DRAG_MIME = 'application/x-dsd-tab';
 const ACCT_DRAG_MIME = 'application/x-dsd-account';
+const UI_SCALE_KEY = 'dsd.fileManager.uiScale';
+
+type FileUiScale = 'sm' | 'md' | 'lg';
+const UI_SCALE_ORDER: FileUiScale[] = ['sm', 'md', 'lg'];
+const UI_SCALE_LABEL: Record<FileUiScale, string> = { sm: 'S', md: 'M', lg: 'L' };
+const UI_SCALE_STYLES: Record<
+  FileUiScale,
+  {
+    rowHeight: string;
+    rowText: string;
+    rowIcon: string;
+    rowThumb: string;
+    gridCols: string;
+    gridThumbH: string;
+    gridFolder: string;
+    gridIcon: string;
+    gridText: string;
+    gridMeta: string;
+  }
+> = {
+  sm: {
+    rowHeight: 'h-9',
+    rowText: 'text-xs',
+    rowIcon: 'size-4',
+    rowThumb: 'size-6',
+    gridCols: 'grid-cols-[repeat(auto-fill,minmax(136px,1fr))]',
+    gridThumbH: 'h-24',
+    gridFolder: 'size-10',
+    gridIcon: 'size-9',
+    gridText: 'text-xs',
+    gridMeta: 'text-[11px]',
+  },
+  md: {
+    rowHeight: 'h-12',
+    rowText: 'text-sm',
+    rowIcon: 'size-5',
+    rowThumb: 'size-9',
+    gridCols: 'grid-cols-[repeat(auto-fill,minmax(180px,1fr))]',
+    gridThumbH: 'h-36',
+    gridFolder: 'size-14',
+    gridIcon: 'size-11',
+    gridText: 'text-sm',
+    gridMeta: 'text-xs',
+  },
+  lg: {
+    rowHeight: 'h-16',
+    rowText: 'text-[15px]',
+    rowIcon: 'size-6',
+    rowThumb: 'size-12',
+    gridCols: 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]',
+    gridThumbH: 'h-48',
+    gridFolder: 'size-16',
+    gridIcon: 'size-14',
+    gridText: 'text-[15px]',
+    gridMeta: 'text-xs',
+  },
+};
+
+function loadUiScale(): FileUiScale {
+  try {
+    const raw = window.localStorage.getItem(UI_SCALE_KEY);
+    if (raw === 'sm' || raw === 'md' || raw === 'lg') return raw;
+  } catch {
+    // ignore
+  }
+  return 'sm';
+}
 
 interface InternalDragPayload {
   sourceAccount: string;
@@ -191,7 +258,6 @@ export function FilesPage() {
     activeWorkspace,
     activeTab,
     openAccount,
-    closeAccount,
     setActiveAccount,
     reorderAccounts,
     openFolderTab,
@@ -205,7 +271,6 @@ export function FilesPage() {
     goForward,
     goUp,
     updateView,
-    refreshAccounts,
   } = useFileManager();
 
   const pendingLinkRef = useRef<{ account: string | null; path: string | null } | null>(null);
@@ -246,6 +311,17 @@ export function FilesPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const refreshListing = useCallback(() => setRefreshNonce((n) => n + 1), []);
+  const [uiScale, setUiScale] = useState<FileUiScale>(loadUiScale);
+  const scaleIdx = UI_SCALE_ORDER.indexOf(uiScale);
+  const scaleStyle = UI_SCALE_STYLES[uiScale];
+  const changeUiScale = useCallback((next: FileUiScale) => {
+    setUiScale(next);
+    try {
+      window.localStorage.setItem(UI_SCALE_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const [filterInput, setFilterInput] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
@@ -403,9 +479,6 @@ export function FilesPage() {
     if (target) navigate(activeAccount, target.startsWith('/') ? target : `/${target}`);
     setPathEditing(false);
   }, [activeAccount, navigate, pathDraft]);
-
-  /* Account picker */
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   /* Context menu & color popover */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
@@ -1219,14 +1292,8 @@ export function FilesPage() {
                     queueUploads(extFiles, wsActivePath, username);
                   }
                 }}
-                onMouseDown={(e) => {
-                  if (e.button === 1 && openAccounts.length > 1) {
-                    e.preventDefault();
-                    closeAccount(username);
-                  }
-                }}
                 className={classNames(
-                  'group relative inline-flex h-7 max-w-[240px] shrink-0 items-center border pl-2.5 pr-1 text-xs font-semibold transition-colors duration-120',
+                  'group relative inline-flex h-7 max-w-[240px] shrink-0 items-center border px-2.5 text-xs font-semibold transition-colors duration-120',
                   isActiveTab
                     ? 'border-[#2563eb]/70 bg-[#1a1a1a] text-white'
                     : 'border-white/[0.09] bg-[#0a0a0a] text-[#b3b3b3] hover:border-white/[0.2] hover:text-white',
@@ -1240,31 +1307,17 @@ export function FilesPage() {
                   aria-selected={isActiveTab}
                   aria-label={`Account ${username}`}
                   onClick={() => setActiveAccount(username)}
-                  className="inline-flex min-w-0 items-center gap-2 pr-1.5"
+                  className="inline-flex min-w-0 items-center gap-2"
                   title={`${username} · ${wsActivePath} (hover ${DRAG_HOVER_MS}ms while dragging to open)`}
                 >
                   <User className={classNames('size-3 shrink-0', isActiveTab ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />
                   <span className="truncate">{username}</span>
-                  {info?.is_default && (
-                    <span className="shrink-0 text-[10px] font-medium text-[#8c8c8c]">default</span>
-                  )}
                   {ws && ws.tabs.length > 1 && (
                     <span className="tnum shrink-0 bg-white/[0.08] px-1 text-[10px] text-[#b3b3b3]">
                       {ws.tabs.length}
                     </span>
                   )}
                 </button>
-                {openAccounts.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => closeAccount(username)}
-                    className="p-0.5 text-[#8c8c8c] transition-colors hover:bg-white/[0.08] hover:text-white"
-                    aria-label={`Close ${username} tab`}
-                    title="Close account tab"
-                  >
-                    <X className="size-3" />
-                  </button>
-                )}
                 {isDwelling && (
                   <span
                     className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-left bg-[#2563eb]"
@@ -1274,90 +1327,15 @@ export function FilesPage() {
               </div>
             );
           })}
-
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setAccountMenuOpen((v) => !v)}
-              aria-label="Add account"
-              aria-haspopup="menu"
-              aria-expanded={accountMenuOpen}
-              className="inline-flex h-7 items-center gap-1 border border-dashed border-white/[0.18] px-2 text-xs font-semibold text-[#b3b3b3] transition-colors hover:border-[#2563eb] hover:bg-[#2563eb]/10 hover:text-white"
-            >
-              <Plus className="size-3" />
-              Account
-            </button>
-            {accountMenuOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setAccountMenuOpen(false)} aria-hidden />
-                <div
-                  role="menu"
-                  aria-label="Accounts"
-                  className="absolute left-0 top-[calc(100%+6px)] z-40 w-[320px] max-w-[92vw] border border-white/[0.14] bg-[#111111] shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
-                >
-                  <div className="border-b border-white/[0.09] px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-[#8c8c8c]">
-                    Accounts
-                  </div>
-                  <div className="max-h-[320px] overflow-y-auto p-1">
-                    {accounts.length === 0 ? (
-                      <div className="px-3 py-4 text-xs text-[#8c8c8c]">No accounts available</div>
-                    ) : (
-                      accounts.map((a) => (
-                        <button
-                          key={a.username}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            openAccount(a.username);
-                            setAccountMenuOpen(false);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-[#1a1a1a]"
-                        >
-                          <User className="size-4 shrink-0 text-[#60a5fa]" />
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-semibold text-white">{a.username}</span>
-                              {a.is_default && <Badge tone="brand">default</Badge>}
-                            </span>
-                            <span className="mono block truncate text-[11px] text-[#8c8c8c]">
-                              uid {a.uid} · {a.home}
-                            </span>
-                          </span>
-                          {a.has_podman_socket && <Badge tone="zinc">Podman</Badge>}
-                          {!a.accessible && (
-                            <TriangleAlert className="size-3.5 shrink-0 text-[#e0a542]" aria-label="Not accessible" />
-                          )}
-                          {openAccounts.includes(a.username) && <Check className="size-3.5 shrink-0 text-[#4cc38a]" />}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                  <div className="border-t border-white/[0.09] px-3 py-2">
-                    <Button size="xs" variant="ghost" icon={RefreshCw} onClick={() => void refreshAccounts()}>
-                      Refresh accounts
-                    </Button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
         </div>
-
-        <span
-          className="hidden shrink-0 items-center gap-1.5 border border-white/[0.1] bg-[#0a0a0a] px-2 py-1 text-[11px] text-[#8c8c8c] md:inline-flex"
-          title="File manager tabs never expire"
-        >
-          <span className="inline-block size-1.5 bg-[#4cc38a]" />
-          Persistent
-        </span>
       </div>
 
-      {/* ---------- Per-account folder tab bar (RustyFiles-style, 500ms hover-to-open) ---------- */}
+      {/* ---------- Per-account folder tab bar (attached directly to toolbar below) ---------- */}
       {activeWorkspace && (
         <div
           role="tablist"
           aria-label={`Tabs for ${activeAccount}`}
-          className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-white/[0.1] bg-[#0a0a0a] px-3 sm:px-4"
+          className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-white/[0.14] bg-[#000000] px-3 pt-1.5 sm:px-4"
         >
           {activeWorkspace.tabs.map((ft, idx) => {
             const isActiveFt = ft.id === activeTab?.id;
@@ -1431,10 +1409,10 @@ export function FilesPage() {
                   });
                 }}
                 className={classNames(
-                  'group relative inline-flex h-7 max-w-[200px] min-w-[76px] shrink-0 items-center border pl-2 pr-1 text-xs transition-colors',
+                  'group relative inline-flex max-w-[200px] min-w-[76px] shrink-0 items-center pl-2.5 pr-1 text-xs transition-colors',
                   isActiveFt
-                    ? 'border-white/[0.16] border-b-[#0a0a0a] bg-[#161616] font-semibold text-white'
-                    : 'border-white/[0.06] bg-[#0a0a0a] font-medium text-[#8c8c8c] hover:border-white/[0.14] hover:bg-[#111111] hover:text-[#e5e5e5]',
+                    ? 'z-10 -mb-px h-[34px] border border-white/[0.14] border-b-0 bg-[#111111] font-semibold text-white'
+                    : 'mb-0.5 h-7 border border-transparent bg-transparent font-medium text-[#8c8c8c] hover:bg-[#0d0d0d] hover:text-[#e5e5e5]',
                   isDwelling && 'border-[#2563eb] bg-[#2563eb]/15 text-white',
                   isReorderTarget && 'border-l-2 border-l-[#2563eb]',
                 )}
@@ -1478,15 +1456,15 @@ export function FilesPage() {
             aria-label="New tab"
             title="New tab (same folder)"
             onClick={() => openFolderTab(activeAccount, currentPath, true)}
-            className="inline-flex size-7 shrink-0 items-center justify-center border border-transparent text-[#8c8c8c] transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white"
+            className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center border border-transparent text-[#8c8c8c] transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white"
           >
             <Plus className="size-3.5" />
           </button>
         </div>
       )}
 
-      {/* ---------- Toolbar ---------- */}
-      <div className="shrink-0 border-b border-white/[0.09] bg-[#0a0a0a] px-3 py-2 sm:px-4">
+      {/* ---------- Toolbar (merged seamlessly with the active folder tab above) ---------- */}
+      <div className="shrink-0 border-b border-white/[0.09] bg-[#111111] px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
             <IconButton label="Back" icon={ArrowLeft} disabled={!canGoBack} onClick={() => goBack(activeAccount)} />
@@ -1600,6 +1578,42 @@ export function FilesPage() {
               icon={sortDir === 'asc' ? ArrowUp : ArrowDown}
               onClick={() => updateView(activeAccount, { sortDir: sortDir === 'asc' ? 'desc' : 'asc' })}
             />
+          </div>
+
+          <div
+            className="inline-flex h-8 items-center border border-white/[0.12] bg-[#000000]"
+            role="group"
+            aria-label="File size"
+          >
+            <button
+              type="button"
+              onClick={() => changeUiScale(UI_SCALE_ORDER[Math.max(0, scaleIdx - 1)])}
+              disabled={scaleIdx <= 0}
+              aria-label="Smaller files"
+              title="Smaller items"
+              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+            >
+              <Minus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => changeUiScale(UI_SCALE_ORDER[(scaleIdx + 1) % UI_SCALE_ORDER.length])}
+              aria-label="Cycle file size"
+              title="Cycle item size (S / M / L)"
+              className="mono min-w-[26px] border-x border-white/[0.08] px-1 text-[11px] font-semibold text-[#b3b3b3] transition-colors hover:text-white"
+            >
+              {UI_SCALE_LABEL[uiScale]}
+            </button>
+            <button
+              type="button"
+              onClick={() => changeUiScale(UI_SCALE_ORDER[Math.min(UI_SCALE_ORDER.length - 1, scaleIdx + 1)])}
+              disabled={scaleIdx >= UI_SCALE_ORDER.length - 1}
+              aria-label="Bigger files"
+              title="Bigger items"
+              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+            >
+              <Plus className="size-3.5" />
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -1717,6 +1731,7 @@ export function FilesPage() {
                       key={entry.path}
                       entry={entry}
                       account={activeAccount}
+                      uiScale={uiScale}
                       selected={selectedPath === entry.path}
                       dropTarget={dropTarget === entry.path}
                       springActive={springFolder === entry.path}
@@ -1757,12 +1772,13 @@ export function FilesPage() {
                 </tbody>
               </table>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(136px,1fr))] gap-2 p-3">
+              <div className={classNames('grid gap-2 p-3', scaleStyle.gridCols)}>
                 {entries.map((entry) => (
                   <GridTile
                     key={entry.path}
                     entry={entry}
                     account={activeAccount}
+                    uiScale={uiScale}
                     selected={selectedPath === entry.path}
                     dropTarget={dropTarget === entry.path}
                     springActive={springFolder === entry.path}
@@ -2298,6 +2314,7 @@ function EntryIcon({ entry, className }: { entry: FileEntry; className?: string 
 function ListRow({
   entry,
   account,
+  uiScale,
   selected,
   dropTarget,
   springActive,
@@ -2317,6 +2334,7 @@ function ListRow({
 }: EntryHandlers & {
   entry: FileEntry;
   account: string;
+  uiScale: FileUiScale;
   selected: boolean;
   dropTarget: boolean;
   springActive: boolean;
@@ -2325,6 +2343,7 @@ function ListRow({
   onRename: () => void;
   onDelete: () => void;
 }) {
+  const sc = UI_SCALE_STYLES[uiScale];
   return (
     <tr
       draggable
@@ -2352,7 +2371,9 @@ function ListRow({
         }
       }}
       className={classNames(
-        'group relative h-9 cursor-pointer border-b border-white/[0.06] transition-colors',
+        'group relative cursor-pointer border-b border-white/[0.06] transition-colors',
+        sc.rowHeight,
+        sc.rowText,
         selected ? 'bg-[#1a1a1a]' : 'hover:bg-[#161616]',
         dropTarget && 'bg-[#2563eb]/15 outline outline-1 outline-[#2563eb]',
         springActive && 'shadow-[inset_0_-2px_0_#2563eb]',
@@ -2366,10 +2387,10 @@ function ListRow({
               src={rawUrl(account, entry.path, false)}
               alt=""
               loading="lazy"
-              className="size-6 shrink-0 border border-white/[0.12] bg-[#000000] object-cover"
+              className={classNames('shrink-0 border border-white/[0.12] bg-[#000000] object-cover', sc.rowThumb)}
             />
           ) : (
-            <EntryIcon entry={entry} className="size-4 shrink-0 text-[#b3b3b3]" />
+            <EntryIcon entry={entry} className={classNames('shrink-0 text-[#b3b3b3]', sc.rowIcon)} />
           )}
           <span className={classNames('truncate', entry.kind === 'dir' ? 'font-semibold text-white' : 'text-[#e5e5e5]')}>
             {entry.name}
@@ -2413,6 +2434,7 @@ function ListRow({
 function GridTile({
   entry,
   account,
+  uiScale,
   selected,
   dropTarget,
   springActive,
@@ -2428,10 +2450,12 @@ function GridTile({
 }: EntryHandlers & {
   entry: FileEntry;
   account: string;
+  uiScale: FileUiScale;
   selected: boolean;
   dropTarget: boolean;
   springActive: boolean;
 }) {
+  const sc = UI_SCALE_STYLES[uiScale];
   return (
     <div
       role="button"
@@ -2484,22 +2508,22 @@ function GridTile({
           <ColorDot color={entry.color} label={`Set color for ${entry.name}`} onClick={onColorClick} />
         </span>
       )}
-      <div className="flex h-24 items-center justify-center overflow-hidden bg-[#000000]">
+      <div className={classNames('flex items-center justify-center overflow-hidden bg-[#000000]', sc.gridThumbH)}>
         {entry.is_image && entry.kind === 'file' ? (
           <img src={rawUrl(account, entry.path, false)} alt={entry.name} loading="lazy" className="h-full w-full object-cover" />
         ) : entry.kind === 'dir' ? (
           <Folder
-            className="size-10"
+            className={sc.gridFolder}
             style={{ color: colorHex(entry.color) }}
             fill={entry.color ? `${COLOR_HEX[entry.color]}33` : 'transparent'}
           />
         ) : (
-          <EntryIcon entry={entry} className="size-9 text-[#8c8c8c]" />
+          <EntryIcon entry={entry} className={classNames('text-[#8c8c8c]', sc.gridIcon)} />
         )}
       </div>
       <div className="px-2 py-1.5">
-        <p className="truncate text-center text-xs font-medium text-white" title={entry.name}>{entry.name}</p>
-        <p className="tnum mt-0.5 text-center text-[11px] text-[#8c8c8c]">
+        <p className={classNames('truncate text-center font-medium text-white', sc.gridText)} title={entry.name}>{entry.name}</p>
+        <p className={classNames('tnum mt-0.5 text-center text-[#8c8c8c]', sc.gridMeta)}>
           {entry.kind === 'dir' ? entry.perms : formatBytes(entry.size)}
         </p>
       </div>
