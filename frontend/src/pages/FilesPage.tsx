@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronRight,
+  Container,
   Copy,
   Download,
   Eye,
@@ -37,6 +38,9 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { ContainerFilePicker } from '../components/ContainerFilePicker';
+import { containerKey, filesBase, isContainerKey } from '../lib/fileSource';
+import { isContainerRunning } from '../lib/container';
 import { api, getErrorMessage } from '../lib/api';
 import { classNames, formatBytes } from '../lib/format';
 import { useToast } from '../components/Toast';
@@ -52,6 +56,7 @@ import {
 } from '../components/ui';
 import { useFileManager } from '../contexts/FileManagerContext';
 import type {
+  ContainerInfo,
   FileEntry,
   FileListResponse,
   FilePreviewResponse,
@@ -153,7 +158,7 @@ function tabBaseName(path: string): string {
 
 function rawUrl(account: string, path: string, download: boolean): string {
   const p = new URLSearchParams({ account, path, download: download ? '1' : '0' });
-  return `/api/files/raw?${p.toString()}`;
+  return `${filesBase(account)}/raw?${p.toString()}`;
 }
 
 function listUrl(
@@ -172,7 +177,7 @@ function listUrl(
     dir: sortDir,
   });
   if (q.trim()) p.set('q', q.trim());
-  return `/api/files/list?${p.toString()}`;
+  return `${filesBase(account)}/list?${p.toString()}`;
 }
 
 function formatSize(bytes: number, partial?: boolean): string {
@@ -234,6 +239,7 @@ export function FilesPage() {
     activeWorkspace,
     activeTab,
     openAccount,
+    closeAccount,
     setActiveAccount,
     reorderAccounts,
     openFolderTab,
@@ -252,30 +258,40 @@ export function FilesPage() {
     lastUploadCompletedAt,
   } = useFileManager();
 
-  const pendingLinkRef = useRef<{ account: string | null; path: string | null } | null>(null);
-  const paramsHandledRef = useRef(false);
+  const containerActive = isContainerKey(activeAccount);
+  const [containers, setContainers] = useState<ContainerInfo[] | null>(null);
+  const [containerError, setContainerError] = useState<string | null>(null);
+  const [containersNonce, setContainersNonce] = useState(0);
+  const refreshContainers = () => setContainersNonce((n) => n + 1);
   useEffect(() => {
-    if (paramsHandledRef.current) return;
-    paramsHandledRef.current = true;
-    const accountParam = searchParams.get('account');
-    const pathParam = searchParams.get('path');
-    if (accountParam || pathParam) {
-      pendingLinkRef.current = { account: accountParam || null, path: pathParam || null };
-      if (accountParam) openAccount(accountParam, pathParam || undefined);
-    }
-    if (searchParams.toString()) setSearchParams({}, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const controller = new AbortController();
+    setContainerError(null);
+    api<{ containers: ContainerInfo[] }>('/api/containers', { signal: controller.signal })
+      .then((res) => setContainers(res.containers))
+      .catch((err) => { if (!controller.signal.aborted) setContainerError(getErrorMessage(err)); });
+    return () => controller.abort();
+  }, [containersNonce]);
+  const byKey = useMemo(() => new Map(
+    containers?.map((c) => [containerKey(c.runtime_id, c.id), c]),
+  ), [containers]);
 
   useEffect(() => {
-    if (!hydrated || !pendingLinkRef.current) return;
-    const { account, path } = pendingLinkRef.current;
-    pendingLinkRef.current = null;
-    const targetAcct = account || activeAccount || defaultAccount;
-    if (targetAcct && path) {
-      openAccount(targetAcct, path);
+    if (!hydrated || !searchParams.size) return;
+    const runtime = searchParams.get('runtime_id');
+    const id = searchParams.get('container_id');
+    const path = searchParams.get('path');
+    if (runtime !== null || id !== null) {
+      openAccount(containerKey(runtime ?? '', id ?? ''), path || '/');
+    } else if (searchParams.has('account') || path) {
+      openAccount(searchParams.get('account') || activeAccount || defaultAccount, path || undefined);
     }
-  }, [hydrated, activeAccount, defaultAccount, openAccount]);
+    setSearchParams({}, { replace: true });
+  }, [hydrated, searchParams, activeAccount, defaultAccount, openAccount, setSearchParams]);
+
+  const accountStrip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    accountStrip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeAccount, hydrated]);
 
   const tab = activeTab;
   const currentPath = tab?.currentPath ?? '/';
@@ -285,7 +301,25 @@ export function FilesPage() {
   const showHidden = tab?.showHidden ?? false;
 
   /* Listing */
-  const [data, setData] = useState<FileListResponse | null>(null);
+  const [listing, setListing] = useState<{ path: string; data: FileListResponse } | null>(null);
+  const data = listing?.data.account === activeAccount && listing.path === currentPath ? listing.data : null;
+  const changeReason = !containerActive ? undefined
+    : !data ? 'Waiting for container filesystem'
+    : !data.writable ? 'Read-only filesystem'
+    : !data.running ? 'Requires a running container'
+    : !data.can_modify ? 'Requires local access to the container process'
+    : undefined;
+  const mount = data?.mounts?.filter((m) => currentPath === m.path || currentPath.startsWith(`${m.path}/`))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  const entryReason = (entry: FileEntry) => changeReason || (
+    data?.mounts?.some((m) => m.path === entry.path || m.path.startsWith(`${entry.path}/`))
+      ? 'Cannot modify a mount point or its parent'
+      : undefined
+  );
+  const writable = !containerActive || Boolean(data?.writable);
+  const copyOnly = containerActive && !data?.can_modify;
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const loadingRef = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -317,9 +351,10 @@ export function FilesPage() {
 
   const fetchSeqRef = useRef(0);
   useEffect(() => {
-    if (!activeAccount || !tab) return;
+    if (!activeAccount || !tab || searchParams.has('container_id') || searchParams.has('runtime_id')) return;
     const seq = ++fetchSeqRef.current;
     const controller = new AbortController();
+    loadingRef.current = controller;
     setLoading(true);
     setListError(null);
     api<FileListResponse>(
@@ -328,19 +363,19 @@ export function FilesPage() {
     )
       .then((res) => {
         if (seq !== fetchSeqRef.current) return;
-        setData(res);
+        setListing({ path: currentPath, data: res });
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (seq !== fetchSeqRef.current) return;
-        setData(null);
+        setListing(null);
         setListError(getErrorMessage(err));
       })
       .finally(() => {
         if (seq === fetchSeqRef.current) setLoading(false);
       });
     return () => controller.abort();
-  }, [activeAccount, tab?.id, currentPath, showHidden, sortKey, sortDir, debouncedFilter, refreshNonce, lastUploadCompletedAt]);
+  }, [activeAccount, tab?.id, currentPath, showHidden, sortKey, sortDir, debouncedFilter, refreshNonce, lastUploadCompletedAt, searchParams]);
 
   const entries = data?.entries ?? [];
   const maxEntrySize = data?.max_entry_size ?? 0;
@@ -376,18 +411,19 @@ export function FilesPage() {
     }
     setImageDims(null);
     const controller = new AbortController();
+    setPreviewData(null);
     setPreviewLoading(true);
     setPreviewError(null);
     const params = new URLSearchParams({ account: activeAccount, path: selectedEntry.path });
-    api<FilePreviewResponse>(`/api/files/preview?${params.toString()}`, {
+    api<FilePreviewResponse>(`${filesBase(activeAccount)}/preview?${params.toString()}`, {
       signal: controller.signal,
     })
-      .then((res) => setPreviewData(res))
+      .then((res) => { if (!controller.signal.aborted) setPreviewData(res); })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setPreviewError(getErrorMessage(err));
       })
-      .finally(() => setPreviewLoading(false));
+      .finally(() => { if (!controller.signal.aborted) setPreviewLoading(false); });
     return () => controller.abort();
   }, [previewOpen, selectedEntry, activeAccount]);
 
@@ -490,6 +526,15 @@ export function FilesPage() {
   const [moving, setMoving] = useState(false);
   const [opMode, setOpMode] = useState<'move' | 'copy'>('move');
 
+  useEffect(() => {
+    setContextMenu(null);
+    setTabContextMenu(null);
+    setNewFolderOpen(false);
+    setRenameTarget(null);
+    setMoveTarget(null);
+    setPathEditing(false);
+  }, [activeAccount, currentPath]);
+
   const openRename = useCallback((entry: FileEntry) => {
     setContextMenu(null);
     setRenameTarget(entry);
@@ -511,7 +556,7 @@ export function FilesPage() {
     if (!name || creatingFolder) return;
     setCreatingFolder(true);
     try {
-      await api('/api/files/mkdir', {
+      await api(`${filesBase(activeAccount)}/mkdir`, {
         method: 'POST',
         body: { account: activeAccount, path: currentPath, name },
       });
@@ -536,7 +581,7 @@ export function FilesPage() {
     }
     setRenaming(true);
     try {
-      const res = await api<{ path: string }>('/api/files/rename', {
+      const res = await api<{ path: string }>(`${filesBase(activeAccount)}/rename`, {
         method: 'POST',
         body: { account: activeAccount, path: renameTarget.path, new_name: next },
       });
@@ -557,7 +602,7 @@ export function FilesPage() {
     if (!moveTarget || !dest || moving) return;
     setMoving(true);
     try {
-      await api(opMode === 'copy' ? '/api/files/copy' : '/api/files/move', {
+      await api(`${filesBase(activeAccount)}/${opMode}`, {
         method: 'POST',
         body: { account: activeAccount, paths: [moveTarget.path], destination: dest },
       });
@@ -577,16 +622,18 @@ export function FilesPage() {
       setContextMenu(null);
       const ok = await confirm({
         title: `Delete ${entry.name}?`,
-        description:
+        description: [
           entry.kind === 'dir'
             ? `This permanently deletes ${entry.path} and everything inside it.`
             : `This permanently deletes ${entry.path}.`,
+          mount && 'This also affects data stored outside the container.',
+        ].filter(Boolean).join(' '),
         confirmLabel: 'Delete',
         danger: true,
       });
       if (!ok) return;
       try {
-        await api('/api/files/delete', {
+        await api(`${filesBase(activeAccount)}/delete`, {
           method: 'POST',
           body: { account: activeAccount, paths: [entry.path] },
         });
@@ -601,7 +648,7 @@ export function FilesPage() {
         toast.error('Delete failed', getErrorMessage(err));
       }
     },
-    [activeAccount, confirm, refreshListing, selectedPath, toast, touchActivity],
+    [activeAccount, confirm, mount, refreshListing, selectedPath, toast, touchActivity],
   );
 
   const downloadEntry = useCallback(
@@ -743,7 +790,11 @@ export function FilesPage() {
   };
 
   const transferItems = useCallback(
-    async (paths: string[], destination: string, destAccount: string, mode: 'move' | 'copy') => {
+    async ({ paths, sourceAccount }: InternalDragPayload, destination: string, destAccount: string, mode: 'move' | 'copy') => {
+      if (sourceAccount !== destAccount && (isContainerKey(sourceAccount) || isContainerKey(destAccount))) {
+        toast.error('Transfer unavailable', 'Choose a destination in the same container.');
+        return;
+      }
       if (paths.length === 0) return;
       const cleanDest = destination === '/' ? '/' : destination.replace(/\/+$/, '');
       const validPaths = paths.filter((p) => {
@@ -758,7 +809,7 @@ export function FilesPage() {
         return;
       }
       try {
-        const endpoint = mode === 'copy' ? '/api/files/copy' : '/api/files/move';
+        const endpoint = `${filesBase(destAccount)}/${mode}`;
         await api(endpoint, {
           method: 'POST',
           body: { account: destAccount, paths: validPaths, destination: cleanDest },
@@ -783,12 +834,12 @@ export function FilesPage() {
       const payload: InternalDragPayload = { sourceAccount: activeAccount, paths: [entry.path] };
       internalDragRef.current = payload;
       setDraggingInternal(payload);
-      setDragCopyMode(e.ctrlKey || e.altKey);
+      setDragCopyMode(copyOnly || e.ctrlKey || e.altKey);
       e.dataTransfer.effectAllowed = 'copyMove';
       e.dataTransfer.setData(INTERNAL_DRAG_MIME, JSON.stringify(payload));
       e.dataTransfer.setData('text/plain', entry.path);
     },
-    [activeAccount],
+    [activeAccount, copyOnly],
   );
 
   const armAccountDwell = useCallback(
@@ -884,7 +935,7 @@ export function FilesPage() {
     e.preventDefault();
     dragCounterRef.current += 1;
     setDragOverPane(true);
-    setDragCopyMode(e.ctrlKey || e.altKey);
+    setDragCopyMode(copyOnly || e.ctrlKey || e.altKey);
   };
   const onPaneDragLeave = (e: DragEvent) => {
     if (!isFileDrag(e)) return;
@@ -899,7 +950,7 @@ export function FilesPage() {
   const onPaneDragOver = (e: DragEvent) => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
-    const copy = Boolean(internalDragRef.current) && (e.ctrlKey || e.altKey);
+    const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
     setDragCopyMode(copy);
     e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
   };
@@ -907,16 +958,18 @@ export function FilesPage() {
     if (!isFileDrag(e)) return;
     e.preventDefault();
     const targetDir = dropTarget ?? currentPath;
-    const copy = e.ctrlKey || e.altKey;
+    const copy = copyOnly || e.ctrlKey || e.altKey;
     const internal = readInternalPayload(e);
     const extFiles = Array.from(e.dataTransfer.files ?? []);
     resetAllDragState();
     if (internal) {
-      void transferItems(internal.paths, targetDir, activeAccount, copy ? 'copy' : 'move');
+      void transferItems(internal, targetDir, activeAccount, copy ? 'copy' : 'move');
     } else if (extFiles.length > 0) {
       queueUploads(extFiles, targetDir, activeAccount);
     }
   };
+
+  const selectedReason = selectedEntry && entryReason(selectedEntry);
 
   /* Keyboard shortcuts */
   useEffect(() => {
@@ -969,12 +1022,12 @@ export function FilesPage() {
         openEntry(selectedEntry);
         return;
       }
-      if (e.key === 'F2' && selectedEntry) {
+      if (e.key === 'F2' && selectedEntry && !selectedReason) {
         e.preventDefault();
         openRename(selectedEntry);
         return;
       }
-      if (e.key === 'Delete' && selectedEntry) {
+      if (e.key === 'Delete' && selectedEntry && !selectedReason) {
         e.preventDefault();
         void deleteEntry(selectedEntry);
         return;
@@ -994,6 +1047,7 @@ export function FilesPage() {
     return () => window.removeEventListener('keydown', handler);
   }, [
     activeAccount,
+    selectedReason,
     deleteEntry,
     entries,
     goUp,
@@ -1048,6 +1102,7 @@ export function FilesPage() {
       {/* ---------- Account strip (all host accounts permanently open) ---------- */}
       <div className="flex h-10 shrink-0 items-center border-b border-white/[0.09] bg-[#000000] px-3 sm:px-4">
         <div
+          ref={accountStrip}
           role="tablist"
           aria-label="File accounts"
           className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
@@ -1055,6 +1110,10 @@ export function FilesPage() {
           {openAccounts.map((username, idx) => {
             const info = accounts.find((a) => a.username === username);
             const isActiveTab = username === activeAccount;
+            const container = byKey.get(username);
+            const isContainer = isContainerKey(username);
+            const label = isContainer ? container?.name || username.split(':')[2]?.slice(0, 12) || 'Container' : username;
+            const running = isActiveTab && data ? data.running : isContainerRunning(container?.state);
             const ws = workspaces[username];
             const wsActivePath =
               ws?.tabs.find((t) => t.id === ws.activeTabId)?.currentPath ??
@@ -1082,7 +1141,7 @@ export function FilesPage() {
                   }
                   if (!isFileDrag(e)) return;
                   e.preventDefault();
-                  const copy = Boolean(internalDragRef.current) && (e.ctrlKey || e.altKey);
+                  const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
                   setDragCopyMode(copy);
                   e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
                   armAccountDwell(username);
@@ -1103,12 +1162,12 @@ export function FilesPage() {
                   }
                   if (!isFileDrag(e)) return;
                   e.preventDefault();
-                  const copy = e.ctrlKey || e.altKey;
+                  const copy = copyOnly || e.ctrlKey || e.altKey;
                   const internal = readInternalPayload(e);
                   const extFiles = Array.from(e.dataTransfer.files ?? []);
                   resetAllDragState();
                   if (internal) {
-                    void transferItems(internal.paths, wsActivePath, username, copy ? 'copy' : 'move');
+                    void transferItems(internal, wsActivePath, username, copy ? 'copy' : 'move');
                   } else if (extFiles.length > 0) {
                     queueUploads(extFiles, wsActivePath, username);
                   }
@@ -1126,7 +1185,7 @@ export function FilesPage() {
                   type="button"
                   role="tab"
                   aria-selected={isActiveTab}
-                  aria-label={`Account ${username}`}
+                  aria-label={`${isContainer ? 'Container' : 'Account'} ${label}`}
                   onClick={() => {
                     touchActivity();
                     setActiveAccount(username);
@@ -1134,9 +1193,16 @@ export function FilesPage() {
                   className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap"
                   title={`${username} · ${wsActivePath}`}
                 >
-                  <User className={classNames('size-3.5 shrink-0', isActiveTab ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />
-                  <span>{username}</span>
+                  {isContainer ? (
+                    <Container className={classNames('size-3.5 shrink-0', running ? 'text-emerald-400' : 'text-zinc-400')} />
+                  ) : <User className={classNames('size-3.5 shrink-0', isActiveTab ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />}
+                  <span>{label}</span>
                 </button>
+                {isContainer && (
+                  <button type="button" className="ml-2 p-1 hover:text-white" aria-label={`Close ${label}`} onClick={() => closeAccount(username)}>
+                    <X className="size-3" />
+                  </button>
+                )}
                 {isDwelling && (
                   <span
                     className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-left bg-[#2563eb]"
@@ -1147,6 +1213,12 @@ export function FilesPage() {
             );
           })}
         </div>
+        <ContainerFilePicker
+          containers={containers}
+          error={containerError}
+          refresh={refreshContainers}
+          onSelect={(key) => { touchActivity(); openAccount(key); }}
+        />
       </div>
 
       {/* ---------- Folder tab bar (attached flush to toolbar below; zero jump/resize) ---------- */}
@@ -1180,7 +1252,7 @@ export function FilesPage() {
                   }
                   if (!isFileDrag(e)) return;
                   e.preventDefault();
-                  const copy = Boolean(internalDragRef.current) && (e.ctrlKey || e.altKey);
+                  const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
                   setDragCopyMode(copy);
                   e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
                   armTabDwell(ft.id);
@@ -1201,12 +1273,12 @@ export function FilesPage() {
                   }
                   if (!isFileDrag(e)) return;
                   e.preventDefault();
-                  const copy = e.ctrlKey || e.altKey;
+                  const copy = copyOnly || e.ctrlKey || e.altKey;
                   const internal = readInternalPayload(e);
                   const extFiles = Array.from(e.dataTransfer.files ?? []);
                   resetAllDragState();
                   if (internal) {
-                    void transferItems(internal.paths, ft.currentPath, activeAccount, copy ? 'copy' : 'move');
+                    void transferItems(internal, ft.currentPath, activeAccount, copy ? 'copy' : 'move');
                   } else if (extFiles.length > 0) {
                     queueUploads(extFiles, ft.currentPath, activeAccount);
                   }
@@ -1296,7 +1368,7 @@ export function FilesPage() {
             <IconButton label="Back" icon={ArrowLeft} disabled={!canGoBack} onClick={() => { touchActivity(); goBack(activeAccount); }} />
             <IconButton label="Forward" icon={ArrowRight} disabled={!canGoForward} onClick={() => { touchActivity(); goForward(activeAccount); }} />
             <IconButton label="Parent folder" icon={ArrowUp} disabled={currentPath === '/'} onClick={() => { touchActivity(); goUp(activeAccount); }} />
-            <IconButton label="Refresh" icon={RefreshCw} onClick={refreshListing} />
+            <IconButton label="Refresh" icon={RefreshCw} onClick={() => { refreshListing(); if (containerActive) refreshContainers(); }} />
           </div>
 
           {pathEditing ? (
@@ -1449,9 +1521,29 @@ export function FilesPage() {
             </button>
           </div>
 
+          {containerActive && (
+            <>
+              <input
+                hidden
+                type="file"
+                multiple
+                ref={uploadInput}
+                onChange={(e) => {
+                  queueUploads(Array.from(e.target.files ?? []), currentPath, activeAccount);
+                  e.target.value = '';
+                }}
+              />
+              <Button size="sm" icon={Upload} disabled={!writable} title={!writable ? changeReason : undefined}
+                aria-label="Upload files" onClick={() => uploadInput.current?.click()}>
+                <span className="max-sm:hidden">Upload</span>
+              </Button>
+            </>
+          )}
           <Button
             size="sm"
             variant="secondary"
+            disabled={!writable}
+            title={!writable ? changeReason : undefined}
             icon={FolderPlus}
             aria-label="New folder"
             className="max-sm:order-3 max-sm:px-2.5"
@@ -1467,6 +1559,14 @@ export function FilesPage() {
         {/* Quick locations (hover 500ms while dragging to open, or drop directly) */}
         {data && data.roots.length > 0 && (
           <div className="mt-1.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden sm:mt-2" aria-label="Quick locations">
+            {containerActive && (
+              <span className="shrink-0 text-xs text-zinc-400">
+                {byKey.get(activeAccount)?.runtime_id || activeAccount.split(':')[1]} · {data.running ? 'Running' : 'Stopped'}
+                {!data.can_modify && <span title={changeReason}> · Rename, move and delete unavailable</span>}
+                {mount && <span className="text-amber-300"> · {mount.kind === 'bind' ? 'Host bind mount' : mount.kind} {mount.path}</span>}
+                {!writable && ' · Read-only'}
+              </span>
+            )}
             <HardDrive className="size-3.5 shrink-0 text-[#8c8c8c]" />
             {data.roots.map((root) => {
               const isCurrent = effectivePath === root.path;
@@ -1487,7 +1587,7 @@ export function FilesPage() {
                   onDragOver={(e) => {
                     if (!isFileDrag(e)) return;
                     e.preventDefault();
-                    const copy = Boolean(internalDragRef.current) && (e.ctrlKey || e.altKey);
+                    const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
                     setDragCopyMode(copy);
                     e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
                     armRootDwell(root.path);
@@ -1501,12 +1601,12 @@ export function FilesPage() {
                     if (!isFileDrag(e)) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    const copy = e.ctrlKey || e.altKey;
+                    const copy = copyOnly || e.ctrlKey || e.altKey;
                     const internal = readInternalPayload(e);
                     const extFiles = Array.from(e.dataTransfer.files ?? []);
                     resetAllDragState();
                     if (internal) {
-                      void transferItems(internal.paths, root.path, activeAccount, copy ? 'copy' : 'move');
+                      void transferItems(internal, root.path, activeAccount, copy ? 'copy' : 'move');
                     } else if (extFiles.length > 0) {
                       queueUploads(extFiles, root.path, activeAccount);
                     }
@@ -1566,6 +1666,15 @@ export function FilesPage() {
           >
             {loading && !data ? (
               <div className="space-y-2 p-4">
+                {containerActive && (
+                  <div className="flex items-center gap-3 text-sm text-zinc-400">
+                    Reading container files…
+                    <Button size="xs" onClick={() => {
+                      loadingRef.current?.abort();
+                      setListError('Loading cancelled');
+                    }}>Cancel</Button>
+                  </div>
+                )}
                 {Array.from({ length: 6 }).map((_, i) => (
                   <Skeleton key={i} className="h-10 w-full" />
                 ))}
@@ -1576,7 +1685,7 @@ export function FilesPage() {
                   icon={FolderOpen}
                   title={debouncedFilter ? 'No files match the filter' : 'Empty folder'}
                   action={
-                    <Button size="sm" variant="secondary" icon={FolderPlus} onClick={() => setNewFolderOpen(true)}>
+                    <Button size="sm" variant="secondary" icon={FolderPlus} disabled={!writable} onClick={() => setNewFolderOpen(true)}>
                       New folder
                     </Button>
                   }
@@ -1631,6 +1740,7 @@ export function FilesPage() {
                         });
                       }}
                       onDownload={() => downloadEntry(entry)}
+                      changeReason={entryReason(entry)}
                       onRename={() => openRename(entry)}
                       onDelete={() => void deleteEntry(entry)}
                       onDragEnterFolder={() => {
@@ -1766,6 +1876,7 @@ export function FilesPage() {
               onClose={() => setPreviewOpen(false)}
               onOpen={() => openEntry(selectedEntry)}
               onDownload={() => downloadEntry(selectedEntry)}
+              changeReason={entryReason(selectedEntry)}
               onRename={() => openRename(selectedEntry)}
               onDelete={() => void deleteEntry(selectedEntry)}
             />
@@ -1814,12 +1925,12 @@ export function FilesPage() {
             <MenuItem icon={Download} label="Download" onClick={() => downloadEntry(contextMenu.entry)} />
           )}
           <div className="my-1 border-t border-white/[0.08]" />
-          <MenuItem icon={Pencil} label="Rename" onClick={() => openRename(contextMenu.entry)} />
-          <MenuItem icon={Move} label="Move to…" onClick={() => openMove(contextMenu.entry, 'move')} />
+          <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Pencil} label="Rename" onClick={() => openRename(contextMenu.entry)} />
+          <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Move} label="Move to…" onClick={() => openMove(contextMenu.entry, 'move')} />
           <MenuItem icon={Copy} label="Copy" onClick={() => openMove(contextMenu.entry, 'copy')} />
           <MenuItem icon={Copy} label="Copy path" onClick={() => copyEntryPath(contextMenu.entry)} />
           <div className="my-1 border-t border-white/[0.08]" />
-          <MenuItem icon={Trash2} label="Delete" danger onClick={() => void deleteEntry(contextMenu.entry)} />
+          <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Trash2} label="Delete" danger onClick={() => void deleteEntry(contextMenu.entry)} />
         </div>
       )}
 
@@ -1992,20 +2103,24 @@ function MenuItem({
   icon: Icon,
   label,
   danger,
+  disabledReason,
   onClick,
 }: {
   icon: typeof Eye;
   label: string;
   danger?: boolean;
+  disabledReason?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       role="menuitem"
+      title={disabledReason}
+      disabled={!!disabledReason}
       onClick={onClick}
       className={classNames(
-        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors duration-120',
+        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors duration-120 disabled:opacity-40',
         danger ? 'text-[#f59ea0] hover:bg-[#e5484d]/15' : 'text-[#e5e5e5] hover:bg-white/[0.06]',
       )}
     >
@@ -2045,6 +2160,7 @@ function ListRow({
   onOpen,
   onContextMenu,
   onDownload,
+  changeReason,
   onRename,
   onDelete,
   onDragStartEntry,
@@ -2061,6 +2177,7 @@ function ListRow({
   dropTarget: boolean;
   springActive: boolean;
   onDownload: () => void;
+  changeReason?: string;
   onRename: () => void;
   onDelete: () => void;
 }) {
@@ -2147,8 +2264,8 @@ function ListRow({
           {entry.kind !== 'dir' && (
             <IconButton label={`Download ${entry.name}`} icon={Download} onClick={(e) => { e.stopPropagation(); onDownload(); }} />
           )}
-          <IconButton label={`Rename ${entry.name}`} icon={Pencil} onClick={(e) => { e.stopPropagation(); onRename(); }} />
-          <IconButton label={`Delete ${entry.name}`} icon={Trash2} tone="danger" onClick={(e) => { e.stopPropagation(); onDelete(); }} />
+          <IconButton disabled={!!changeReason} title={changeReason || `Rename ${entry.name}`} label={`Rename ${entry.name}`} icon={Pencil} onClick={(e) => { e.stopPropagation(); onRename(); }} />
+          <IconButton disabled={!!changeReason} title={changeReason || `Delete ${entry.name}`} label={`Delete ${entry.name}`} icon={Trash2} tone="danger" onClick={(e) => { e.stopPropagation(); onDelete(); }} />
         </div>
       </td>
     </tr>
@@ -2280,6 +2397,7 @@ function PreviewPanel({
   onClose,
   onOpen,
   onDownload,
+  changeReason,
   onRename,
   onDelete,
 }: {
@@ -2297,6 +2415,7 @@ function PreviewPanel({
   onClose: () => void;
   onOpen: () => void;
   onDownload: () => void;
+  changeReason?: string;
   onRename: () => void;
   onDelete: () => void;
 }) {
@@ -2378,10 +2497,10 @@ function PreviewPanel({
               Download
             </Button>
           )}
-          <Button size="sm" variant="secondary" icon={Pencil} onClick={onRename}>
+          <Button size="sm" variant="secondary" icon={Pencil} disabled={!!changeReason} title={changeReason} onClick={onRename}>
             Rename
           </Button>
-          <Button size="sm" variant="danger" icon={Trash2} onClick={onDelete}>
+          <Button size="sm" variant="danger" icon={Trash2} disabled={!!changeReason} title={changeReason} onClick={onDelete}>
             Delete
           </Button>
         </div>

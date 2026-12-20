@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { filesBase, isContainerKey } from '../lib/fileSource';
 import { api } from '../lib/api';
 import type {
   FileAccount,
@@ -400,7 +401,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
         });
         const xhr = new XMLHttpRequest();
         ctrl.xhrs.add(xhr);
-        xhr.open('POST', `/api/files/upload?${params.toString()}`);
+        xhr.open('POST', `${filesBase(job.account)}/upload?${params.toString()}`);
         xhr.withCredentials = true;
         xhr.setRequestHeader('Content-Type', 'application/octet-stream');
         xhr.setRequestHeader('X-DSD-File-Size', String(job.file.size));
@@ -539,7 +540,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
 
       void (async () => {
         try {
-          if (job.file.size >= PARALLEL_THRESHOLD_BYTES) {
+          if (!isContainerKey(job.account) && job.file.size >= PARALLEL_THRESHOLD_BYTES) {
             const pRes = await uploadParallelSliced(job, ctrl);
             if (pRes.ok) {
               touchActivity();
@@ -691,7 +692,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
           return merged.length === prev.length ? prev : merged;
         });
         setActiveAccountState((cur) =>
-          cur && allUsernames.includes(cur) ? cur : res.default_account || allUsernames[0],
+          cur && (isContainerKey(cur) || allUsernames.includes(cur)) ? cur : res.default_account || allUsernames[0],
         );
       }
     } catch {
@@ -843,9 +844,17 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
     [homeFor],
   );
 
-  const closeAccount = useCallback((_username: string) => {
-    // Account file explorers stay permanently open and cannot be closed.
-  }, []);
+  const closeAccount = useCallback((key: string) => {
+    if (!isContainerKey(key)) return;
+    const remaining = stateRef.current.openAccounts.filter((item) => item !== key);
+    setOpenAccounts(remaining);
+    setActiveAccountState((cur) => cur === key ? remaining.at(-1) || defaultAccount : cur);
+    setWorkspaces((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, [defaultAccount]);
 
   const setActiveAccount = useCallback(
     (username: string) => {
