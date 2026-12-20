@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.33] - 2026-12-20
+### Fixed
+- **Self-update popup firing before binaries are compiled** (`backend/src/self_update.rs`, `backend/src/collectors/updates.rs`): `update_available` now stays `false` until the latest non-draft, non-prerelease GitHub release has both the platform tarball and `.sha256` checksum uploaded (`state == "uploaded"`, `size > 0`). While binaries are still building, the scheduler retries every 2 minutes instead of waiting 6 hours, and direct `/api/self-update/apply` requests return HTTP `409` instead of attempting a 404 fallback URL.
+- **Atomic release publishing** (`.github/workflows/release.yml`): now triggers on `v*` tag pushes, builds all 3 static musl binaries (`x86_64`, `aarch64`, `armv7`) and checksums first, and only creates/publishes the GitHub release once every asset is attached (extracting notes from `CHANGELOG.md`) — protecting already-deployed older versions from premature update popups too.
+- **Website** (`site/index.html`): bumped displayed version to `v0.1.33`.
+
 ## [0.1.31] - 2026-12-20
 ### Fixed
 - **Mobile File Manager** (`FilesPage.tsx`): fixed table overflow at `360px` (`max-sm:table-fixed`, single-line `76px` Size column, `116px` Actions column so Download/Rename/Delete stay on-screen), compacted phone toolbar from 5 wrapped rows to 3 ordered rows, auto-scrolled breadcrumbs to the tail segment, enlarged tap targets (`>= 32px`), and added safe-area top inset to the mobile preview drawer.

@@ -123,10 +123,12 @@ pub struct SelfUpdateStatus {
 /// Build the status payload from persisted settings (no network access).
 pub fn status_from_db(state: &AppState) -> SelfUpdateStatus {
     let latest = setting_nonempty(state, "dsd_latest_version");
-    let update_available = latest
-        .as_deref()
-        .map(|l| is_newer(env!("CARGO_PKG_VERSION"), l))
-        .unwrap_or(false);
+    let ready = state.db.setting_get("dsd_latest_ready").as_deref() == Some("1");
+    let update_available = ready
+        && latest
+            .as_deref()
+            .map(|l| is_newer(env!("CARGO_PKG_VERSION"), l))
+            .unwrap_or(false);
     SelfUpdateStatus {
         current_version: env!("CARGO_PKG_VERSION").into(),
         latest_version: latest,
@@ -141,6 +143,16 @@ pub fn status_from_db(state: &AppState) -> SelfUpdateStatus {
     }
 }
 
+/// True when the latest seen release is newer than the running binary,
+/// but its compiled platform assets were not uploaded yet.
+pub fn awaiting_release_assets(state: &AppState) -> bool {
+    let Some(latest) = setting_nonempty(state, "dsd_latest_version") else {
+        return false;
+    };
+    is_newer(env!("CARGO_PKG_VERSION"), &latest)
+        && state.db.setting_get("dsd_latest_ready").as_deref() != Some("1")
+}
+
 pub fn status_value(state: &AppState) -> Value {
     serde_json::to_value(status_from_db(state)).unwrap_or_else(|_| json!({}))
 }
@@ -151,11 +163,30 @@ pub struct LatestRelease {
     pub tag: String,
     pub url: String,
     pub notes: String,
-    /// `(asset name, browser_download_url)` pairs.
+    pub draft: bool,
+    pub prerelease: bool,
+    /// `(asset name, browser_download_url)` pairs for completed assets.
     pub assets: Vec<(String, String)>,
 }
 
+impl LatestRelease {
+    /// True when this release is published (not draft/prerelease) and has both
+    /// the binary tarball and `.sha256` checksum uploaded for `arch`.
+    pub fn ready_for_arch(&self, arch: &str) -> bool {
+        if self.draft || self.prerelease {
+            return false;
+        }
+        let tarball = asset_name(&self.tag, arch);
+        let sha_name = format!("{tarball}.sha256");
+        let has_tar = self.assets.iter().any(|(n, u)| n == &tarball && !u.is_empty());
+        let has_sha = self.assets.iter().any(|(n, u)| n == &sha_name && !u.is_empty());
+        has_tar && has_sha
+    }
+}
+
 /// Parse a GitHub latest-release JSON body. Returns `None` without a tag.
+/// Incomplete/starter or zero-byte assets are excluded so the release is never
+/// advertised before its compiled binaries finish uploading.
 pub fn parse_latest_release(v: &Value) -> Option<LatestRelease> {
     let tag = v.get("tag_name")?.as_str()?.trim().to_string();
     if tag.is_empty() {
@@ -163,17 +194,25 @@ pub fn parse_latest_release(v: &Value) -> Option<LatestRelease> {
     }
     let url = v.get("html_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let notes = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let draft = v.get("draft").and_then(|x| x.as_bool()).unwrap_or(false);
+    let prerelease = v.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(false);
     let mut assets = Vec::new();
     if let Some(arr) = v.get("assets").and_then(|x| x.as_array()) {
         for a in arr {
             let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
             let dl = a.get("browser_download_url").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if !name.is_empty() {
+            let asset_state = a.get("state").and_then(|x| x.as_str()).unwrap_or("uploaded");
+            let size = a.get("size").and_then(|x| x.as_u64());
+            let complete = !name.is_empty()
+                && !dl.is_empty()
+                && asset_state == "uploaded"
+                && size.map(|s| s > 0).unwrap_or(true);
+            if complete {
                 assets.push((name, dl));
             }
         }
     }
-    Some(LatestRelease { tag, url, notes, assets })
+    Some(LatestRelease { tag, url, notes, draft, prerelease, assets })
 }
 
 async fn fetch_latest_release(state: &AppState) -> Result<LatestRelease, String> {
@@ -195,8 +234,10 @@ async fn fetch_latest_release(state: &AppState) -> Result<LatestRelease, String>
 
 /// Persist release metadata (without clearing a previously skipped version).
 fn persist_release(state: &AppState, rel: &LatestRelease) {
+    let ready = rel.ready_for_arch(asset_arch());
     state.db.setting_set("dsd_latest_version", &strip_v(&rel.tag));
     state.db.setting_set("dsd_latest_tag", &rel.tag);
+    state.db.setting_set("dsd_latest_ready", if ready { "1" } else { "0" });
     if !rel.url.is_empty() {
         state.db.setting_set("dsd_release_url", &rel.url);
     }
@@ -340,20 +381,7 @@ pub async fn apply_self_update_as(state: &AppState, actor: &str) -> ApiResult<Va
             persist_release(state, &r);
             r
         }
-        Err(e) => {
-            // Fall back to whatever a previous check persisted.
-            let tag = setting_nonempty(state, "dsd_latest_tag")
-                .or_else(|| setting_nonempty(state, "dsd_latest_version").map(|v| format!("v{v}")));
-            match tag {
-                Some(tag) => LatestRelease {
-                    url: setting_nonempty(state, "dsd_release_url").unwrap_or_default(),
-                    notes: setting_nonempty(state, "dsd_release_notes").unwrap_or_default(),
-                    assets: Vec::new(),
-                    tag,
-                },
-                None => return Err(ApiErr::internal(e)),
-            }
-        }
+        Err(e) => return Err(ApiErr::internal(e)),
     };
 
     let latest = strip_v(&rel.tag);
@@ -362,20 +390,27 @@ pub async fn apply_self_update_as(state: &AppState, actor: &str) -> ApiResult<Va
     }
 
     let arch = asset_arch();
+    if !rel.ready_for_arch(arch) {
+        return Err(ApiErr(
+            format!("release {} binaries for {arch} are still building — try again shortly", rel.tag),
+            409,
+        ));
+    }
+
     let tarball = asset_name(&rel.tag, arch);
     let sha_name = format!("{tarball}.sha256");
-    let asset_url = |name: &str| -> String {
+    let asset_url = |name: &str| -> ApiResult<String> {
         rel.assets
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, u)| u.clone())
             .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| format!("https://github.com/{}/releases/download/{}/{}", repo(), rel.tag, name))
+            .ok_or_else(|| ApiErr(format!("release asset {name} is not uploaded yet"), 409))
     };
 
     let client = download_client();
-    let tarball_url = asset_url(&tarball);
-    let sha_url = asset_url(&sha_name);
+    let tarball_url = asset_url(&tarball)?;
+    let sha_url = asset_url(&sha_name)?;
 
     let sha_body = download_bytes(&client, &sha_url).await?;
     let expected = parse_sha256_file(&String::from_utf8_lossy(&sha_body))
@@ -510,6 +545,8 @@ mod tests {
         let rel = parse_latest_release(&sample_release()).unwrap();
         assert_eq!(rel.tag, "v0.2.0");
         assert_eq!(rel.assets.len(), 2);
+        assert!(rel.ready_for_arch("x86_64"));
+        assert!(!rel.ready_for_arch("aarch64"));
         assert!(parse_latest_release(&json!({ "name": "x" })).is_none());
         let state = test_state();
         persist_release(&state, &rel);
@@ -521,6 +558,61 @@ mod tests {
         assert!(!st.auto_update);
         assert!(!st.updating);
         assert!(st.error.is_none());
+        assert_eq!(st.update_available, rel.ready_for_arch(asset_arch()));
+    }
+
+    #[test]
+    fn unready_release_hides_popup_until_assets_uploaded() {
+        let state = test_state();
+        // Release published on GitHub before CI finished compiling binaries
+        let pending = parse_latest_release(&json!({
+            "tag_name": "v9.9.9",
+            "html_url": "https://github.com/piskevalee-cpu/dsd/releases/tag/v9.9.9",
+            "body": "building...",
+            "assets": []
+        }))
+        .unwrap();
+        persist_release(&state, &pending);
+        assert!(!status_from_db(&state).update_available);
+        assert!(awaiting_release_assets(&state));
+
+        // Zero-byte or starter asset still counts as unready
+        let arch = asset_arch();
+        let tar = asset_name("v9.9.9", arch);
+        let partial = parse_latest_release(&json!({
+            "tag_name": "v9.9.9",
+            "assets": [
+                { "name": tar, "browser_download_url": "https://example.com/a", "size": 0, "state": "uploaded" },
+                { "name": format!("{tar}.sha256"), "browser_download_url": "https://example.com/b", "size": 80, "state": "uploaded" }
+            ]
+        }))
+        .unwrap();
+        assert!(!partial.ready_for_arch(arch));
+
+        // Once both non-empty assets are uploaded, update_available becomes true
+        let ready = parse_latest_release(&json!({
+            "tag_name": "v9.9.9",
+            "assets": [
+                { "name": tar, "browser_download_url": "https://example.com/a", "size": 1024, "state": "uploaded" },
+                { "name": format!("{tar}.sha256"), "browser_download_url": "https://example.com/b", "size": 80, "state": "uploaded" }
+            ]
+        }))
+        .unwrap();
+        persist_release(&state, &ready);
+        assert!(status_from_db(&state).update_available);
+        assert!(!awaiting_release_assets(&state));
+
+        // Draft/prerelease never advertise as ready
+        let draft = parse_latest_release(&json!({
+            "tag_name": "v9.9.9",
+            "draft": true,
+            "assets": [
+                { "name": tar, "browser_download_url": "https://example.com/a", "size": 1024, "state": "uploaded" },
+                { "name": format!("{tar}.sha256"), "browser_download_url": "https://example.com/b", "size": 80, "state": "uploaded" }
+            ]
+        }))
+        .unwrap();
+        assert!(!draft.ready_for_arch(arch));
     }
 
     #[test]

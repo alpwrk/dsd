@@ -716,6 +716,8 @@ pub async fn run_update_scheduler(state: AppState) {
                 }
             }
         }
+        let awaiting_assets = crate::self_update::awaiting_release_assets(&state);
+        let self_interval = if awaiting_assets { 120 } else { interval_secs };
         let should_check_self = should_run_now
             || match state
                 .db
@@ -723,7 +725,7 @@ pub async fn run_update_scheduler(state: AppState) {
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
             {
                 None => true,
-                Some(dt) => (chrono::Utc::now() - dt.to_utc()).num_seconds() >= interval_secs,
+                Some(dt) => (chrono::Utc::now() - dt.to_utc()).num_seconds() >= self_interval,
             };
         if should_check_self {
             // DSD self-update: check GitHub for a newer release alongside the
@@ -742,13 +744,16 @@ pub async fn run_update_scheduler(state: AppState) {
                 }
             }
         }
-        let sleep_secs = match last_check_at(&state).and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()) {
+        let mut sleep_secs = match last_check_at(&state).and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()) {
             Some(dt) => {
                 let elapsed = (chrono::Utc::now() - dt.to_utc()).num_seconds().max(0);
                 (interval_secs - elapsed).max(30) as u64
             }
             None => interval_secs as u64,
         };
+        if crate::self_update::awaiting_release_assets(&state) {
+            sleep_secs = sleep_secs.min(120);
+        }
         tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_secs(sleep_secs)) => {}
             _ = state.settings_changed.notified() => {}

@@ -1,11 +1,13 @@
-# Build static (musl) DSD binaries for old/low-power Linux machines and
-# attach them to the GitHub release. The single static binary has no libc
-# or distro dependencies, so it runs anywhere (incl. Alpine/musl systems).
+# Build static (musl) DSD binaries for old/low-power Linux machines FIRST,
+# and only create/publish the GitHub release once every asset and checksum is
+# ready — so dashboards never show an update popup before binaries can be
+# downloaded.
 name: Release binaries
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -31,7 +33,7 @@ jobs:
       - name: Determine version tag
         id: ver
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
+          if [ "${{ github.event_name }}" = "push" ]; then
             echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           else
             echo "tag=v$(cat VERSION)" >> "$GITHUB_OUTPUT"
@@ -80,11 +82,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish release assets
-    if: github.event_name == 'release'
+    name: Publish release with assets
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -95,8 +99,29 @@ jobs:
       - name: List assets to upload
         run: ls -lh release-assets
 
-      - name: Upload assets to GitHub release
+      - name: Extract CHANGELOG notes for tag
+        id: notes
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+            cat release-notes.md
+          fi
+
+      - name: Create/publish GitHub release with all binaries attached
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          draft: false
+          body_path: ${{ steps.notes.outputs.has_notes == 'true' && 'release-notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
           files: release-assets/*
           fail_on_unmatched_files: true
