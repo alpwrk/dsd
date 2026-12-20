@@ -20,6 +20,43 @@ import type {
 
 const STORAGE_KEY = 'dsd.fileManager.state.v2';
 const LEGACY_STORAGE_KEY = 'dsd.fileManager.state.v1';
+const IDLE_HOURS_KEY = 'dsd.fileManager.idleHours';
+const DEFAULT_IDLE_TIMEOUT_HOURS = 3;
+
+// Adaptive high-speed transfer parameters (benchmarked: pipelined 4 MiB single-stream
+// peaks at ~1.5 GB/s locally; parallel sliced pwrite engages for huge >= 32 MiB files)
+const PARALLEL_THRESHOLD_BYTES = 32 * 1024 * 1024;
+const PARALLEL_SLICE_BYTES = 16 * 1024 * 1024;
+const PARALLEL_STREAMS = 4;
+const SMALL_FILE_CONCURRENCY = 4;
+
+export interface FileUploadItem {
+  id: number;
+  name: string;
+  dir: string;
+  account: string;
+  size: number;
+  loaded: number;
+  speedBps: number;
+  status: 'uploading' | 'done' | 'error' | 'cancelled';
+  error?: string;
+}
+
+interface UploadController {
+  aborted: boolean;
+  sessionId?: string;
+  xhrs: Set<XMLHttpRequest>;
+}
+
+function loadCachedIdleHours(): number {
+  try {
+    const n = Number(window.localStorage.getItem(IDLE_HOURS_KEY));
+    if (Number.isFinite(n) && n >= 1 && n <= 168) return Math.round(n);
+  } catch {
+    // ignore
+  }
+  return DEFAULT_IDLE_TIMEOUT_HOURS;
+}
 
 interface FileManagerContextValue {
   accounts: FileAccount[];
@@ -27,6 +64,7 @@ interface FileManagerContextValue {
   hydrated: boolean;
   openAccounts: string[];
   activeAccount: string;
+  idleTimeoutHours: number;
   workspaces: Record<string, FileAccountWorkspace>;
   activeWorkspace: FileAccountWorkspace | null;
   /** Backwards-compatible map of each account's currently active tab. */
@@ -50,7 +88,17 @@ interface FileManagerContextValue {
   goForward: (account: string, tabId?: string) => void;
   goUp: (account: string, tabId?: string) => void;
   updateView: (account: string, partial: Partial<FileAccountViewState>, tabId?: string) => void;
+  touchActivity: () => void;
+  setIdleTimeoutHours: (hours: number) => void;
+  resetAllToHome: () => void;
   refreshAccounts: () => Promise<void>;
+  // Persistent global upload queue (survives tab, account, and route switches)
+  uploads: FileUploadItem[];
+  lastUploadCompletedAt: number;
+  queueUploads: (files: File[], dir: string, targetAccount?: string) => void;
+  cancelUpload: (id: number) => void;
+  dismissUpload: (id: number) => void;
+  clearFinishedUploads: () => void;
 }
 
 const FileManagerContext = createContext<FileManagerContextValue | null>(null);
@@ -95,8 +143,7 @@ function makeTab(
     sortKey:
       seed?.sortKey === 'modified' ||
       seed?.sortKey === 'size' ||
-      seed?.sortKey === 'type' ||
-      seed?.sortKey === 'color'
+      seed?.sortKey === 'type'
         ? seed.sortKey
         : 'name',
     sortDir: seed?.sortDir === 'desc' ? 'desc' : 'asc',
@@ -132,8 +179,7 @@ function sanitizeTab(account: string, raw: unknown): FileTabState | null {
     sortKey:
       t.sortKey === 'modified' ||
       t.sortKey === 'size' ||
-      t.sortKey === 'type' ||
-      t.sortKey === 'color'
+      t.sortKey === 'type'
         ? t.sortKey
         : 'name',
     sortDir: t.sortDir === 'desc' ? 'desc' : 'asc',
@@ -183,7 +229,11 @@ function sanitizeState(raw: unknown): FileManagerPersistedState | null {
   const activeAccount = openAccounts.includes(obj.activeAccount)
     ? obj.activeAccount
     : openAccounts[0];
-  return { activeAccount, openAccounts, workspaces };
+  const lastActivity =
+    typeof obj.lastActivity === 'number' && Number.isFinite(obj.lastActivity)
+      ? obj.lastActivity
+      : undefined;
+  return { activeAccount, openAccounts, workspaces, lastActivity };
 }
 
 function loadLocalState(): FileManagerPersistedState | null {
@@ -240,6 +290,13 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<FileAccount[]>([]);
   const [defaultAccount, setDefaultAccount] = useState<string>('');
   const [hydrated, setHydrated] = useState(false);
+  const [idleTimeoutHours, setIdleTimeoutHoursState] = useState<number>(loadCachedIdleHours);
+  const [uploads, setUploads] = useState<FileUploadItem[]>([]);
+  const [lastUploadCompletedAt, setLastUploadCompletedAt] = useState(0);
+  const uploadIdRef = useRef(1);
+  const uploadControllersRef = useRef<Map<number, UploadController>>(new Map());
+  const uploadQueueRef = useRef<Array<{ id: number; file: File; dir: string; account: string }>>([]);
+  const activeSmallCountRef = useRef(0);
   const [openAccounts, setOpenAccounts] = useState<string[]>(
     initialRef.current?.openAccounts ?? [],
   );
@@ -252,6 +309,9 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
 
   const accountsRef = useRef<FileAccount[]>([]);
   accountsRef.current = accounts;
+  const idleHoursRef = useRef<number>(idleTimeoutHours);
+  idleHoursRef.current = idleTimeoutHours;
+  const lastActivityRef = useRef<number>(initialRef.current?.lastActivity ?? Date.now());
   const hydratedRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const stateRef = useRef<{
@@ -264,6 +324,17 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
     workspaces: initialRef.current?.workspaces ?? {},
   });
   stateRef.current = { activeAccount, openAccounts, workspaces };
+
+  const setIdleTimeoutHours = useCallback((hours: number) => {
+    const clamped = Math.min(168, Math.max(1, Math.round(hours || DEFAULT_IDLE_TIMEOUT_HOURS)));
+    idleHoursRef.current = clamped;
+    setIdleTimeoutHoursState(clamped);
+    try {
+      window.localStorage.setItem(IDLE_HOURS_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const homeFor = useCallback((username: string): string => {
     return accountsRef.current.find((a) => a.username === username)?.home || '/';
@@ -279,6 +350,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       const payload: FileManagerPersistedState = {
         activeAccount: next.activeAccount,
         openAccounts: next.openAccounts,
+        lastActivity: lastActivityRef.current,
         workspaces: next.workspaces,
       };
       try {
@@ -296,6 +368,292 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const touchActivity = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    if (hydratedRef.current) {
+      persistState(stateRef.current);
+    }
+  }, [persistState]);
+
+  const updateUpload = useCallback((id: number, patch: Partial<FileUploadItem>) => {
+    setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, ...patch } : u)));
+  }, []);
+
+  const uploadSingleStream = useCallback(
+    (
+      job: { id: number; file: File; dir: string; account: string },
+      ctrl: UploadController,
+      overwrite: boolean,
+    ): Promise<{ ok: boolean; status: number; text: string }> =>
+      new Promise((resolve) => {
+        if (ctrl.aborted) {
+          resolve({ ok: false, status: -1, text: 'Cancelled' });
+          return;
+        }
+        const started = performance.now();
+        const params = new URLSearchParams({
+          account: job.account,
+          dir: job.dir,
+          name: job.file.name,
+          overwrite: overwrite ? '1' : '0',
+        });
+        const xhr = new XMLHttpRequest();
+        ctrl.xhrs.add(xhr);
+        xhr.open('POST', `/api/files/upload?${params.toString()}`);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.setRequestHeader('X-DSD-File-Size', String(job.file.size));
+        xhr.upload.onprogress = (ev) => {
+          if (!ev.lengthComputable) return;
+          const elapsed = Math.max(0.001, (performance.now() - started) / 1000);
+          updateUpload(job.id, { loaded: ev.loaded, speedBps: ev.loaded / elapsed });
+        };
+        const finish = (ok: boolean, status: number, text: string) => {
+          ctrl.xhrs.delete(xhr);
+          resolve({ ok, status, text });
+        };
+        xhr.onload = () => finish(xhr.status >= 200 && xhr.status < 300, xhr.status, xhr.responseText ?? '');
+        xhr.onerror = () => finish(false, 0, 'Network error');
+        xhr.onabort = () => finish(false, -1, 'Cancelled');
+        xhr.send(job.file);
+      }),
+    [updateUpload],
+  );
+
+  const uploadParallelSliced = useCallback(
+    async (
+      job: { id: number; file: File; dir: string; account: string },
+      ctrl: UploadController,
+    ): Promise<{ ok: boolean; error?: string; fallback?: boolean }> => {
+      let initRes: { id: string; name: string; size: number };
+      try {
+        initRes = await api<{ id: string; name: string; size: number }>('/api/files/upload/init', {
+          method: 'POST',
+          body: {
+            account: job.account,
+            dir: job.dir,
+            name: job.file.name,
+            size: job.file.size,
+            overwrite: false,
+          },
+        });
+      } catch {
+        return { ok: false, fallback: true };
+      }
+      ctrl.sessionId = initRes.id;
+      const started = performance.now();
+      const totalSize = job.file.size;
+      const slices: Array<{ offset: number; end: number }> = [];
+      for (let off = 0; off < totalSize; off += PARALLEL_SLICE_BYTES) {
+        slices.push({ offset: off, end: Math.min(totalSize, off + PARALLEL_SLICE_BYTES) });
+      }
+      const perSliceLoaded = new Array<number>(slices.length).fill(0);
+      let nextIdx = 0;
+      let failedError: string | null = null;
+
+      const reportProgress = () => {
+        const sum = perSliceLoaded.reduce((a, b) => a + b, 0);
+        const elapsed = Math.max(0.001, (performance.now() - started) / 1000);
+        updateUpload(job.id, { loaded: sum, speedBps: sum / elapsed });
+      };
+
+      const sendSlice = (idx: number): Promise<void> =>
+        new Promise((resolve) => {
+          if (ctrl.aborted || failedError) {
+            resolve();
+            return;
+          }
+          const s = slices[idx];
+          const blob = job.file.slice(s.offset, s.end);
+          const params = new URLSearchParams({ id: initRes.id, offset: String(s.offset) });
+          const xhr = new XMLHttpRequest();
+          ctrl.xhrs.add(xhr);
+          xhr.open('PUT', `/api/files/upload/part?${params.toString()}`);
+          xhr.withCredentials = true;
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              perSliceLoaded[idx] = ev.loaded;
+              reportProgress();
+            }
+          };
+          const done = () => {
+            ctrl.xhrs.delete(xhr);
+            resolve();
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              perSliceLoaded[idx] = s.end - s.offset;
+              reportProgress();
+            } else {
+              failedError = failedError ?? (xhr.responseText || `Upload part failed (${xhr.status})`);
+            }
+            done();
+          };
+          xhr.onerror = () => {
+            failedError = failedError ?? 'Network error during part upload';
+            done();
+          };
+          xhr.onabort = () => {
+            done();
+          };
+          xhr.send(blob);
+        });
+
+      const worker = async () => {
+        while (!ctrl.aborted && !failedError) {
+          const i = nextIdx++;
+          if (i >= slices.length) break;
+          await sendSlice(i);
+        }
+      };
+
+      const workers: Promise<void>[] = [];
+      const count = Math.min(PARALLEL_STREAMS, slices.length);
+      for (let w = 0; w < count; w++) workers.push(worker());
+      await Promise.all(workers);
+
+      if (ctrl.aborted || failedError) {
+        void api(`/api/files/upload/${encodeURIComponent(initRes.id)}`, { method: 'DELETE' }).catch(() => {});
+        return { ok: false, error: ctrl.aborted ? 'Cancelled' : failedError ?? 'Upload failed' };
+      }
+
+      try {
+        await api('/api/files/upload/complete', { method: 'POST', body: { id: initRes.id } });
+        return { ok: true };
+      } catch (err) {
+        void api(`/api/files/upload/${encodeURIComponent(initRes.id)}`, { method: 'DELETE' }).catch(() => {});
+        return { ok: false, error: err instanceof Error ? err.message : 'Commit failed' };
+      }
+    },
+    [updateUpload],
+  );
+
+  const pumpUploads = useCallback(() => {
+    while (activeSmallCountRef.current < SMALL_FILE_CONCURRENCY && uploadQueueRef.current.length > 0) {
+      const job = uploadQueueRef.current.shift()!;
+      activeSmallCountRef.current += 1;
+      const ctrl: UploadController = { aborted: false, xhrs: new Set() };
+      uploadControllersRef.current.set(job.id, ctrl);
+
+      void (async () => {
+        try {
+          if (job.file.size >= PARALLEL_THRESHOLD_BYTES) {
+            const pRes = await uploadParallelSliced(job, ctrl);
+            if (pRes.ok) {
+              touchActivity();
+              updateUpload(job.id, { loaded: job.file.size, status: 'done' });
+              setLastUploadCompletedAt(Date.now());
+              return;
+            }
+            if (!pRes.fallback) {
+              if (ctrl.aborted) {
+                updateUpload(job.id, { status: 'cancelled', speedBps: 0 });
+              } else {
+                updateUpload(job.id, { status: 'error', speedBps: 0, error: pRes.error || 'Upload failed' });
+              }
+              return;
+            }
+          }
+
+          const sRes = await uploadSingleStream(job, ctrl, false);
+          if (sRes.ok) {
+            touchActivity();
+            updateUpload(job.id, { loaded: job.file.size, status: 'done' });
+            setLastUploadCompletedAt(Date.now());
+          } else if (ctrl.aborted || sRes.status === -1) {
+            updateUpload(job.id, { status: 'cancelled', speedBps: 0 });
+          } else {
+            let errText = sRes.text;
+            try {
+              const parsed = JSON.parse(sRes.text) as { error?: string };
+              if (parsed.error) errText = parsed.error;
+            } catch {
+              // raw text
+            }
+            updateUpload(job.id, { status: 'error', speedBps: 0, error: errText || 'Upload failed' });
+          }
+        } finally {
+          uploadControllersRef.current.delete(job.id);
+          activeSmallCountRef.current = Math.max(0, activeSmallCountRef.current - 1);
+          pumpUploads();
+        }
+      })();
+    }
+  }, [touchActivity, updateUpload, uploadParallelSliced, uploadSingleStream]);
+
+  const queueUploads = useCallback(
+    (files: File[], dir: string, targetAccount?: string) => {
+      if (files.length === 0) return;
+      const acct = targetAccount || stateRef.current.activeAccount;
+      const newItems: FileUploadItem[] = [];
+      for (const file of files) {
+        const id = uploadIdRef.current++;
+        newItems.push({
+          id,
+          name: file.name,
+          dir,
+          account: acct,
+          size: file.size,
+          loaded: 0,
+          speedBps: 0,
+          status: 'uploading',
+        });
+        uploadQueueRef.current.push({ id, file, dir, account: acct });
+      }
+      setUploads((prev) => [...prev.slice(-16), ...newItems]);
+      pumpUploads();
+    },
+    [pumpUploads],
+  );
+
+  const cancelUpload = useCallback(
+    (id: number) => {
+      const qIdx = uploadQueueRef.current.findIndex((j) => j.id === id);
+      if (qIdx >= 0) {
+        uploadQueueRef.current.splice(qIdx, 1);
+        updateUpload(id, { status: 'cancelled', speedBps: 0 });
+        return;
+      }
+      const ctrl = uploadControllersRef.current.get(id);
+      if (ctrl) {
+        ctrl.aborted = true;
+        for (const xhr of ctrl.xhrs) {
+          try {
+            xhr.abort();
+          } catch {
+            // ignore
+          }
+        }
+        if (ctrl.sessionId) {
+          void api(`/api/files/upload/${encodeURIComponent(ctrl.sessionId)}`, { method: 'DELETE' }).catch(() => {});
+        }
+        updateUpload(id, { status: 'cancelled', speedBps: 0 });
+      }
+    },
+    [updateUpload],
+  );
+
+  const dismissUpload = useCallback((id: number) => {
+    setUploads((prev) => prev.filter((u) => u.id !== id));
+  }, []);
+
+  const clearFinishedUploads = useCallback(() => {
+    setUploads((prev) => prev.filter((u) => u.status === 'uploading'));
+  }, []);
+
+  const resetAllToHome = useCallback(() => {
+    const list = accountsRef.current;
+    const accts = stateRef.current.openAccounts;
+    if (accts.length === 0) return;
+    const nextWs: Record<string, FileAccountWorkspace> = {};
+    for (const u of accts) {
+      nextWs[u] = makeWorkspace(u, list.find((a) => a.username === u)?.home || '/');
+    }
+    lastActivityRef.current = Date.now();
+    setWorkspaces(nextWs);
+  }, []);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
@@ -341,16 +699,46 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Hydrate accounts + server-persisted state (falling back to localStorage).
+  // Periodically check inactivity reset (default 3h) and on tab refocus.
+  useEffect(() => {
+    const checkIdle = () => {
+      if (!hydratedRef.current) return;
+      const limitMs = idleHoursRef.current * 3600 * 1000;
+      if (Date.now() - lastActivityRef.current >= limitMs) {
+        resetAllToHome();
+      }
+    };
+    const interval = window.setInterval(checkIdle, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkIdle();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [resetAllToHome]);
+
+  // Hydrate accounts + settings timeout + server-persisted state (falling back to localStorage).
   useEffect(() => {
     let cancelled = false;
     (async () => {
       let accountsRes: FileAccountsResponse | null = null;
       let serverState: FileManagerPersistedState | null = null;
+      let timeoutHours = idleHoursRef.current;
       try {
         accountsRes = await api<FileAccountsResponse>('/api/files/accounts');
       } catch {
         accountsRes = null;
+      }
+      try {
+        const s = await api<{ file_manager_idle_timeout_hours?: number }>('/api/settings');
+        if (typeof s.file_manager_idle_timeout_hours === 'number' && s.file_manager_idle_timeout_hours >= 1) {
+          timeoutHours = Math.min(168, Math.max(1, Math.round(s.file_manager_idle_timeout_hours)));
+          setIdleTimeoutHours(timeoutHours);
+        }
+      } catch {
+        // keep cached/default timeout
       }
       try {
         const res = await api<{ state: unknown }>('/api/files/state');
@@ -370,9 +758,13 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       const chosen = serverState ?? loadLocalState();
       const allHostAccounts = list.map((a) => a.username);
       const defaultAcct = accountsRes?.default_account || allHostAccounts[0] || '';
-      if (chosen && chosen.workspaces) {
+      const expired =
+        chosen?.lastActivity !== undefined &&
+        Date.now() - chosen.lastActivity >= timeoutHours * 3600 * 1000;
+
+      if (chosen && chosen.workspaces && !expired) {
+        lastActivityRef.current = chosen.lastActivity ?? Date.now();
         const nextWs: Record<string, FileAccountWorkspace> = { ...chosen.workspaces };
-        // Keep every host account open by default (non-closeable)
         const mergedAccounts = Array.from(
           new Set([
             ...chosen.openAccounts,
@@ -380,7 +772,6 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
             ...allHostAccounts,
           ]),
         );
-        // Put default account first when it wasn't explicitly ordered earlier
         if (defaultAcct && !chosen.openAccounts.includes(defaultAcct) && mergedAccounts.includes(defaultAcct)) {
           const withoutDefault = mergedAccounts.filter((u) => u !== defaultAcct);
           mergedAccounts.splice(0, mergedAccounts.length, defaultAcct, ...withoutDefault);
@@ -406,6 +797,8 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
               : defaultAcct || mergedAccounts[0],
         );
       } else if (accountsRes && list.length > 0) {
+        // Fresh load or inactivity reset: reset every account to its home directory
+        lastActivityRef.current = Date.now();
         const nextWs: Record<string, FileAccountWorkspace> = {};
         for (const a of list) {
           nextWs[a.username] = makeWorkspace(a.username, a.home || '/');
@@ -421,7 +814,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setIdleTimeoutHours]);
 
   const openAccount = useCallback(
     (username: string, initialPath?: string) => {
@@ -551,6 +944,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const navigate = useCallback((account: string, path: string, tabId?: string) => {
+    lastActivityRef.current = Date.now();
     const target = normalizePath(path);
     setWorkspaces((prev) =>
       mutateWorkspaceTab(prev, account, tabId, (tab) => {
@@ -627,6 +1021,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       hydrated,
       openAccounts,
       activeAccount,
+      idleTimeoutHours,
       workspaces,
       activeWorkspace,
       tabs,
@@ -646,7 +1041,16 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       goForward,
       goUp,
       updateView,
+      touchActivity,
+      setIdleTimeoutHours,
+      resetAllToHome,
       refreshAccounts,
+      uploads,
+      lastUploadCompletedAt,
+      queueUploads,
+      cancelUpload,
+      dismissUpload,
+      clearFinishedUploads,
     }),
     [
       accounts,
@@ -654,6 +1058,7 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       hydrated,
       openAccounts,
       activeAccount,
+      idleTimeoutHours,
       workspaces,
       activeWorkspace,
       tabs,
@@ -673,7 +1078,16 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       goForward,
       goUp,
       updateView,
+      touchActivity,
+      setIdleTimeoutHours,
+      resetAllToHome,
       refreshAccounts,
+      uploads,
+      lastUploadCompletedAt,
+      queueUploads,
+      cancelUpload,
+      dismissUpload,
+      clearFinishedUploads,
     ],
   );
 

@@ -77,7 +77,37 @@ export function TerminalPage() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [fontSize, setFontSize] = useState<number>(loadTerminalFontSize);
+  const [ctrlArmed, setCtrlArmed] = useState(false);
+  const [altArmed, setAltArmed] = useState(false);
   const paramsClearedRef = useRef(false);
+  const ctrlRef = useRef(false);
+  const altRef = useRef(false);
+  const sendActiveRef = useRef<((data: string) => void) | null>(null);
+  ctrlRef.current = ctrlArmed;
+  altRef.current = altArmed;
+
+  const consumeModifiers = useCallback((raw: string): string => {
+    let out = raw;
+    if (ctrlRef.current && out.length === 1) {
+      const code = out.toUpperCase().charCodeAt(0);
+      if (code >= 64 && code <= 95) {
+        out = String.fromCharCode(code - 64);
+      }
+      ctrlRef.current = false;
+      setCtrlArmed(false);
+    }
+    if (altRef.current && out.length > 0) {
+      out = `\x1b${out}`;
+      altRef.current = false;
+      setAltArmed(false);
+    }
+    return out;
+  }, []);
+
+  const sendVirtualKey = useCallback((seq: string, rawLiteral = false) => {
+    const payload = rawLiteral ? seq : consumeModifiers(seq);
+    sendActiveRef.current?.(payload);
+  }, [consumeModifiers]);
 
   const changeFontSize = useCallback((next: number) => {
     const clamped = Math.min(MAX_TERMINAL_FONT_SIZE, Math.max(MIN_TERMINAL_FONT_SIZE, Math.round(next)));
@@ -156,7 +186,7 @@ export function TerminalPage() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#000000]">
       {/* Minimal single tab bar */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.12] bg-[#0a0a0a] px-3 sm:px-4">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.12] bg-[#0a0a0a] px-2 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {targets.map((target) => {
             const isActive = activeKey === target.key;
@@ -283,9 +313,51 @@ export function TerminalPage() {
             target={target}
             active={target.key === activeKey}
             fontSize={fontSize}
+            consumeModifiers={consumeModifiers}
+            registerSender={(fn) => {
+              if (target.key === activeKey) sendActiveRef.current = fn;
+            }}
             onStatusChange={handleStatusChange}
           />
         ))}
+      </div>
+
+      {/* Mobile / touch virtual key bar (Ctrl, Alt, Esc, Tab, Arrows, symbols) */}
+      <div
+        role="toolbar"
+        aria-label="Terminal virtual keys"
+        className="flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-t border-white/[0.12] bg-[#0a0a0a] px-2 py-1.5 [padding-bottom:calc(0.375rem+env(safe-area-inset-bottom))] lg:hidden"
+      >
+        <VirtualKey label="Esc" onPress={() => sendVirtualKey('\x1b', true)} />
+        <VirtualKey label="Tab" onPress={() => sendVirtualKey('\t', true)} />
+        <VirtualKey
+          label="Ctrl"
+          active={ctrlArmed}
+          ariaPressed={ctrlArmed}
+          onPress={() => setCtrlArmed((v) => !v)}
+        />
+        <VirtualKey
+          label="Alt"
+          active={altArmed}
+          ariaPressed={altArmed}
+          onPress={() => setAltArmed((v) => !v)}
+        />
+        <span className="mx-0.5 h-5 w-px shrink-0 bg-white/[0.1]" aria-hidden />
+        <VirtualKey label="^C" onPress={() => sendVirtualKey('\x03', true)} />
+        <VirtualKey label="^D" onPress={() => sendVirtualKey('\x04', true)} />
+        <VirtualKey label="^L" onPress={() => sendVirtualKey('\x0c', true)} />
+        <span className="mx-0.5 h-5 w-px shrink-0 bg-white/[0.1]" aria-hidden />
+        <VirtualKey label="←" ariaLabel="Left arrow" onPress={() => sendVirtualKey('\x1b[D', true)} />
+        <VirtualKey label="↓" ariaLabel="Down arrow" onPress={() => sendVirtualKey('\x1b[B', true)} />
+        <VirtualKey label="↑" ariaLabel="Up arrow" onPress={() => sendVirtualKey('\x1b[A', true)} />
+        <VirtualKey label="→" ariaLabel="Right arrow" onPress={() => sendVirtualKey('\x1b[C', true)} />
+        <span className="mx-0.5 h-5 w-px shrink-0 bg-white/[0.1]" aria-hidden />
+        <VirtualKey label="Home" onPress={() => sendVirtualKey('\x1b[H', true)} />
+        <VirtualKey label="End" onPress={() => sendVirtualKey('\x1b[F', true)} />
+        <VirtualKey label="|" onPress={() => sendVirtualKey('|')} />
+        <VirtualKey label="/" onPress={() => sendVirtualKey('/')} />
+        <VirtualKey label="-" onPress={() => sendVirtualKey('-')} />
+        <VirtualKey label="~" onPress={() => sendVirtualKey('~')} />
       </div>
 
       {pickerOpen && (
@@ -304,15 +376,54 @@ export function TerminalPage() {
 /* Terminal pane                                                       */
 /* ================================================================== */
 
+function VirtualKey({
+  label,
+  ariaLabel,
+  active,
+  ariaPressed,
+  onPress,
+}: {
+  label: string;
+  ariaLabel?: string;
+  active?: boolean;
+  ariaPressed?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel ?? label}
+      aria-pressed={ariaPressed}
+      onMouseDown={(e) => {
+        // Keep focus in the terminal input / soft keyboard on mobile
+        e.preventDefault();
+      }}
+      onClick={onPress}
+      className={classNames(
+        'mono inline-flex h-10 min-w-[40px] shrink-0 select-none items-center justify-center border px-2.5 text-xs font-medium transition-[background-color,border-color,color] duration-120 active:bg-[#2563eb]/25',
+        active
+          ? 'border-[#2563eb] bg-[#2563eb]/20 text-[#93c5fd]'
+          : 'border-white/[0.12] bg-[#141414] text-[#e5e5e5] hover:border-white/[0.24]',
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
 function TerminalPane({
   target,
   active,
   fontSize,
+  consumeModifiers,
+  registerSender,
   onStatusChange,
 }: {
   target: TerminalTarget;
   active: boolean;
   fontSize: number;
+  consumeModifiers: (raw: string) => string;
+  registerSender: (fn: (data: string) => void) => void;
   onStatusChange: (sessionId: string, status: ConnStatus) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -320,7 +431,21 @@ function TerminalPane({
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const activeRef = useRef(active);
+  const consumeRef = useRef(consumeModifiers);
   activeRef.current = active;
+  consumeRef.current = consumeModifiers;
+
+  const sendData = useCallback((payload: string) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(payload);
+    }
+    termRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (active) registerSender(sendData);
+  }, [active, registerSender, sendData]);
 
   const fitTerminal = useCallback(() => {
     const el = hostRef.current;
@@ -382,7 +507,7 @@ function TerminalPane({
     const dataDisp = term.onData((data) => {
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(data);
+        ws.send(consumeRef.current(data));
       }
     });
 
@@ -398,8 +523,14 @@ function TerminalPane({
     });
     ro.observe(el);
 
+    const onViewportResize = () => {
+      if (activeRef.current) window.requestAnimationFrame(fitTerminal);
+    };
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+
     return () => {
       ro.disconnect();
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
       dataDisp.dispose();
       resizeDisp.dispose();
       const ws = wsRef.current;

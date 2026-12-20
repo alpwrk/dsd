@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -13,7 +12,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Check,
   ChevronRight,
   Copy,
   Download,
@@ -26,8 +24,8 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
-  List,
   LayoutGrid,
+  List,
   Minus,
   Move,
   Pencil,
@@ -43,10 +41,17 @@ import { api, getErrorMessage } from '../lib/api';
 import { classNames, formatBytes } from '../lib/format';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/Confirm';
-import { Badge, Button, EmptyState, IconButton, Modal, Notice, Skeleton, copyText } from '../components/ui';
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  Modal,
+  Notice,
+  Skeleton,
+  copyText,
+} from '../components/ui';
 import { useFileManager } from '../contexts/FileManagerContext';
 import type {
-  FileColor,
   FileEntry,
   FileListResponse,
   FilePreviewResponse,
@@ -56,18 +61,6 @@ import type {
 /* ------------------------------------------------------------------ */
 /* Constants & helpers                                                 */
 /* ------------------------------------------------------------------ */
-
-const COLOR_HEX: Record<FileColor, string> = {
-  red: '#e5484d',
-  orange: '#f97316',
-  amber: '#e0a542',
-  green: '#4cc38a',
-  blue: '#3b82f6',
-  violet: '#a78bfa',
-  gray: '#71717a',
-};
-const COLOR_ORDER: FileColor[] = ['red', 'orange', 'amber', 'green', 'blue', 'violet', 'gray'];
-const NEUTRAL = '#8c8c8c';
 
 // Exact drag hover & spring-load timings from `gelenmedya/rustyfiles` (MIT):
 // - `crates/rf-app/src/workspace.rs` (`DRAG_HOVER_MS`)
@@ -99,14 +92,14 @@ const UI_SCALE_STYLES: Record<
   }
 > = {
   sm: {
-    rowHeight: 'h-9',
+    rowHeight: 'h-10',
     rowText: 'text-xs',
     rowIcon: 'size-4',
     rowThumb: 'size-6',
-    gridCols: 'grid-cols-[repeat(auto-fill,minmax(136px,1fr))]',
+    gridCols: 'grid-cols-[repeat(auto-fill,minmax(144px,1fr))]',
     gridThumbH: 'h-24',
     gridFolder: 'size-10',
-    gridIcon: 'size-9',
+    gridIcon: 'size-8',
     gridText: 'text-xs',
     gridMeta: 'text-[11px]',
   },
@@ -114,11 +107,11 @@ const UI_SCALE_STYLES: Record<
     rowHeight: 'h-12',
     rowText: 'text-sm',
     rowIcon: 'size-5',
-    rowThumb: 'size-9',
-    gridCols: 'grid-cols-[repeat(auto-fill,minmax(180px,1fr))]',
+    rowThumb: 'size-8',
+    gridCols: 'grid-cols-[repeat(auto-fill,minmax(184px,1fr))]',
     gridThumbH: 'h-36',
-    gridFolder: 'size-14',
-    gridIcon: 'size-11',
+    gridFolder: 'size-12',
+    gridIcon: 'size-10',
     gridText: 'text-sm',
     gridMeta: 'text-xs',
   },
@@ -127,10 +120,10 @@ const UI_SCALE_STYLES: Record<
     rowText: 'text-[15px]',
     rowIcon: 'size-6',
     rowThumb: 'size-12',
-    gridCols: 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]',
+    gridCols: 'grid-cols-[repeat(auto-fill,minmax(232px,1fr))]',
     gridThumbH: 'h-48',
     gridFolder: 'size-16',
-    gridIcon: 'size-14',
+    gridIcon: 'size-12',
     gridText: 'text-[15px]',
     gridMeta: 'text-xs',
   },
@@ -158,16 +151,8 @@ function tabBaseName(path: string): string {
   return idx >= 0 ? clean.slice(idx + 1) || '/' : clean;
 }
 
-function colorHex(color: FileColor | null | undefined): string {
-  return color ? COLOR_HEX[color] : NEUTRAL;
-}
-
 function rawUrl(account: string, path: string, download: boolean): string {
-  const p = new URLSearchParams({
-    account,
-    path,
-    download: download ? '1' : '0',
-  });
+  const p = new URLSearchParams({ account, path, download: download ? '1' : '0' });
   return `/api/files/raw?${p.toString()}`;
 }
 
@@ -190,6 +175,16 @@ function listUrl(
   return `/api/files/list?${p.toString()}`;
 }
 
+function formatSize(bytes: number, partial?: boolean): string {
+  const text = formatBytes(bytes);
+  return partial ? `≥ ${text}` : text;
+}
+
+function sharePct(size: number, total: number): number {
+  if (total <= 0 || size <= 0) return 0;
+  return Math.min(100, Math.max(0, (size / total) * 100));
+}
+
 function formatModified(ms: number): string {
   if (!ms) return '—';
   const d = new Date(ms);
@@ -209,11 +204,6 @@ function parentPath(path: string): string {
   return idx <= 0 ? '/' : path.slice(0, idx);
 }
 
-function joinPath(dir: string, name: string): string {
-  if (dir === '/') return `/${name}`;
-  return `${dir.replace(/\/$/, '')}/${name}`;
-}
-
 function segmentsOf(path: string): Array<{ label: string; path: string }> {
   const out: Array<{ label: string; path: string }> = [{ label: '/', path: '/' }];
   if (!path || path === '/') return out;
@@ -224,20 +214,6 @@ function segmentsOf(path: string): Array<{ label: string; path: string }> {
     out.push({ label: part, path: cur });
   }
   return out;
-}
-
-/* ------------------------------------------------------------------ */
-/* Upload types                                                        */
-/* ------------------------------------------------------------------ */
-
-interface UploadItem {
-  id: number;
-  name: string;
-  dir: string;
-  size: number;
-  loaded: number;
-  status: 'uploading' | 'done' | 'error';
-  error?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -271,6 +247,9 @@ export function FilesPage() {
     goForward,
     goUp,
     updateView,
+    touchActivity,
+    queueUploads,
+    lastUploadCompletedAt,
   } = useFileManager();
 
   const pendingLinkRef = useRef<{ account: string | null; path: string | null } | null>(null);
@@ -311,6 +290,7 @@ export function FilesPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const refreshListing = useCallback(() => setRefreshNonce((n) => n + 1), []);
+
   const [uiScale, setUiScale] = useState<FileUiScale>(loadUiScale);
   const scaleIdx = UI_SCALE_ORDER.indexOf(uiScale);
   const scaleStyle = UI_SCALE_STYLES[uiScale];
@@ -329,58 +309,50 @@ export function FilesPage() {
     const t = window.setTimeout(() => setDebouncedFilter(filterInput), 150);
     return () => window.clearTimeout(t);
   }, [filterInput]);
-  // Reset filter when switching accounts.
-  const lastAccountRef = useRef<string>('');
-  useEffect(() => {
-    if (lastAccountRef.current && lastAccountRef.current !== activeAccount) {
-      setFilterInput('');
-      setDebouncedFilter('');
-    }
-    lastAccountRef.current = activeAccount;
-  }, [activeAccount]);
 
-  const fetchKey = `${activeAccount}|${currentPath}|${showHidden ? 1 : 0}|${sortKey}|${sortDir}|${debouncedFilter}|${refreshNonce}`;
+  useEffect(() => {
+    setFilterInput('');
+    setDebouncedFilter('');
+  }, [activeAccount, activeTab?.id]);
+
+  const fetchSeqRef = useRef(0);
   useEffect(() => {
     if (!activeAccount || !tab) return;
-    const ctrl = new AbortController();
-    let cancelled = false;
+    const seq = ++fetchSeqRef.current;
+    const controller = new AbortController();
     setLoading(true);
     setListError(null);
     api<FileListResponse>(
       listUrl(activeAccount, currentPath, showHidden, sortKey, sortDir, debouncedFilter),
-      { signal: ctrl.signal },
+      { signal: controller.signal },
     )
       .then((res) => {
-        if (cancelled) return;
+        if (seq !== fetchSeqRef.current) return;
         setData(res);
-        setLoading(false);
       })
-      .catch((err: unknown) => {
-        if (cancelled) return;
+      .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (seq !== fetchSeqRef.current) return;
+        setData(null);
         setListError(getErrorMessage(err));
-        setLoading(false);
+      })
+      .finally(() => {
+        if (seq === fetchSeqRef.current) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-      ctrl.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchKey]);
+    return () => controller.abort();
+  }, [activeAccount, tab?.id, currentPath, showHidden, sortKey, sortDir, debouncedFilter, refreshNonce, lastUploadCompletedAt]);
 
-  const entries = useMemo<FileEntry[]>(() => data?.entries ?? [], [data]);
-  const accountInfo = useMemo(
-    () => accounts.find((a) => a.username === activeAccount) ?? null,
-    [accounts, activeAccount],
-  );
+  const entries = data?.entries ?? [];
+  const maxEntrySize = data?.max_entry_size ?? 0;
+  const totalSizeBytes = data?.total_size_bytes ?? 0;
 
   /* Selection & preview */
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
   const [previewData, setPreviewData] = useState<FilePreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
 
   const selectedEntry = useMemo(
     () => entries.find((e) => e.path === selectedPath) ?? null,
@@ -391,154 +363,114 @@ export function FilesPage() {
     [entries],
   );
 
-  // Clear selection/preview context when navigating.
-  const lastPathKeyRef = useRef('');
   useEffect(() => {
-    const key = `${activeAccount}|${currentPath}`;
-    if (lastPathKeyRef.current && lastPathKeyRef.current !== key) {
-      setSelectedPath(null);
-      setPreviewOpen(false);
-      setImageDims(null);
+    setSelectedPath(null);
+    setPreviewOpen(false);
+  }, [activeAccount, activeTab?.id, currentPath]);
+
+  useEffect(() => {
+    if (!previewOpen || !selectedEntry || !activeAccount) {
       setPreviewData(null);
-    }
-    lastPathKeyRef.current = key;
-  }, [activeAccount, currentPath]);
-
-  useEffect(() => {
-    setImageDims(null);
-  }, [selectedPath]);
-
-  useEffect(() => {
-    if (!previewOpen || !selectedEntry || selectedEntry.kind === 'dir' || !activeAccount) {
-      if (!previewOpen) setPreviewData(null);
+      setPreviewError(null);
       return;
     }
-    let cancelled = false;
+    setImageDims(null);
+    const controller = new AbortController();
     setPreviewLoading(true);
     setPreviewError(null);
-    const p = new URLSearchParams({ account: activeAccount, path: selectedEntry.path });
-    api<FilePreviewResponse>(`/api/files/preview?${p.toString()}`)
-      .then((res) => {
-        if (cancelled) return;
-        setPreviewData(res);
-        setPreviewLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setPreviewData(null);
+    const params = new URLSearchParams({ account: activeAccount, path: selectedEntry.path });
+    api<FilePreviewResponse>(`/api/files/preview?${params.toString()}`, {
+      signal: controller.signal,
+    })
+      .then((res) => setPreviewData(res))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setPreviewError(getErrorMessage(err));
-        setPreviewLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [previewOpen, selectedEntry?.path, selectedEntry?.kind, activeAccount]); // eslint-disable-line react-hooks/exhaustive-deps
+      })
+      .finally(() => setPreviewLoading(false));
+    return () => controller.abort();
+  }, [previewOpen, selectedEntry, activeAccount]);
 
-  const selectEntry = useCallback((entry: FileEntry, openPreview = true) => {
-    setSelectedPath(entry.path);
-    if (openPreview) setPreviewOpen(true);
-  }, []);
+  const selectEntry = useCallback(
+    (entry: FileEntry, openPreview?: boolean) => {
+      touchActivity();
+      setSelectedPath(entry.path);
+      if (openPreview === true) setPreviewOpen(true);
+      else if (openPreview === false) setPreviewOpen(false);
+      else if (entry.kind !== 'dir') setPreviewOpen(true);
+    },
+    [touchActivity],
+  );
 
   const openEntry = useCallback(
     (entry: FileEntry) => {
+      touchActivity();
       if (entry.kind === 'dir') {
         navigate(activeAccount, entry.path);
       } else {
-        selectEntry(entry, true);
-      }
-    },
-    [activeAccount, navigate, selectEntry],
-  );
-
-  const stepImage = useCallback(
-    (dir: 1 | -1) => {
-      if (imageEntries.length === 0 || !selectedPath) return;
-      const idx = imageEntries.findIndex((e) => e.path === selectedPath);
-      const nextIdx =
-        idx < 0
-          ? 0
-          : (idx + dir + imageEntries.length) % imageEntries.length;
-      const next = imageEntries[nextIdx];
-      if (next) {
-        setSelectedPath(next.path);
+        setSelectedPath(entry.path);
         setPreviewOpen(true);
       }
     },
-    [imageEntries, selectedPath],
+    [activeAccount, navigate, touchActivity],
+  );
+
+  const stepImage = useCallback(
+    (delta: number) => {
+      if (imageEntries.length < 2 || !selectedEntry) return;
+      const idx = imageEntries.findIndex((e) => e.path === selectedEntry.path);
+      if (idx < 0) return;
+      const next = imageEntries[(idx + delta + imageEntries.length) % imageEntries.length];
+      setSelectedPath(next.path);
+      setPreviewOpen(true);
+    },
+    [imageEntries, selectedEntry],
   );
 
   /* Path editing */
   const [pathEditing, setPathEditing] = useState(false);
   const [pathDraft, setPathDraft] = useState('');
+  const pathInputRef = useRef<HTMLInputElement>(null);
+
   const beginPathEdit = useCallback(() => {
     setPathDraft(currentPath);
     setPathEditing(true);
+    window.requestAnimationFrame(() => {
+      pathInputRef.current?.focus();
+      pathInputRef.current?.select();
+    });
   }, [currentPath]);
+
   const commitPathEdit = useCallback(() => {
     const target = pathDraft.trim();
-    if (target) navigate(activeAccount, target.startsWith('/') ? target : `/${target}`);
+    if (target) {
+      touchActivity();
+      navigate(activeAccount, target.startsWith('/') ? target : `/${target}`);
+    }
     setPathEditing(false);
-  }, [activeAccount, navigate, pathDraft]);
+  }, [activeAccount, navigate, pathDraft, touchActivity]);
 
-  /* Context menu & color popover */
+  /* Context menus */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
-  const [colorPop, setColorPop] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
+  const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabId: string; path: string } | null>(null);
   useEffect(() => {
-    if (!contextMenu && !colorPop) return;
-    const onClick = () => {
+    if (!contextMenu && !tabContextMenu) return;
+    const close = () => {
       setContextMenu(null);
-      setColorPop(null);
+      setTabContextMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setContextMenu(null);
-        setColorPop(null);
-      }
+      if (e.key === 'Escape') close();
     };
-    window.addEventListener('click', onClick);
+    window.addEventListener('click', close);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('click', onClick);
+      window.removeEventListener('click', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [contextMenu, colorPop]);
+  }, [contextMenu, tabContextMenu]);
 
-  const openColorPopAt = useCallback((entry: FileEntry, x: number, y: number) => {
-    setContextMenu(null);
-    setColorPop({ x: Math.min(x, Math.max(8, window.innerWidth - 280)), y: Math.min(y, Math.max(8, window.innerHeight - 140)), entry });
-  }, []);
-
-  /* Folder colors */
-  const [busyColorPath, setBusyColorPath] = useState<string | null>(null);
-  const applyColor = useCallback(
-    async (entry: FileEntry, color: FileColor | null) => {
-      const previous = entry.color;
-      setBusyColorPath(entry.path);
-      setData((prev) =>
-        prev
-          ? { ...prev, entries: prev.entries.map((e) => (e.path === entry.path ? { ...e, color } : e)) }
-          : prev,
-      );
-      setColorPop(null);
-      setContextMenu(null);
-      try {
-        await api('/api/files/color', { method: 'PUT', body: { path: entry.path, color } });
-        toast.success(color ? `Folder marked ${color}` : 'Folder color cleared', entry.name);
-      } catch (err) {
-        setData((prev) =>
-          prev
-            ? { ...prev, entries: prev.entries.map((e) => (e.path === entry.path ? { ...e, color: previous } : e)) }
-            : prev,
-        );
-        toast.error('Could not set folder color', getErrorMessage(err));
-      } finally {
-        setBusyColorPath(null);
-      }
-    },
-    [toast],
-  );
-
-  /* Modals: new folder / rename / move */
+  /* Modals: new folder / rename / move-copy */
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -577,6 +509,7 @@ export function FilesPage() {
         method: 'POST',
         body: { account: activeAccount, path: currentPath, name },
       });
+      touchActivity();
       toast.success('Folder created', name);
       setNewFolderOpen(false);
       setNewFolderName('');
@@ -586,63 +519,52 @@ export function FilesPage() {
     } finally {
       setCreatingFolder(false);
     }
-  }, [activeAccount, creatingFolder, currentPath, newFolderName, refreshListing, toast]);
+  }, [activeAccount, currentPath, creatingFolder, newFolderName, refreshListing, toast, touchActivity]);
 
   const submitRename = useCallback(async () => {
-    if (!renameTarget || renaming) return;
-    const newName = renameValue.trim();
-    if (!newName || newName.includes('/')) {
-      toast.error('Invalid name', 'Enter a name without slashes.');
+    const next = renameValue.trim();
+    if (!renameTarget || !next || renaming) return;
+    if (next === renameTarget.name) {
+      setRenameTarget(null);
       return;
     }
     setRenaming(true);
     try {
-      await api('/api/files/rename', {
+      const res = await api<{ path: string }>('/api/files/rename', {
         method: 'POST',
-        body: { account: activeAccount, path: renameTarget.path, new_name: newName },
+        body: { account: activeAccount, path: renameTarget.path, new_name: next },
       });
-      toast.success('Renamed', newName);
+      touchActivity();
+      toast.success('Renamed', next);
       setRenameTarget(null);
-      if (selectedPath === renameTarget.path) setSelectedPath(joinPath(parentPath(renameTarget.path), newName));
+      if (selectedPath === renameTarget.path) setSelectedPath(res.path);
       refreshListing();
     } catch (err) {
-      toast.error('Could not rename', getErrorMessage(err));
+      toast.error('Rename failed', getErrorMessage(err));
     } finally {
       setRenaming(false);
     }
-  }, [activeAccount, renameTarget, renameValue, renaming, refreshListing, selectedPath, toast]);
+  }, [activeAccount, renameTarget, renameValue, renaming, refreshListing, selectedPath, toast, touchActivity]);
 
-  const submitMoveCopy = useCallback(async () => {
-    if (!moveTarget || moving) return;
-    const destination = moveDest.trim();
-    if (!destination) return;
+  const submitMove = useCallback(async () => {
+    const dest = moveDest.trim();
+    if (!moveTarget || !dest || moving) return;
     setMoving(true);
     try {
-      if (opMode === 'move') {
-        await api('/api/files/move', {
-          method: 'POST',
-          body: { account: activeAccount, paths: [moveTarget.path], destination },
-        });
-        toast.success('Moved', moveTarget.name);
-        if (selectedPath === moveTarget.path) {
-          setSelectedPath(null);
-          setPreviewOpen(false);
-        }
-      } else {
-        await api('/api/files/copy', {
-          method: 'POST',
-          body: { account: activeAccount, paths: [moveTarget.path], destination },
-        });
-        toast.success('Copied', moveTarget.name);
-      }
+      await api(opMode === 'copy' ? '/api/files/copy' : '/api/files/move', {
+        method: 'POST',
+        body: { account: activeAccount, paths: [moveTarget.path], destination: dest },
+      });
+      touchActivity();
+      toast.success(opMode === 'copy' ? 'Copied' : 'Moved', `${moveTarget.name} → ${dest}`);
       setMoveTarget(null);
       refreshListing();
     } catch (err) {
-      toast.error(opMode === 'move' ? 'Could not move' : 'Could not copy', getErrorMessage(err));
+      toast.error(opMode === 'copy' ? 'Copy failed' : 'Move failed', getErrorMessage(err));
     } finally {
       setMoving(false);
     }
-  }, [activeAccount, moveDest, moveTarget, moving, opMode, refreshListing, selectedPath, toast]);
+  }, [activeAccount, moveDest, moveTarget, moving, opMode, refreshListing, toast, touchActivity]);
 
   const deleteEntry = useCallback(
     async (entry: FileEntry) => {
@@ -651,8 +573,8 @@ export function FilesPage() {
         title: `Delete ${entry.name}?`,
         description:
           entry.kind === 'dir'
-            ? 'This folder and everything inside it will be permanently deleted.'
-            : 'This file will be permanently deleted.',
+            ? `This permanently deletes ${entry.path} and everything inside it.`
+            : `This permanently deletes ${entry.path}.`,
         confirmLabel: 'Delete',
         danger: true,
       });
@@ -662,6 +584,7 @@ export function FilesPage() {
           method: 'POST',
           body: { account: activeAccount, paths: [entry.path] },
         });
+        touchActivity();
         toast.success('Deleted', entry.name);
         if (selectedPath === entry.path) {
           setSelectedPath(null);
@@ -669,10 +592,10 @@ export function FilesPage() {
         }
         refreshListing();
       } catch (err) {
-        toast.error('Could not delete', getErrorMessage(err));
+        toast.error('Delete failed', getErrorMessage(err));
       }
     },
-    [activeAccount, confirm, refreshListing, selectedPath, toast],
+    [activeAccount, confirm, refreshListing, selectedPath, toast, touchActivity],
   );
 
   const downloadEntry = useCallback(
@@ -688,122 +611,15 @@ export function FilesPage() {
     [activeAccount],
   );
 
-  const copyEntryPath = useCallback((entry: FileEntry) => {
-    setContextMenu(null);
-    void copyText(entry.path).then((ok) => {
-      if (ok) toast.success('Path copied', entry.path);
-    });
-  }, [toast]);
-
-  /* Uploads */
-  const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const uploadIdRef = useRef(1);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const uploadQueueRef = useRef<Array<{ id: number; file: File; dir: string; account: string }>>([]);
-  const [uploadTargetDir, setUploadTargetDir] = useState<string | null>(null);
-  const uploadingRef = useRef(false);
-
-  const runUploadQueue = useCallback(async () => {
-    if (uploadingRef.current) return;
-    uploadingRef.current = true;
-    const touchedDirs = new Set<string>();
-    try {
-      while (uploadQueueRef.current.length > 0) {
-        const job = uploadQueueRef.current.shift()!;
-        touchedDirs.add(job.dir);
-        const doUpload = (overwrite: boolean) =>
-          new Promise<{ ok: boolean; status: number; text: string }>((resolve) => {
-            const params = new URLSearchParams({
-              account: job.account,
-              dir: job.dir,
-              name: job.file.name,
-              overwrite: overwrite ? '1' : '0',
-            });
-            const xhr = new XMLHttpRequest();
-            xhr.open('POST', `/api/files/upload?${params.toString()}`);
-            xhr.withCredentials = true;
-            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-            xhr.upload.onprogress = (ev) => {
-              if (ev.lengthComputable) {
-                setUploads((prev) =>
-                  prev.map((u) => (u.id === job.id ? { ...u, loaded: ev.loaded } : u)),
-                );
-              }
-            };
-            xhr.onload = () => {
-              resolve({
-                ok: xhr.status >= 200 && xhr.status < 300,
-                status: xhr.status,
-                text: xhr.responseText ?? '',
-              });
-            };
-            xhr.onerror = () => resolve({ ok: false, status: 0, text: 'Network error during upload.' });
-            xhr.onabort = () => resolve({ ok: false, status: 0, text: 'Upload aborted.' });
-            xhr.send(job.file);
-          });
-
-        let result = await doUpload(false);
-        if (!result.ok && result.status === 409) {
-          const overwrite = await confirm({
-            title: `Overwrite ${job.file.name}?`,
-            description: `A file with this name already exists in ${job.dir}.`,
-            confirmLabel: 'Overwrite',
-            danger: true,
-          });
-          if (overwrite) result = await doUpload(true);
-        }
-
-        if (result.ok) {
-          setUploads((prev) =>
-            prev.map((u) => (u.id === job.id ? { ...u, status: 'done', loaded: u.size } : u)),
-          );
-        } else {
-          let message = result.text || `Upload failed (${result.status || 'network'})`;
-          try {
-            const parsed = JSON.parse(result.text) as Record<string, unknown>;
-            const m = parsed.error ?? parsed.message;
-            if (typeof m === 'string' && m.trim()) message = m;
-          } catch {
-            // plain text
-          }
-          setUploads((prev) =>
-            prev.map((u) => (u.id === job.id ? { ...u, status: 'error', error: message } : u)),
-          );
-          toast.error(`Upload failed: ${job.file.name}`, message);
-        }
-      }
-    } finally {
-      uploadingRef.current = false;
-      if (touchedDirs.has(currentPath)) refreshListing();
-      if (uploadQueueRef.current.length > 0) void runUploadQueue();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirm, currentPath, refreshListing, toast]);
-
-  const queueUploads = useCallback(
-    (files: File[], dir: string, targetAccount?: string) => {
-      if (files.length === 0) return;
-      const acct = targetAccount || activeAccount;
-      const jobs = files.map((file) => {
-        const id = uploadIdRef.current++;
-        setUploads((prev) => [
-          ...prev.slice(-11),
-          { id, name: file.name, dir, size: file.size, loaded: 0, status: 'uploading' as const },
-        ]);
-        return { id, file, dir, account: acct };
+  const copyEntryPath = useCallback(
+    (entry: FileEntry) => {
+      setContextMenu(null);
+      void copyText(entry.path).then((ok) => {
+        if (ok) toast.success('Path copied', entry.path);
       });
-      uploadQueueRef.current.push(...jobs);
-      void runUploadQueue();
     },
-    [activeAccount, runUploadQueue],
+    [toast],
   );
-
-  const dismissUpload = useCallback((id: number) => {
-    setUploads((prev) => prev.filter((u) => u.id !== id));
-  }, []);
-  const clearFinishedUploads = useCallback(() => {
-    setUploads((prev) => prev.filter((u) => u.status === 'uploading'));
-  }, []);
 
   /* Internal & OS drag & drop + RustyFiles hover-to-open (500ms) + spring-load (700ms) */
   const [dragOverPane, setDragOverPane] = useState(false);
@@ -812,10 +628,10 @@ export function FilesPage() {
   const [dragCopyMode, setDragCopyMode] = useState(false);
   const [dwellAccount, setDwellAccount] = useState<string | null>(null);
   const [dwellTabId, setDwellTabId] = useState<string | null>(null);
+  const [dwellRootPath, setDwellRootPath] = useState<string | null>(null);
   const [springFolder, setSpringFolder] = useState<string | null>(null);
   const [tabDropIdx, setTabDropIdx] = useState<number | null>(null);
   const [acctDropIdx, setAcctDropIdx] = useState<number | null>(null);
-  const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabId: string; path: string } | null>(null);
 
   const dragCounterRef = useRef(0);
   const internalDragRef = useRef<InternalDragPayload | null>(null);
@@ -825,6 +641,8 @@ export function FilesPage() {
   const acctHoverKeyRef = useRef<string | null>(null);
   const tabHoverTimerRef = useRef<number | null>(null);
   const tabHoverKeyRef = useRef<string | null>(null);
+  const rootHoverTimerRef = useRef<number | null>(null);
+  const rootHoverKeyRef = useRef<string | null>(null);
   const springTimerRef = useRef<number | null>(null);
   const springKeyRef = useRef<string | null>(null);
   const springAnchorRef = useRef<{ x: number; y: number } | null>(null);
@@ -845,6 +663,15 @@ export function FilesPage() {
     }
     tabHoverKeyRef.current = null;
     setDwellTabId(null);
+  }, []);
+
+  const clearRootDwell = useCallback(() => {
+    if (rootHoverTimerRef.current !== null) {
+      window.clearTimeout(rootHoverTimerRef.current);
+      rootHoverTimerRef.current = null;
+    }
+    rootHoverKeyRef.current = null;
+    setDwellRootPath(null);
   }, []);
 
   const clearSpring = useCallback(() => {
@@ -870,24 +697,23 @@ export function FilesPage() {
     setAcctDropIdx(null);
     clearAcctDwell();
     clearTabDwell();
+    clearRootDwell();
     clearSpring();
-  }, [clearAcctDwell, clearTabDwell, clearSpring]);
+  }, [clearAcctDwell, clearTabDwell, clearRootDwell, clearSpring]);
 
   useEffect(() => {
     const onGlobalDragEnd = () => resetAllDragState();
-    const onGlobalClick = () => setTabContextMenu(null);
     window.addEventListener('dragend', onGlobalDragEnd);
     window.addEventListener('drop', onGlobalDragEnd);
-    window.addEventListener('click', onGlobalClick);
     return () => {
       window.removeEventListener('dragend', onGlobalDragEnd);
       window.removeEventListener('drop', onGlobalDragEnd);
-      window.removeEventListener('click', onGlobalClick);
       clearAcctDwell();
       clearTabDwell();
+      clearRootDwell();
       clearSpring();
     };
-  }, [resetAllDragState, clearAcctDwell, clearTabDwell, clearSpring]);
+  }, [resetAllDragState, clearAcctDwell, clearTabDwell, clearRootDwell, clearSpring]);
 
   const hasExternalFiles = (e: DragEvent) =>
     Array.from(e.dataTransfer.types ?? []).includes('Files');
@@ -911,12 +737,7 @@ export function FilesPage() {
   };
 
   const transferItems = useCallback(
-    async (
-      paths: string[],
-      destination: string,
-      destAccount: string,
-      mode: 'move' | 'copy',
-    ) => {
+    async (paths: string[], destination: string, destAccount: string, mode: 'move' | 'copy') => {
       if (paths.length === 0) return;
       const cleanDest = destination === '/' ? '/' : destination.replace(/\/+$/, '');
       const validPaths = paths.filter((p) => {
@@ -927,7 +748,7 @@ export function FilesPage() {
         return true;
       });
       if (validPaths.length === 0) {
-        toast.info('Nothing to transfer', mode === 'move' ? 'Items are already in that folder.' : 'Choose a different folder.');
+        toast.info('Nothing to transfer', mode === 'move' ? 'Already in that folder' : 'Choose a different folder');
         return;
       }
       try {
@@ -936,8 +757,11 @@ export function FilesPage() {
           method: 'POST',
           body: { account: destAccount, paths: validPaths, destination: cleanDest },
         });
+        touchActivity();
         toast.success(
-          mode === 'copy' ? `Copied ${validPaths.length} item${validPaths.length > 1 ? 's' : ''}` : `Moved ${validPaths.length} item${validPaths.length > 1 ? 's' : ''}`,
+          mode === 'copy'
+            ? `Copied ${validPaths.length} item${validPaths.length > 1 ? 's' : ''}`
+            : `Moved ${validPaths.length} item${validPaths.length > 1 ? 's' : ''}`,
           `${destAccount}:${cleanDest}`,
         );
         refreshListing();
@@ -945,18 +769,21 @@ export function FilesPage() {
         toast.error(mode === 'copy' ? 'Copy failed' : 'Move failed', getErrorMessage(err));
       }
     },
-    [toast, refreshListing],
+    [toast, refreshListing, touchActivity],
   );
 
-  const startEntryDrag = useCallback((entry: FileEntry, e: DragEvent) => {
-    const payload: InternalDragPayload = { sourceAccount: activeAccount, paths: [entry.path] };
-    internalDragRef.current = payload;
-    setDraggingInternal(payload);
-    setDragCopyMode(e.ctrlKey || e.altKey);
-    e.dataTransfer.effectAllowed = 'copyMove';
-    e.dataTransfer.setData(INTERNAL_DRAG_MIME, JSON.stringify(payload));
-    e.dataTransfer.setData('text/plain', entry.path);
-  }, [activeAccount]);
+  const startEntryDrag = useCallback(
+    (entry: FileEntry, e: DragEvent) => {
+      const payload: InternalDragPayload = { sourceAccount: activeAccount, paths: [entry.path] };
+      internalDragRef.current = payload;
+      setDraggingInternal(payload);
+      setDragCopyMode(e.ctrlKey || e.altKey);
+      e.dataTransfer.effectAllowed = 'copyMove';
+      e.dataTransfer.setData(INTERNAL_DRAG_MIME, JSON.stringify(payload));
+      e.dataTransfer.setData('text/plain', entry.path);
+    },
+    [activeAccount],
+  );
 
   const armAccountDwell = useCallback(
     (username: string) => {
@@ -998,10 +825,29 @@ export function FilesPage() {
     [activeAccount, activeTab?.id, clearTabDwell, setActiveFolderTab],
   );
 
+  const armRootDwell = useCallback(
+    (rootPath: string) => {
+      if (currentPath === rootPath) {
+        clearRootDwell();
+        return;
+      }
+      if (rootHoverKeyRef.current === rootPath) return;
+      clearRootDwell();
+      rootHoverKeyRef.current = rootPath;
+      setDwellRootPath(rootPath);
+      rootHoverTimerRef.current = window.setTimeout(() => {
+        rootHoverTimerRef.current = null;
+        rootHoverKeyRef.current = null;
+        setDwellRootPath(null);
+        navigate(activeAccount, rootPath);
+      }, DRAG_HOVER_MS);
+    },
+    [activeAccount, clearRootDwell, currentPath, navigate],
+  );
+
   const feedSpringFolder = useCallback(
     (folderPath: string, clientX: number, clientY: number) => {
       const payload = internalDragRef.current;
-      // Never spring-open a folder that is itself being dragged
       if (payload && payload.paths.some((p) => p === folderPath || folderPath.startsWith(`${p}/`))) {
         clearSpring();
         return;
@@ -1009,9 +855,7 @@ export function FilesPage() {
       if (springKeyRef.current === folderPath && springAnchorRef.current) {
         const dx = clientX - springAnchorRef.current.x;
         const dy = clientY - springAnchorRef.current.y;
-        if (dx * dx + dy * dy <= SPRING_SLOP_PX * SPRING_SLOP_PX) {
-          return;
-        }
+        if (dx * dx + dy * dy <= SPRING_SLOP_PX * SPRING_SLOP_PX) return;
       }
       clearSpring();
       springKeyRef.current = folderPath;
@@ -1073,15 +917,13 @@ export function FilesPage() {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase() ?? '';
-      const inField =
-        tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable === true;
-      if (inField) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
       if (newFolderOpen || renameTarget || moveTarget) return;
 
       if (e.key === 'Escape') {
         setPreviewOpen(false);
         setContextMenu(null);
-        setColorPop(null);
+        setTabContextMenu(null);
         setPathEditing(false);
         return;
       }
@@ -1116,40 +958,30 @@ export function FilesPage() {
         goUp(activeAccount);
         return;
       }
-      if (e.key === 'Enter') {
-        if (selectedEntry) {
-          e.preventDefault();
-          openEntry(selectedEntry);
-        }
+      if (e.key === 'Enter' && selectedEntry) {
+        e.preventDefault();
+        openEntry(selectedEntry);
         return;
       }
-      if (e.key === 'F2') {
-        if (selectedEntry) {
-          e.preventDefault();
-          openRename(selectedEntry);
-        }
+      if (e.key === 'F2' && selectedEntry) {
+        e.preventDefault();
+        openRename(selectedEntry);
         return;
       }
-      if (e.key === 'Delete' || e.key === 'Del') {
-        if (selectedEntry) {
-          e.preventDefault();
-          void deleteEntry(selectedEntry);
-        }
+      if (e.key === 'Delete' && selectedEntry) {
+        e.preventDefault();
+        void deleteEntry(selectedEntry);
         return;
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         if (entries.length === 0) return;
         e.preventDefault();
-        const idx = selectedPath ? entries.findIndex((en) => en.path === selectedPath) : -1;
+        const curIdx = selectedEntry ? entries.findIndex((x) => x.path === selectedEntry.path) : -1;
         const nextIdx =
           e.key === 'ArrowDown'
-            ? Math.min(entries.length - 1, idx + 1)
-            : Math.max(0, idx - 1);
-        const next = entries[idx < 0 && e.key === 'ArrowUp' ? entries.length - 1 : nextIdx];
-        if (next) {
-          setSelectedPath(next.path);
-          setPreviewOpen(true);
-        }
+            ? Math.min(entries.length - 1, curIdx + 1)
+            : Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
+        setSelectedPath(entries[nextIdx].path);
       }
     };
     window.addEventListener('keydown', handler);
@@ -1159,63 +991,46 @@ export function FilesPage() {
     deleteEntry,
     entries,
     goUp,
+    moveTarget,
     newFolderOpen,
     openEntry,
     openRename,
     previewOpen,
     renameTarget,
-    moveTarget,
     selectedEntry,
-    selectedPath,
     stepImage,
   ]);
 
-  /* Sort helpers */
-  const setSort = useCallback(
+  const toggleSort = useCallback(
     (key: FileSortKey) => {
-      if (!activeAccount) return;
-      if (key === sortKey) {
+      touchActivity();
+      if (sortKey === key) {
         updateView(activeAccount, { sortDir: sortDir === 'asc' ? 'desc' : 'asc' });
       } else {
-        updateView(activeAccount, { sortKey: key, sortDir: 'asc' });
+        updateView(activeAccount, {
+          sortKey: key,
+          sortDir: key === 'size' || key === 'modified' ? 'desc' : 'asc',
+        });
       }
     },
-    [activeAccount, sortDir, sortKey, updateView],
+    [activeAccount, sortDir, sortKey, touchActivity, updateView],
   );
 
-  const SortHeader = ({ label, k, className }: { label: string; k: FileSortKey; className?: string }) => (
-    <th className={className}>
-      <button
-        type="button"
-        onClick={() => setSort(k)}
-        aria-label={`Sort by ${label}`}
-        className={classNames(
-          'inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide transition-colors',
-          sortKey === k ? 'text-[#60a5fa]' : 'text-[#8c8c8c] hover:text-white',
-        )}
-      >
-        {label}
-        {sortKey === k &&
-          (sortDir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-      </button>
-    </th>
-  );
-
-  const canGoBack = (tab?.historyIndex ?? 0) > 0;
+  const canGoBack = tab ? tab.historyIndex > 0 : false;
   const canGoForward = tab ? tab.historyIndex < tab.history.length - 1 : false;
-  const crumbs = segmentsOf(data?.current_path || currentPath);
-  const effectivePath = data?.current_path || currentPath;
+  const effectivePath = listError ? currentPath : data?.current_path || currentPath;
+  const crumbs = segmentsOf(effectivePath);
 
   if (!hydrated && openAccounts.length === 0) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-[#000000]" aria-label="Files">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.12] bg-[#0a0a0a] px-3">
-          <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-8 w-24" />
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-white/[0.09] bg-[#000000] px-4">
+          <Skeleton className="h-6 w-28" />
+          <Skeleton className="h-6 w-24" />
         </div>
         <div className="space-y-2 p-4">
           {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-9 w-full" />
+            <Skeleton key={i} className="h-10 w-full" />
           ))}
         </div>
       </div>
@@ -1224,8 +1039,8 @@ export function FilesPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#000000]" aria-label="Files">
-      {/* ---------- Account tab bar (hover 500ms while dragging to switch account) ---------- */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-white/[0.1] bg-[#000000] px-3 sm:px-4">
+      {/* ---------- Account strip (all host accounts permanently open) ---------- */}
+      <div className="flex h-10 shrink-0 items-center border-b border-white/[0.09] bg-[#000000] px-4">
         <div
           role="tablist"
           aria-label="File accounts"
@@ -1293,10 +1108,10 @@ export function FilesPage() {
                   }
                 }}
                 className={classNames(
-                  'group relative inline-flex h-7 max-w-[240px] shrink-0 items-center border px-2.5 text-xs font-semibold transition-colors duration-120',
+                  'relative inline-flex h-7 shrink-0 items-center border px-3 text-xs font-medium transition-[background-color,border-color,color] duration-150 ease-out',
                   isActiveTab
-                    ? 'border-[#2563eb]/70 bg-[#1a1a1a] text-white'
-                    : 'border-white/[0.09] bg-[#0a0a0a] text-[#b3b3b3] hover:border-white/[0.2] hover:text-white',
+                    ? 'border-white/[0.16] bg-[#1a1a1a] text-white'
+                    : 'border-transparent bg-transparent text-[#8c8c8c] hover:bg-white/[0.04] hover:text-[#e5e5e5]',
                   isDwelling && 'border-[#2563eb] bg-[#2563eb]/15 text-white',
                   isAcctReorderTarget && 'border-l-2 border-l-[#2563eb]',
                 )}
@@ -1306,17 +1121,15 @@ export function FilesPage() {
                   role="tab"
                   aria-selected={isActiveTab}
                   aria-label={`Account ${username}`}
-                  onClick={() => setActiveAccount(username)}
-                  className="inline-flex min-w-0 items-center gap-2"
-                  title={`${username} · ${wsActivePath} (hover ${DRAG_HOVER_MS}ms while dragging to open)`}
+                  onClick={() => {
+                    touchActivity();
+                    setActiveAccount(username);
+                  }}
+                  className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap"
+                  title={`${username} · ${wsActivePath}`}
                 >
-                  <User className={classNames('size-3 shrink-0', isActiveTab ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />
-                  <span className="truncate">{username}</span>
-                  {ws && ws.tabs.length > 1 && (
-                    <span className="tnum shrink-0 bg-white/[0.08] px-1 text-[10px] text-[#b3b3b3]">
-                      {ws.tabs.length}
-                    </span>
-                  )}
+                  <User className={classNames('size-3.5 shrink-0', isActiveTab ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />
+                  <span>{username}</span>
                 </button>
                 {isDwelling && (
                   <span
@@ -1330,12 +1143,12 @@ export function FilesPage() {
         </div>
       </div>
 
-      {/* ---------- Per-account folder tab bar (attached directly to toolbar below) ---------- */}
+      {/* ---------- Folder tab bar (attached flush to toolbar below; zero jump/resize) ---------- */}
       {activeWorkspace && (
         <div
           role="tablist"
           aria-label={`Tabs for ${activeAccount}`}
-          className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-white/[0.14] bg-[#000000] px-3 pt-1.5 sm:px-4"
+          className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-white/[0.09] bg-[#000000] px-4"
         >
           {activeWorkspace.tabs.map((ft, idx) => {
             const isActiveFt = ft.id === activeTab?.id;
@@ -1402,18 +1215,19 @@ export function FilesPage() {
                   e.preventDefault();
                   e.stopPropagation();
                   setTabContextMenu({
-                    x: Math.min(e.clientX, window.innerWidth - 220),
-                    y: Math.min(e.clientY, window.innerHeight - 180),
+                    x: Math.min(e.clientX, window.innerWidth - 200),
+                    y: Math.min(e.clientY, window.innerHeight - 160),
                     tabId: ft.id,
                     path: ft.currentPath,
                   });
                 }}
                 className={classNames(
-                  'group relative inline-flex max-w-[200px] min-w-[76px] shrink-0 items-center pl-2.5 pr-1 text-xs transition-colors',
+                  // Uniform height, weight, and box model prevent any resize or reflow on switch
+                  'relative -mb-px inline-flex h-[34px] max-w-[200px] min-w-[96px] shrink-0 items-center border px-3 text-xs font-medium transition-[background-color,border-color,color] duration-150 ease-out',
                   isActiveFt
-                    ? 'z-10 -mb-px h-[34px] border border-white/[0.14] border-b-0 bg-[#111111] font-semibold text-white'
-                    : 'mb-0.5 h-7 border border-transparent bg-transparent font-medium text-[#8c8c8c] hover:bg-[#0d0d0d] hover:text-[#e5e5e5]',
-                  isDwelling && 'border-[#2563eb] bg-[#2563eb]/15 text-white',
+                    ? 'z-10 border-white/[0.12] border-b-[#111111] bg-[#111111] text-white'
+                    : 'border-transparent border-b-transparent bg-transparent text-[#8c8c8c] hover:bg-[#0a0a0a] hover:text-[#e5e5e5]',
+                  isDwelling && 'z-10 border-[#2563eb] bg-[#2563eb]/15 text-white',
                   isReorderTarget && 'border-l-2 border-l-[#2563eb]',
                 )}
               >
@@ -1422,11 +1236,14 @@ export function FilesPage() {
                   role="tab"
                   aria-selected={isActiveFt}
                   aria-label={`Folder tab ${label}`}
-                  onClick={() => setActiveFolderTab(activeAccount, ft.id)}
-                  title={`${ft.currentPath} (drag files here or hold ${DRAG_HOVER_MS}ms to open)`}
-                  className="inline-flex min-w-0 flex-1 items-center gap-1.5 pr-1 text-left"
+                  onClick={() => {
+                    touchActivity();
+                    setActiveFolderTab(activeAccount, ft.id);
+                  }}
+                  title={ft.currentPath}
+                  className="inline-flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-left"
                 >
-                  <Folder className={classNames('size-3 shrink-0', isActiveFt ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />
+                  <Folder className={classNames('size-3.5 shrink-0', isActiveFt ? 'text-[#60a5fa]' : 'text-[#8c8c8c]')} />
                   <span className="truncate">{label}</span>
                 </button>
                 {activeWorkspace.tabs.length > 1 && (
@@ -1437,7 +1254,7 @@ export function FilesPage() {
                       e.stopPropagation();
                       closeFolderTab(activeAccount, ft.id);
                     }}
-                    className="p-0.5 text-[#8c8c8c] transition-colors hover:bg-white/[0.1] hover:text-white"
+                    className="-mr-1.5 ml-1 p-1 text-[#8c8c8c] transition-colors duration-150 hover:bg-white/[0.08] hover:text-white"
                   >
                     <X className="size-3" />
                   </button>
@@ -1454,32 +1271,34 @@ export function FilesPage() {
           <button
             type="button"
             aria-label="New tab"
-            title="New tab (same folder)"
-            onClick={() => openFolderTab(activeAccount, currentPath, true)}
-            className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center border border-transparent text-[#8c8c8c] transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white"
+            title="New tab"
+            onClick={() => {
+              touchActivity();
+              openFolderTab(activeAccount, currentPath, true);
+            }}
+            className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center border border-transparent text-[#8c8c8c] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white"
           >
             <Plus className="size-3.5" />
           </button>
         </div>
       )}
 
-      {/* ---------- Toolbar (merged seamlessly with the active folder tab above) ---------- */}
-      <div className="shrink-0 border-b border-white/[0.09] bg-[#111111] px-3 py-2 sm:px-4">
+      {/* ---------- Toolbar (shares #111111 surface with active folder tab) ---------- */}
+      <div className="shrink-0 border-b border-white/[0.09] bg-[#111111] px-4 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            <IconButton label="Back" icon={ArrowLeft} disabled={!canGoBack} onClick={() => goBack(activeAccount)} />
-            <IconButton label="Forward" icon={ArrowRight} disabled={!canGoForward} onClick={() => goForward(activeAccount)} />
-            <IconButton label="Up" icon={ArrowUp} disabled={currentPath === '/'} onClick={() => goUp(activeAccount)} />
-            <IconButton label="Refresh" icon={RefreshCw} loading={loading} onClick={refreshListing} />
+          <div className="flex items-center gap-0.5">
+            <IconButton label="Back" icon={ArrowLeft} disabled={!canGoBack} onClick={() => { touchActivity(); goBack(activeAccount); }} />
+            <IconButton label="Forward" icon={ArrowRight} disabled={!canGoForward} onClick={() => { touchActivity(); goForward(activeAccount); }} />
+            <IconButton label="Parent folder" icon={ArrowUp} disabled={currentPath === '/'} onClick={() => { touchActivity(); goUp(activeAccount); }} />
+            <IconButton label="Refresh" icon={RefreshCw} onClick={refreshListing} />
           </div>
 
-          {/* Breadcrumb / path edit */}
           {pathEditing ? (
             <input
-              className="input h-8 min-w-[200px] flex-1 font-mono text-xs"
-              aria-label="Path"
+              ref={pathInputRef}
+              className="input mono h-8 min-w-[180px] flex-1 text-xs"
+              aria-label="Edit path"
               value={pathDraft}
-              autoFocus
               onChange={(e) => setPathDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') commitPathEdit();
@@ -1489,7 +1308,7 @@ export function FilesPage() {
             />
           ) : (
             <div
-              className="flex h-8 min-w-[180px] flex-1 cursor-text items-center gap-0.5 overflow-x-auto overflow-y-hidden border border-white/[0.15] bg-[#000000] px-2 font-mono text-xs"
+              className="flex h-8 min-w-[180px] flex-1 cursor-text items-center gap-0.5 overflow-x-auto overflow-y-hidden border border-white/[0.12] bg-[#000000] px-2 font-mono text-xs"
               aria-label="Current path"
               onClick={beginPathEdit}
             >
@@ -1501,19 +1320,18 @@ export function FilesPage() {
                     aria-label={`Go to ${seg.path}`}
                     onClick={(ev) => {
                       ev.stopPropagation();
+                      touchActivity();
                       navigate(activeAccount, seg.path);
                     }}
                     className={classNames(
-                      'px-1 py-0.5 transition-colors hover:text-[#60a5fa]',
-                      i === crumbs.length - 1 ? 'font-semibold text-white' : 'text-[#b3b3b3]',
+                      'px-1 py-0.5 transition-colors duration-150 hover:text-[#60a5fa]',
+                      i === crumbs.length - 1 ? 'font-medium text-white' : 'text-[#8c8c8c]',
                     )}
                   >
                     {seg.label}
                   </button>
                 </span>
               ))}
-              <span className="flex-1" />
-              <IconButton label="Edit path" icon={Pencil} onClick={(ev) => { ev.stopPropagation(); beginPathEdit(); }} />
             </div>
           )}
 
@@ -1522,7 +1340,7 @@ export function FilesPage() {
             <input
               className="input h-8 pl-8 text-xs"
               aria-label="Filter files"
-              placeholder="Filter…"
+              placeholder="Filter"
               value={filterInput}
               onChange={(e) => setFilterInput(e.target.value)}
               onKeyDown={(e) => {
@@ -1531,7 +1349,7 @@ export function FilesPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1" role="group" aria-label="View mode">
+          <div className="flex items-center gap-0.5" role="group" aria-label="View mode">
             <IconButton
               label="List view"
               icon={List}
@@ -1549,34 +1367,42 @@ export function FilesPage() {
               className={viewMode === 'grid' ? 'border-[#2563eb]/60 bg-[#2563eb]/15 text-[#60a5fa]' : undefined}
             />
             <IconButton
-              label="Show hidden files"
+              label={showHidden ? 'Hide hidden files' : 'Show hidden files'}
               icon={showHidden ? Eye : EyeOff}
               aria-pressed={showHidden}
               tone={showHidden ? 'default' : 'ghost'}
-              onClick={() => updateView(activeAccount, { showHidden: !showHidden })}
+              onClick={() => {
+                touchActivity();
+                updateView(activeAccount, { showHidden: !showHidden });
+              }}
               className={showHidden ? 'border-[#2563eb]/60 bg-[#2563eb]/15 text-[#60a5fa]' : undefined}
             />
           </div>
 
           <div className="flex items-center gap-1">
-            <div className="w-[106px]">
+            <div className="w-[104px]">
               <select
                 className="input h-8 text-xs"
                 aria-label="Sort by"
                 value={sortKey}
-                onChange={(e) => updateView(activeAccount, { sortKey: e.target.value as FileSortKey })}
+                onChange={(e) => {
+                  touchActivity();
+                  updateView(activeAccount, { sortKey: e.target.value as FileSortKey });
+                }}
               >
                 <option value="name">Name</option>
                 <option value="modified">Modified</option>
                 <option value="size">Size</option>
                 <option value="type">Type</option>
-                <option value="color">Color</option>
               </select>
             </div>
             <IconButton
               label="Toggle sort direction"
               icon={sortDir === 'asc' ? ArrowUp : ArrowDown}
-              onClick={() => updateView(activeAccount, { sortDir: sortDir === 'asc' ? 'desc' : 'asc' })}
+              onClick={() => {
+                touchActivity();
+                updateView(activeAccount, { sortDir: sortDir === 'asc' ? 'desc' : 'asc' });
+              }}
             />
           </div>
 
@@ -1591,7 +1417,7 @@ export function FilesPage() {
               disabled={scaleIdx <= 0}
               aria-label="Smaller files"
               title="Smaller items"
-              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
             >
               <Minus className="size-3.5" />
             </button>
@@ -1599,8 +1425,8 @@ export function FilesPage() {
               type="button"
               onClick={() => changeUiScale(UI_SCALE_ORDER[(scaleIdx + 1) % UI_SCALE_ORDER.length])}
               aria-label="Cycle file size"
-              title="Cycle item size (S / M / L)"
-              className="mono min-w-[26px] border-x border-white/[0.08] px-1 text-[11px] font-semibold text-[#b3b3b3] transition-colors hover:text-white"
+              title="Item size (S / M / L)"
+              className="mono min-w-[28px] border-x border-white/[0.09] px-1 text-[11px] font-medium text-[#b3b3b3] transition-colors duration-150 hover:text-white"
             >
               {UI_SCALE_LABEL[uiScale]}
             </button>
@@ -1610,60 +1436,92 @@ export function FilesPage() {
               disabled={scaleIdx >= UI_SCALE_ORDER.length - 1}
               aria-label="Bigger files"
               title="Bigger items"
-              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
             >
               <Plus className="size-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" icon={FolderPlus} aria-label="New folder" onClick={() => { setNewFolderName(''); setNewFolderOpen(true); }}>
-              New folder
-            </Button>
-            <Button size="sm" variant="primary" icon={Upload} aria-label="Upload" onClick={() => { setUploadTargetDir(null); fileInputRef.current?.click(); }}>
-              Upload
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              aria-label="Upload files"
-              onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                if (files.length > 0) queueUploads(files, uploadTargetDir ?? currentPath);
-                setUploadTargetDir(null);
-                e.target.value = '';
-              }}
-            />
-          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={FolderPlus}
+            aria-label="New folder"
+            onClick={() => {
+              setNewFolderName('');
+              setNewFolderOpen(true);
+            }}
+          >
+            New folder
+          </Button>
         </div>
 
-        {/* Root chips */}
+        {/* Quick locations (hover 500ms while dragging to open, or drop directly) */}
         {data && data.roots.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Quick locations">
-            <HardDrive className="size-3.5 text-[#8c8c8c]" />
-            {data.roots.map((root) => (
-              <button
-                key={`${root.label}:${root.path}`}
-                type="button"
-                onClick={() => navigate(activeAccount, root.path)}
-                aria-label={`Go to ${root.label}`}
-                className={classNames(
-                  'border px-2 py-0.5 font-mono text-[11px] transition-colors',
-                  effectivePath === root.path
-                    ? 'border-[#2563eb]/70 bg-[#2563eb]/15 text-[#93c5fd]'
-                    : 'border-white/[0.12] bg-[#000000] text-[#b3b3b3] hover:border-white/[0.25] hover:text-white',
-                )}
-              >
-                {root.label}
-              </button>
-            ))}
-            {accountInfo && (
-              <span className="mono ml-1 truncate text-[11px] text-[#8c8c8c]">
-                {activeAccount} · {accountInfo.home}
-              </span>
-            )}
+          <div className="mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden" aria-label="Quick locations">
+            <HardDrive className="size-3.5 shrink-0 text-[#8c8c8c]" />
+            {data.roots.map((root) => {
+              const isCurrent = effectivePath === root.path;
+              const isDwelling = dwellRootPath === root.path;
+              return (
+                <button
+                  key={`${root.label}:${root.path}`}
+                  type="button"
+                  onClick={() => {
+                    touchActivity();
+                    navigate(activeAccount, root.path);
+                  }}
+                  onDragEnter={(e) => {
+                    if (!isFileDrag(e)) return;
+                    e.preventDefault();
+                    armRootDwell(root.path);
+                  }}
+                  onDragOver={(e) => {
+                    if (!isFileDrag(e)) return;
+                    e.preventDefault();
+                    const copy = Boolean(internalDragRef.current) && (e.ctrlKey || e.altKey);
+                    setDragCopyMode(copy);
+                    e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
+                    armRootDwell(root.path);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      if (rootHoverKeyRef.current === root.path) clearRootDwell();
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!isFileDrag(e)) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const copy = e.ctrlKey || e.altKey;
+                    const internal = readInternalPayload(e);
+                    const extFiles = Array.from(e.dataTransfer.files ?? []);
+                    resetAllDragState();
+                    if (internal) {
+                      void transferItems(internal.paths, root.path, activeAccount, copy ? 'copy' : 'move');
+                    } else if (extFiles.length > 0) {
+                      queueUploads(extFiles, root.path, activeAccount);
+                    }
+                  }}
+                  aria-label={`Go to ${root.label}`}
+                  className={classNames(
+                    'relative shrink-0 overflow-hidden border px-2 py-0.5 font-mono text-[11px] transition-[background-color,border-color,color] duration-150 ease-out',
+                    isCurrent
+                      ? 'border-[#2563eb]/60 bg-[#2563eb]/15 text-[#93c5fd]'
+                      : 'border-white/[0.1] bg-[#000000] text-[#b3b3b3] hover:border-white/[0.22] hover:text-white',
+                    isDwelling && 'border-[#2563eb] bg-[#2563eb]/20 text-white',
+                  )}
+                >
+                  {root.label}
+                  {isDwelling && (
+                    <span
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-left bg-[#2563eb]"
+                      style={{ animation: `rf-dwell ${DRAG_HOVER_MS}ms linear forwards` }}
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1678,49 +1536,64 @@ export function FilesPage() {
           onDrop={onPaneDrop}
         >
           {listError && (
-            <div className="p-3">
-              <Notice tone="rose" action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={refreshListing}>Retry</Button>}>
+            <div className="p-4">
+              <Notice
+                tone="rose"
+                action={
+                  <Button size="sm" variant="secondary" icon={RefreshCw} onClick={refreshListing}>
+                    Retry
+                  </Button>
+                }
+              >
                 {listError}
               </Notice>
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div
+            className={classNames(
+              'min-h-0 flex-1 overflow-auto transition-opacity duration-150 ease-out',
+              loading && data ? 'opacity-60' : 'opacity-100',
+            )}
+          >
             {loading && !data ? (
               <div className="space-y-2 p-4">
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <Skeleton key={i} className="h-9 w-full" />
+                  <Skeleton key={i} className="h-10 w-full" />
                 ))}
               </div>
             ) : entries.length === 0 && !listError ? (
               <div className="p-6">
                 <EmptyState
                   icon={FolderOpen}
-                  title={debouncedFilter ? 'No files match the filter' : 'This folder is empty'}
+                  title={debouncedFilter ? 'No files match the filter' : 'Empty folder'}
                   action={
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="secondary" icon={FolderPlus} onClick={() => setNewFolderOpen(true)}>
-                        New folder
-                      </Button>
-                      <Button size="sm" variant="primary" icon={Upload} onClick={() => fileInputRef.current?.click()}>
-                        Upload
-                      </Button>
-                    </div>
+                    <Button size="sm" variant="secondary" icon={FolderPlus} onClick={() => setNewFolderOpen(true)}>
+                      New folder
+                    </Button>
                   }
                 />
               </div>
             ) : viewMode === 'list' ? (
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="sticky top-0 z-10 bg-[#0a0a0a]">
-                  <tr className="border-b border-white/[0.12]">
-                    <SortHeader label="Name" k="name" className="px-3 py-2" />
-                    <SortHeader label="Size" k="size" className="w-[110px] px-3 py-2 text-right" />
-                    <SortHeader label="Modified" k="modified" className="hidden w-[196px] whitespace-nowrap px-3 py-2 md:table-cell" />
-                    <SortHeader label="Perms" k="type" className="hidden w-[110px] px-3 py-2 lg:table-cell" />
-                    <th className="hidden w-[110px] px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-[#8c8c8c] xl:table-cell">
+                  <tr className="border-b border-white/[0.09]">
+                    <th className="px-4 py-2 font-medium text-[#8c8c8c]">
+                      <SortButton label="Name" active={sortKey === 'name'} dir={sortDir} onClick={() => toggleSort('name')} />
+                    </th>
+                    <th className="w-[144px] px-3 py-2 text-right font-medium text-[#8c8c8c]">
+                      <SortButton label="Size" active={sortKey === 'size'} dir={sortDir} onClick={() => toggleSort('size')} align="right" />
+                    </th>
+                    <th className="hidden w-[196px] whitespace-nowrap px-3 py-2 font-medium text-[#8c8c8c] md:table-cell">
+                      <SortButton label="Modified" active={sortKey === 'modified'} dir={sortDir} onClick={() => toggleSort('modified')} />
+                    </th>
+                    <th className="hidden w-[108px] px-3 py-2 font-medium text-[#8c8c8c] lg:table-cell">
+                      <SortButton label="Perms" active={sortKey === 'type'} dir={sortDir} onClick={() => toggleSort('type')} />
+                    </th>
+                    <th className="hidden w-[104px] px-3 py-2 font-medium text-[#8c8c8c] xl:table-cell">
                       Owner
                     </th>
-                    <th className="w-[132px] px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-[#8c8c8c]">
+                    <th className="w-[108px] px-4 py-2 text-right font-medium text-[#8c8c8c]">
                       Actions
                     </th>
                   </tr>
@@ -1732,10 +1605,10 @@ export function FilesPage() {
                       entry={entry}
                       account={activeAccount}
                       uiScale={uiScale}
+                      maxEntrySize={maxEntrySize}
                       selected={selectedPath === entry.path}
                       dropTarget={dropTarget === entry.path}
                       springActive={springFolder === entry.path}
-                      colorBusy={busyColorPath === entry.path}
                       onSelect={() => selectEntry(entry)}
                       onOpen={() => openEntry(entry)}
                       onDragStartEntry={(ev) => startEntryDrag(entry, ev)}
@@ -1743,13 +1616,11 @@ export function FilesPage() {
                       onContextMenu={(ev) => {
                         ev.preventDefault();
                         setSelectedPath(entry.path);
-                        const x = Math.min(ev.clientX, window.innerWidth - 260);
-                        const y = Math.min(ev.clientY, window.innerHeight - 300);
-                        setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), entry });
-                      }}
-                      onColorClick={(ev) => {
-                        ev.stopPropagation();
-                        openColorPopAt(entry, ev.clientX, ev.clientY);
+                        setContextMenu({
+                          x: Math.max(8, Math.min(ev.clientX, window.innerWidth - 240)),
+                          y: Math.max(8, Math.min(ev.clientY, window.innerHeight - 280)),
+                          entry,
+                        });
                       }}
                       onDownload={() => downloadEntry(entry)}
                       onRename={() => openRename(entry)}
@@ -1772,13 +1643,14 @@ export function FilesPage() {
                 </tbody>
               </table>
             ) : (
-              <div className={classNames('grid gap-2 p-3', scaleStyle.gridCols)}>
+              <div className={classNames('grid gap-3 p-4', scaleStyle.gridCols)}>
                 {entries.map((entry) => (
                   <GridTile
                     key={entry.path}
                     entry={entry}
                     account={activeAccount}
                     uiScale={uiScale}
+                    maxEntrySize={maxEntrySize}
                     selected={selectedPath === entry.path}
                     dropTarget={dropTarget === entry.path}
                     springActive={springFolder === entry.path}
@@ -1789,13 +1661,11 @@ export function FilesPage() {
                     onContextMenu={(ev) => {
                       ev.preventDefault();
                       setSelectedPath(entry.path);
-                      const x = Math.min(ev.clientX, window.innerWidth - 260);
-                      const y = Math.min(ev.clientY, window.innerHeight - 300);
-                      setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), entry });
-                    }}
-                    onColorClick={(ev) => {
-                      ev.stopPropagation();
-                      openColorPopAt(entry, ev.clientX, ev.clientY);
+                      setContextMenu({
+                        x: Math.max(8, Math.min(ev.clientX, window.innerWidth - 240)),
+                        y: Math.max(8, Math.min(ev.clientY, window.innerHeight - 280)),
+                        entry,
+                      });
                     }}
                     onDragEnterFolder={() => {
                       if (entry.kind === 'dir') setDropTarget(entry.path);
@@ -1816,41 +1686,44 @@ export function FilesPage() {
             )}
           </div>
 
-          {/* Status line */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.09] bg-[#0a0a0a] px-3 py-1.5 font-mono text-[11px] text-[#8c8c8c]">
-            <span className="tnum">{data ? data.filtered_count : entries.length} shown</span>
-            <span className="tnum">{data ? data.total_count : entries.length} total</span>
-            {selectedEntry && <span className="truncate text-[#b3b3b3]">{selectedEntry.path}</span>}
+          {/* Quiet status line */}
+          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.09] bg-[#0a0a0a] px-4 py-1.5 font-mono text-[11px] text-[#8c8c8c]">
+            <span className="tnum">
+              {data && data.filtered_count !== data.total_count
+                ? `${data.filtered_count} / ${data.total_count} items`
+                : `${data ? data.total_count : entries.length} items`}
+            </span>
+            <span className="tnum text-[#b3b3b3]">{formatBytes(totalSizeBytes)}</span>
+            {selectedEntry && <span className="min-w-0 truncate text-[#8c8c8c]">{selectedEntry.path}</span>}
             <span className="flex-1" />
-            {draggingInternal ? (
+            {draggingInternal && (
               <span className="text-[#60a5fa]">
-                {dragCopyMode ? 'Copy' : 'Move'} {draggingInternal.paths.length} item{draggingInternal.paths.length > 1 ? 's' : ''} · Hold Ctrl to copy · Hover tab 500ms / folder 700ms
+                {dragCopyMode ? 'Copy' : 'Move'} {draggingInternal.paths.length} item
+                {draggingInternal.paths.length > 1 ? 's' : ''}
               </span>
-            ) : (
-              <span className="hidden sm:inline">Space preview · Enter open · F2 rename · Del delete</span>
             )}
           </div>
 
           {/* Drop overlay */}
           {dragOverPane && !dropTarget && (
-            <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center border-2 border-dashed border-[#2563eb] bg-[#2563eb]/10">
-              <div className="flex items-center gap-2 bg-[#000000]/85 px-4 py-2 text-sm font-semibold text-white">
+            <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center border border-dashed border-[#2563eb] bg-[#2563eb]/10">
+              <div className="flex items-center gap-2 bg-[#000000]/90 px-4 py-2 text-xs font-medium text-white">
                 {draggingInternal ? (
                   <>
-                    <Move className="size-5 text-[#60a5fa]" />
+                    <Move className="size-4 text-[#60a5fa]" />
                     {dragCopyMode ? 'Copy' : 'Move'} to <span className="mono text-[#93c5fd]">{activeAccount}:{currentPath}</span>
                   </>
                 ) : (
                   <>
-                    <Upload className="size-5 text-[#60a5fa]" />
-                    Drop files to upload to <span className="mono text-[#93c5fd]">{currentPath}</span>
+                    <Upload className="size-4 text-[#60a5fa]" />
+                    Drop to upload to <span className="mono text-[#93c5fd]">{currentPath}</span>
                   </>
                 )}
               </div>
             </div>
           )}
           {dragOverPane && dropTarget && (
-            <div className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 border border-dashed border-[#2563eb] bg-[#000000]/90 px-3 py-1.5 text-xs font-semibold text-white">
+            <div className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 border border-dashed border-[#2563eb] bg-[#000000]/90 px-3 py-1.5 text-xs font-medium text-white">
               {draggingInternal ? (
                 <>
                   <Move className="size-4 text-[#60a5fa]" />
@@ -1859,11 +1732,8 @@ export function FilesPage() {
               ) : (
                 <>
                   <Upload className="size-4 text-[#60a5fa]" />
-                  Release to upload to <span className="mono text-[#93c5fd]">{dropTarget}</span>
+                  Upload to <span className="mono text-[#93c5fd]">{dropTarget}</span>
                 </>
-              )}
-              {springFolder === dropTarget && (
-                <span className="text-[#8c8c8c]">· opening…</span>
               )}
             </div>
           )}
@@ -1888,16 +1758,6 @@ export function FilesPage() {
               onClose={() => setPreviewOpen(false)}
               onOpen={() => openEntry(selectedEntry)}
               onDownload={() => downloadEntry(selectedEntry)}
-              onUploadHere={() => {
-                if (selectedEntry.kind === 'dir') {
-                  setUploadTargetDir(selectedEntry.path);
-                  // Navigate the hidden input's target without changing the
-                  // listing: queueUploads uses uploadTargetDir on change.
-                  fileInputRef.current?.click();
-                }
-              }}
-              onColor={(color) => void applyColor(selectedEntry, color)}
-              colorBusy={busyColorPath === selectedEntry.path}
               onRename={() => openRename(selectedEntry)}
               onDelete={() => void deleteEntry(selectedEntry)}
             />
@@ -1905,16 +1765,23 @@ export function FilesPage() {
         )}
       </div>
 
-      {/* ---------- Context menu ---------- */}
+      {/* ---------- Entry context menu ---------- */}
       {contextMenu && (
         <div
           role="menu"
           aria-label={`Actions for ${contextMenu.entry.name}`}
-          className="fixed z-50 w-[248px] border border-white/[0.14] bg-[#111111] py-1 shadow-[0_16px_40px_rgba(0,0,0,0.6)]"
+          className="fixed z-50 w-[220px] border border-white/[0.12] bg-[#111111] py-1"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          <MenuItem icon={contextMenu.entry.kind === 'dir' ? FolderOpen : Eye} label="Open" onClick={() => { setContextMenu(null); openEntry(contextMenu.entry); }} />
+          <MenuItem
+            icon={contextMenu.entry.kind === 'dir' ? FolderOpen : Eye}
+            label="Open"
+            onClick={() => {
+              setContextMenu(null);
+              openEntry(contextMenu.entry);
+            }}
+          />
           {contextMenu.entry.kind === 'dir' && (
             <MenuItem
               icon={Plus}
@@ -1922,24 +1789,28 @@ export function FilesPage() {
               onClick={() => {
                 const p = contextMenu.entry.path;
                 setContextMenu(null);
+                touchActivity();
                 openFolderTab(activeAccount, p, true);
               }}
             />
           )}
-          <MenuItem icon={Eye} label="Preview" onClick={() => { setContextMenu(null); selectEntry(contextMenu.entry, true); }} />
+          <MenuItem
+            icon={Eye}
+            label="Preview"
+            onClick={() => {
+              setContextMenu(null);
+              selectEntry(contextMenu.entry, true);
+            }}
+          />
           {contextMenu.entry.kind !== 'dir' && (
             <MenuItem icon={Download} label="Download" onClick={() => downloadEntry(contextMenu.entry)} />
           )}
-          {contextMenu.entry.kind === 'dir' && (
-            <div className="border-y border-white/[0.09] px-3 py-2">
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#8c8c8c]">Folder color</p>
-              <ColorSwatches current={contextMenu.entry.color} busy={busyColorPath === contextMenu.entry.path} onPick={(c) => void applyColor(contextMenu.entry, c)} />
-            </div>
-          )}
+          <div className="my-1 border-t border-white/[0.08]" />
           <MenuItem icon={Pencil} label="Rename" onClick={() => openRename(contextMenu.entry)} />
           <MenuItem icon={Move} label="Move to…" onClick={() => openMove(contextMenu.entry, 'move')} />
           <MenuItem icon={Copy} label="Copy" onClick={() => openMove(contextMenu.entry, 'copy')} />
           <MenuItem icon={Copy} label="Copy path" onClick={() => copyEntryPath(contextMenu.entry)} />
+          <div className="my-1 border-t border-white/[0.08]" />
           <MenuItem icon={Trash2} label="Delete" danger onClick={() => void deleteEntry(contextMenu.entry)} />
         </div>
       )}
@@ -1949,7 +1820,7 @@ export function FilesPage() {
         <div
           role="menu"
           aria-label="Tab actions"
-          className="fixed z-50 w-[210px] border border-white/[0.14] bg-[#111111] py-1 shadow-[0_16px_40px_rgba(0,0,0,0.6)]"
+          className="fixed z-50 w-[200px] border border-white/[0.12] bg-[#111111] py-1"
           style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
@@ -1959,6 +1830,7 @@ export function FilesPage() {
             onClick={() => {
               const p = tabContextMenu.path;
               setTabContextMenu(null);
+              touchActivity();
               openFolderTab(activeAccount, p, true);
             }}
           />
@@ -1968,6 +1840,7 @@ export function FilesPage() {
             onClick={() => {
               const id = tabContextMenu.tabId;
               setTabContextMenu(null);
+              touchActivity();
               duplicateFolderTab(activeAccount, id);
             }}
           />
@@ -1997,194 +1870,123 @@ export function FilesPage() {
         </div>
       )}
 
-      {/* ---------- Color popover ---------- */}
-      {colorPop && (
-        <div
-          role="dialog"
-          aria-label={`Folder color for ${colorPop.entry.name}`}
-          className="fixed z-50 w-[260px] border border-white/[0.14] bg-[#111111] px-3 py-2.5 shadow-[0_16px_40px_rgba(0,0,0,0.6)]"
-          style={{ left: colorPop.x, top: colorPop.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#8c8c8c]">Folder color</span>
-            <span className="mono max-w-[150px] truncate text-[11px] text-[#b3b3b3]">{colorPop.entry.name}</span>
-          </div>
-          <ColorSwatches current={colorPop.entry.color} busy={busyColorPath === colorPop.entry.path} onPick={(c) => void applyColor(colorPop.entry, c)} />
-        </div>
-      )}
-
-      {/* ---------- Upload tray ---------- */}
-      {uploads.length > 0 && (
-        <div
-          aria-label="Uploads"
-          className="fixed bottom-4 right-4 z-40 w-[min(92vw,360px)] border border-white/[0.14] bg-[#111111] shadow-[0_16px_40px_rgba(0,0,0,0.6)]"
-        >
-          <div className="flex items-center justify-between border-b border-white/[0.09] px-3 py-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-              <Upload className="size-3.5 text-[#60a5fa]" />
-              Uploads
-              <span className="tnum text-[#8c8c8c]">({uploads.filter((u) => u.status === 'uploading').length} active)</span>
-            </span>
-            <span className="flex items-center gap-1">
-              <Button size="xs" variant="ghost" onClick={clearFinishedUploads}>Clear finished</Button>
-              <IconButton label="Dismiss uploads" icon={X} onClick={() => setUploads((prev) => prev.filter((u) => u.status === 'uploading'))} />
-            </span>
-          </div>
-          <div className="max-h-[280px] space-y-2 overflow-y-auto px-3 py-2">
-            {uploads.map((u) => {
-              const pct = u.size > 0 ? Math.min(100, Math.round((u.loaded / u.size) * 100)) : u.status === 'done' ? 100 : 0;
-              return (
-                <div key={u.id} className="border border-white/[0.09] bg-[#0a0a0a] px-2.5 py-2">
-                  <div className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-white" title={u.name}>{u.name}</span>
-                    {u.status === 'uploading' && <Badge tone="brand">Uploading</Badge>}
-                    {u.status === 'done' && <Badge tone="emerald">Done</Badge>}
-                    {u.status === 'error' && <Badge tone="rose">Error</Badge>}
-                    {u.status !== 'uploading' && (
-                      <button type="button" aria-label={`Dismiss ${u.name}`} onClick={() => dismissUpload(u.id)} className="p-0.5 text-[#8c8c8c] hover:text-white">
-                        <X className="size-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <p className="mono mt-0.5 truncate text-[11px] text-[#8c8c8c]">→ {u.dir}</p>
-                  <div className="mt-1.5 h-1.5 w-full bg-white/[0.08]">
-                    <div
-                      className={classNames('h-full transition-[width] duration-150', u.status === 'error' ? 'bg-[#e5484d]' : 'bg-[#2563eb]')}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                  <div className="tnum mt-1 flex items-center justify-between text-[11px] text-[#8c8c8c]">
-                    <span>{formatBytes(u.loaded)} / {formatBytes(u.size)}</span>
-                    <span>{pct}%</span>
-                  </div>
-                  {u.status === 'error' && u.error && <p className="mt-1 break-words text-[11px] text-[#f5b0b2]">{u.error}</p>}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* ---------- Modals ---------- */}
       <Modal
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}
         title="New folder"
-        icon={FolderPlus}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setNewFolderOpen(false)}>Cancel</Button>
-            <Button variant="primary" icon={FolderPlus} loading={creatingFolder} disabled={!newFolderName.trim()} onClick={() => void submitMkdir()}>
-              Create folder
-            </Button>
+            <Button variant="secondary" onClick={() => setNewFolderOpen(false)}>Cancel</Button>
+            <Button variant="primary" loading={creatingFolder} onClick={() => void submitMkdir()}>Create</Button>
           </>
         }
       >
-        <form
-          onSubmit={(e) => { e.preventDefault(); void submitMkdir(); }}
-          className="space-y-2"
-        >
-          <p className="font-mono text-[11px] text-[#8c8c8c]">in {currentPath}</p>
-          <label className="label" htmlFor="new-folder-name">Folder name</label>
-          <input
-            id="new-folder-name"
-            className="input"
-            aria-label="New folder name"
-            value={newFolderName}
-            autoFocus
-            onChange={(e) => setNewFolderName(e.target.value)}
-            placeholder="folder-name"
-          />
-        </form>
+        <input
+          autoFocus
+          className="input mono"
+          aria-label="New folder name"
+          placeholder="Folder name"
+          value={newFolderName}
+          onChange={(e) => setNewFolderName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void submitMkdir();
+          }}
+        />
       </Modal>
 
       <Modal
-        open={renameTarget !== null}
+        open={Boolean(renameTarget)}
         onClose={() => setRenameTarget(null)}
         title="Rename"
-        icon={Pencil}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setRenameTarget(null)}>Cancel</Button>
-            <Button variant="primary" loading={renaming} disabled={!renameValue.trim()} onClick={() => void submitRename()}>
-              Rename
-            </Button>
+            <Button variant="secondary" onClick={() => setRenameTarget(null)}>Cancel</Button>
+            <Button variant="primary" loading={renaming} onClick={() => void submitRename()}>Save</Button>
           </>
         }
       >
-        <form onSubmit={(e) => { e.preventDefault(); void submitRename(); }} className="space-y-2">
-          <p className="break-all font-mono text-[11px] text-[#8c8c8c]">{renameTarget?.path}</p>
-          <label className="label" htmlFor="rename-name">New name</label>
-          <input
-            id="rename-name"
-            className="input"
-            aria-label="New name"
-            value={renameValue}
-            autoFocus
-            onChange={(e) => setRenameValue(e.target.value)}
-          />
-        </form>
+        <input
+          autoFocus
+          className="input mono"
+          aria-label="New name"
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void submitRename();
+          }}
+        />
       </Modal>
 
       <Modal
-        open={moveTarget !== null}
+        open={Boolean(moveTarget)}
         onClose={() => setMoveTarget(null)}
-        title={opMode === 'move' ? 'Move to…' : 'Copy to…'}
-        icon={Move}
+        title={opMode === 'copy' ? 'Copy to' : 'Move to'}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setMoveTarget(null)}>Cancel</Button>
-            <Button variant="primary" loading={moving} disabled={!moveDest.trim()} onClick={() => void submitMoveCopy()}>
-              {opMode === 'move' ? 'Move' : 'Copy'}
+            <Button variant="secondary" onClick={() => setMoveTarget(null)}>Cancel</Button>
+            <Button variant="primary" loading={moving} onClick={() => void submitMove()}>
+              {opMode === 'copy' ? 'Copy' : 'Move'}
             </Button>
           </>
         }
       >
-        <div className="space-y-3">
-          <p className="break-all font-mono text-[11px] text-[#8c8c8c]">{moveTarget?.path}</p>
-          <div>
-            <label className="label" htmlFor="move-destination">Destination folder</label>
-            <input
-              id="move-destination"
-              className="input font-mono"
-              aria-label="Destination folder"
-              value={moveDest}
-              autoFocus
-              onChange={(e) => setMoveDest(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void submitMoveCopy();
-              }}
-              placeholder="/home/user"
-            />
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <Button size="xs" variant="secondary" onClick={() => setMoveDest(currentPath)}>Current folder</Button>
-            <Button size="xs" variant="secondary" onClick={() => setMoveDest(parentPath(currentPath))}>Parent</Button>
-            {data?.home && (
-              <Button size="xs" variant="secondary" onClick={() => setMoveDest(data.home)}>Account home</Button>
-            )}
-            {accountInfo && accountInfo.home !== data?.home && (
-              <Button size="xs" variant="secondary" onClick={() => setMoveDest(accountInfo.home)}>{accountInfo.username} home</Button>
-            )}
-          </div>
-        </div>
+        <input
+          autoFocus
+          className="input mono"
+          aria-label="Destination path"
+          value={moveDest}
+          onChange={(e) => setMoveDest(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void submitMove();
+          }}
+        />
       </Modal>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Menu item                                                           */
+/* Subcomponents                                                       */
 /* ------------------------------------------------------------------ */
+
+function SortButton({
+  label,
+  active,
+  dir,
+  onClick,
+  align = 'left',
+}: {
+  label: string;
+  active: boolean;
+  dir: 'asc' | 'desc';
+  onClick: () => void;
+  align?: 'left' | 'right';
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Sort by ${label}`}
+      className={classNames(
+        'inline-flex items-center gap-1 text-xs transition-colors hover:text-white',
+        align === 'right' && 'ml-auto',
+        active ? 'text-white' : 'text-[#8c8c8c]',
+      )}
+    >
+      {label}
+      {active && (dir === 'asc' ? <ArrowUp className="size-3 text-[#60a5fa]" /> : <ArrowDown className="size-3 text-[#60a5fa]" />)}
+    </button>
+  );
+}
 
 function MenuItem({
   icon: Icon,
   label,
-  danger = false,
+  danger,
   onClick,
 }: {
-  icon: typeof Folder;
+  icon: typeof Eye;
   label: string;
   danger?: boolean;
   onClick: () => void;
@@ -2195,100 +1997,27 @@ function MenuItem({
       role="menuitem"
       onClick={onClick}
       className={classNames(
-        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors',
-        danger ? 'text-[#f5b0b2] hover:bg-[#e5484d]/15' : 'text-[#e5e5e5] hover:bg-[#1a1a1a]',
+        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors duration-120',
+        danger ? 'text-[#f59ea0] hover:bg-[#e5484d]/15' : 'text-[#e5e5e5] hover:bg-white/[0.06]',
       )}
     >
-      <Icon className={classNames('size-3.5', danger ? 'text-[#e5484d]' : 'text-[#8c8c8c]')} />
+      <Icon className="size-4 shrink-0 text-[#8c8c8c]" />
       {label}
     </button>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Color swatches                                                      */
-/* ------------------------------------------------------------------ */
-
-function ColorSwatches({
-  current,
-  busy = false,
-  onPick,
-}: {
-  current: FileColor | null;
-  busy?: boolean;
-  onPick: (color: FileColor | null) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5" aria-label="Folder colors">
-      {COLOR_ORDER.map((color) => {
-        const active = current === color;
-        return (
-          <button
-            key={color}
-            type="button"
-            disabled={busy}
-            aria-label={`Set folder color ${color}`}
-            aria-pressed={active}
-            title={color}
-            onClick={() => onPick(color)}
-            className={classNames(
-              'flex size-6 items-center justify-center border transition-transform hover:scale-105 disabled:opacity-50',
-              active ? 'border-white' : 'border-white/[0.18]',
-            )}
-            style={{ backgroundColor: COLOR_HEX[color] }}
-          >
-            {active && <Check className="size-3.5 text-white" />}
-          </button>
-        );
-      })}
-      <button
-        type="button"
-        disabled={busy || current === null}
-        aria-label="Clear folder color"
-        onClick={() => onPick(null)}
-        className="ml-1 inline-flex h-6 items-center gap-1 border border-white/[0.15] bg-[#000000] px-2 text-[11px] text-[#b3b3b3] transition-colors hover:text-white disabled:opacity-40"
-      >
-        <X className="size-3" />
-        Clear
-      </button>
-    </div>
-  );
+function EntryIcon({ entry, className }: { entry: FileEntry; className?: string }) {
+  if (entry.kind === 'dir') return <Folder className={className} />;
+  if (entry.is_image) return <FileImage className={className} />;
+  if (entry.is_text) return <FileText className={className} />;
+  return <File className={className} />;
 }
-
-function ColorDot({
-  color,
-  busy = false,
-  label,
-  onClick,
-}: {
-  color: FileColor | null;
-  busy?: boolean;
-  label: string;
-  onClick: (e: ReactMouseEvent) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title="Folder color"
-      disabled={busy}
-      onClick={onClick}
-      className="inline-flex size-5 shrink-0 items-center justify-center border border-white/[0.12] bg-[#000000] transition-colors hover:border-white/[0.35] disabled:opacity-50"
-    >
-      <span className="inline-block size-2.5" style={{ backgroundColor: colorHex(color) }} />
-    </button>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* List row                                                            */
-/* ------------------------------------------------------------------ */
 
 interface EntryHandlers {
   onSelect: () => void;
   onOpen: () => void;
-  onContextMenu: (e: ReactMouseEvent) => void;
-  onColorClick: (e: ReactMouseEvent) => void;
+  onContextMenu: (e: React.MouseEvent) => void;
   onDragStartEntry: (e: DragEvent) => void;
   onDragEndEntry: () => void;
   onDragEnterFolder: () => void;
@@ -2296,33 +2025,17 @@ interface EntryHandlers {
   onDragLeaveFolder: () => void;
 }
 
-function EntryIcon({ entry, className }: { entry: FileEntry; className?: string }) {
-  if (entry.kind === 'dir') {
-    return (
-      <Folder
-        className={className}
-        style={{ color: colorHex(entry.color) }}
-        fill={entry.color ? `${COLOR_HEX[entry.color]}33` : 'transparent'}
-      />
-    );
-  }
-  if (entry.is_image) return <FileImage className={className} />;
-  if (entry.is_text) return <FileText className={className} />;
-  return <File className={className} />;
-}
-
 function ListRow({
   entry,
   account,
   uiScale,
+  maxEntrySize,
   selected,
   dropTarget,
   springActive,
-  colorBusy,
   onSelect,
   onOpen,
   onContextMenu,
-  onColorClick,
   onDownload,
   onRename,
   onDelete,
@@ -2335,15 +2048,16 @@ function ListRow({
   entry: FileEntry;
   account: string;
   uiScale: FileUiScale;
+  maxEntrySize: number;
   selected: boolean;
   dropTarget: boolean;
   springActive: boolean;
-  colorBusy: boolean;
   onDownload: () => void;
   onRename: () => void;
   onDelete: () => void;
 }) {
   const sc = UI_SCALE_STYLES[uiScale];
+  const barPct = sharePct(entry.size, maxEntrySize);
   return (
     <tr
       draggable
@@ -2371,77 +2085,79 @@ function ListRow({
         }
       }}
       className={classNames(
-        'group relative cursor-pointer border-b border-white/[0.06] transition-colors',
+        'group relative cursor-pointer border-b border-white/[0.06] transition-colors duration-120',
         sc.rowHeight,
         sc.rowText,
+        entry.is_hidden && 'opacity-75',
         selected ? 'bg-[#1a1a1a]' : 'hover:bg-[#161616]',
         dropTarget && 'bg-[#2563eb]/15 outline outline-1 outline-[#2563eb]',
         springActive && 'shadow-[inset_0_-2px_0_#2563eb]',
       )}
     >
-      <td className="px-3 py-1.5">
+      <td className="px-4 py-1.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="w-4 shrink-0 border-l-2 pl-0" style={{ borderColor: selected ? '#2563eb' : 'transparent' }} />
           {entry.is_image && entry.kind === 'file' ? (
             <img
               src={rawUrl(account, entry.path, false)}
               alt=""
               loading="lazy"
-              className={classNames('shrink-0 border border-white/[0.12] bg-[#000000] object-cover', sc.rowThumb)}
+              className={classNames('shrink-0 border border-white/[0.1] bg-[#000000] object-cover', sc.rowThumb)}
             />
           ) : (
-            <EntryIcon entry={entry} className={classNames('shrink-0 text-[#b3b3b3]', sc.rowIcon)} />
+            <EntryIcon
+              entry={entry}
+              className={classNames(
+                'shrink-0',
+                sc.rowIcon,
+                entry.kind === 'dir' ? 'text-[#b3b3b3]' : 'text-[#8c8c8c]',
+              )}
+            />
           )}
-          <span className={classNames('truncate', entry.kind === 'dir' ? 'font-semibold text-white' : 'text-[#e5e5e5]')}>
+          <span className={classNames('truncate', entry.kind === 'dir' ? 'font-medium text-white' : 'text-[#e5e5e5]')}>
             {entry.name}
           </span>
-          {entry.is_symlink && entry.symlink_target && (
-            <span className="mono hidden shrink-0 truncate text-[11px] text-[#8c8c8c] xl:inline">→ {entry.symlink_target}</span>
-          )}
-          {entry.is_hidden && <span className="shrink-0 text-[10px] text-[#8c8c8c]">hidden</span>}
         </div>
       </td>
-      <td className="tnum px-3 py-1.5 text-right text-[#b3b3b3]">{entry.kind === 'dir' ? '—' : formatBytes(entry.size)}</td>
-      <td className="tnum hidden whitespace-nowrap px-3 py-1.5 text-[#8c8c8c] md:table-cell">{formatModified(entry.modified_ms)}</td>
+      <td className="tnum px-3 py-1.5 text-right">
+        <div className="flex flex-col items-end gap-1">
+          <span className="text-[#b3b3b3]">{formatSize(entry.size, entry.size_partial)}</span>
+          <div className="h-[2px] w-full max-w-[96px] bg-white/[0.07]">
+            <div
+              className={classNames('h-full', selected ? 'bg-[#2563eb]' : 'bg-white/[0.28]')}
+              style={{ width: `${entry.size > 0 ? Math.max(3, barPct) : 0}%` }}
+            />
+          </div>
+        </div>
+      </td>
+      <td className="tnum hidden whitespace-nowrap px-3 py-1.5 text-[#8c8c8c] md:table-cell">
+        {formatModified(entry.modified_ms)}
+      </td>
       <td className="mono hidden px-3 py-1.5 text-[#8c8c8c] lg:table-cell">{entry.perms}</td>
       <td className="hidden px-3 py-1.5 text-[#8c8c8c] xl:table-cell">{entry.owner}</td>
-      <td className="px-3 py-1.5">
-        <div className="flex items-center justify-end gap-1">
-          {entry.kind === 'dir' && (
-            <ColorDot color={entry.color} busy={colorBusy} label={`Set color for ${entry.name}`} onClick={onColorClick} />
-          )}
+      <td className="px-2 py-1.5 sm:px-4">
+        <div className="flex items-center justify-end gap-0.5 opacity-100 transition-opacity duration-120 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
           {entry.kind !== 'dir' && (
-            <span className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-              <IconButton label={`Download ${entry.name}`} icon={Download} onClick={(e) => { e.stopPropagation(); onDownload(); }} />
-            </span>
+            <IconButton label={`Download ${entry.name}`} icon={Download} onClick={(e) => { e.stopPropagation(); onDownload(); }} />
           )}
-          <span className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-            <IconButton label={`Rename ${entry.name}`} icon={Pencil} onClick={(e) => { e.stopPropagation(); onRename(); }} />
-          </span>
-          <span className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-            <IconButton label={`Delete ${entry.name}`} icon={Trash2} tone="danger" onClick={(e) => { e.stopPropagation(); onDelete(); }} />
-          </span>
+          <IconButton label={`Rename ${entry.name}`} icon={Pencil} onClick={(e) => { e.stopPropagation(); onRename(); }} />
+          <IconButton label={`Delete ${entry.name}`} icon={Trash2} tone="danger" onClick={(e) => { e.stopPropagation(); onDelete(); }} />
         </div>
       </td>
     </tr>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Grid tile                                                           */
-/* ------------------------------------------------------------------ */
-
 function GridTile({
   entry,
   account,
   uiScale,
+  maxEntrySize,
   selected,
   dropTarget,
   springActive,
   onSelect,
   onOpen,
   onContextMenu,
-  onColorClick,
   onDragStartEntry,
   onDragEndEntry,
   onDragEnterFolder,
@@ -2451,11 +2167,13 @@ function GridTile({
   entry: FileEntry;
   account: string;
   uiScale: FileUiScale;
+  maxEntrySize: number;
   selected: boolean;
   dropTarget: boolean;
   springActive: boolean;
 }) {
   const sc = UI_SCALE_STYLES[uiScale];
+  const barPct = sharePct(entry.size, maxEntrySize);
   return (
     <div
       role="button"
@@ -2489,8 +2207,9 @@ function GridTile({
         }
       }}
       className={classNames(
-        'group relative cursor-pointer border bg-[#0a0a0a] transition-colors',
-        selected ? 'border-[#2563eb] bg-[#161616]' : 'border-white/[0.1] hover:border-white/[0.25] hover:bg-[#161616]',
+        'relative cursor-pointer border bg-[#0a0a0a] transition-[background-color,border-color] duration-150 ease-out',
+        entry.is_hidden && 'opacity-75',
+        selected ? 'border-[#2563eb] bg-[#161616]' : 'border-white/[0.09] hover:border-white/[0.2] hover:bg-[#111111]',
         dropTarget && 'border-dashed border-[#2563eb] bg-[#2563eb]/15',
       )}
     >
@@ -2500,32 +2219,26 @@ function GridTile({
           style={{ animation: `rf-dwell ${SPRING_DELAY_MS}ms linear forwards` }}
         />
       )}
-      {entry.color && entry.kind === 'dir' && (
-        <span className="absolute inset-x-0 top-0 block h-0.5" style={{ backgroundColor: COLOR_HEX[entry.color] }} />
-      )}
-      {entry.kind === 'dir' && (
-        <span className="absolute right-1.5 top-1.5 z-10">
-          <ColorDot color={entry.color} label={`Set color for ${entry.name}`} onClick={onColorClick} />
-        </span>
-      )}
       <div className={classNames('flex items-center justify-center overflow-hidden bg-[#000000]', sc.gridThumbH)}>
         {entry.is_image && entry.kind === 'file' ? (
           <img src={rawUrl(account, entry.path, false)} alt={entry.name} loading="lazy" className="h-full w-full object-cover" />
-        ) : entry.kind === 'dir' ? (
-          <Folder
-            className={sc.gridFolder}
-            style={{ color: colorHex(entry.color) }}
-            fill={entry.color ? `${COLOR_HEX[entry.color]}33` : 'transparent'}
-          />
         ) : (
-          <EntryIcon entry={entry} className={classNames('text-[#8c8c8c]', sc.gridIcon)} />
+          <EntryIcon entry={entry} className={classNames(entry.kind === 'dir' ? sc.gridFolder : sc.gridIcon, 'text-[#8c8c8c]')} />
         )}
       </div>
-      <div className="px-2 py-1.5">
-        <p className={classNames('truncate text-center font-medium text-white', sc.gridText)} title={entry.name}>{entry.name}</p>
-        <p className={classNames('tnum mt-0.5 text-center text-[#8c8c8c]', sc.gridMeta)}>
-          {entry.kind === 'dir' ? entry.perms : formatBytes(entry.size)}
+      <div className="px-2 py-2">
+        <p className={classNames('truncate text-center font-medium text-white', sc.gridText)} title={entry.name}>
+          {entry.name}
         </p>
+        <p className={classNames('tnum mt-0.5 text-center text-[#8c8c8c]', sc.gridMeta)}>
+          {formatSize(entry.size, entry.size_partial)}
+        </p>
+        <div className="mt-1.5 h-[2px] w-full bg-white/[0.07]">
+          <div
+            className={classNames('h-full', selected ? 'bg-[#2563eb]' : 'bg-white/[0.25]')}
+            style={{ width: `${entry.size > 0 ? Math.max(3, barPct) : 0}%` }}
+          />
+        </div>
       </div>
     </div>
   );
@@ -2559,9 +2272,6 @@ function PreviewPanel({
   onClose,
   onOpen,
   onDownload,
-  onUploadHere,
-  onColor,
-  colorBusy,
   onRename,
   onDelete,
 }: {
@@ -2579,196 +2289,95 @@ function PreviewPanel({
   onClose: () => void;
   onOpen: () => void;
   onDownload: () => void;
-  onUploadHere: () => void;
-  onColor: (color: FileColor | null) => void;
-  colorBusy: boolean;
   onRename: () => void;
   onDelete: () => void;
 }) {
-  const toast = useToast();
-  const isImage = entry.is_image && entry.kind === 'file';
-  const isText = previewData?.kind === 'text' || (!isImage && entry.is_text && entry.kind === 'file');
-  const rawSrc = previewData?.raw_url || rawUrl(account, entry.path, false);
-  const downloadSrc = previewData?.download_url || rawUrl(account, entry.path, true);
+  const effectiveSize = previewData?.size ?? entry.size;
+  const effectivePartial = previewData?.size_partial ?? entry.size_partial;
 
   return (
     <aside
       aria-label={`Preview ${entry.name}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] flex-col border-l border-white/[0.12] bg-[#111111] shadow-[0_0_64px_rgba(0,0,0,0.55)] lg:static lg:z-auto lg:w-[360px] lg:max-w-none lg:shrink-0 lg:shadow-none"
+      className="fixed inset-y-0 right-0 z-40 flex w-[min(92vw,380px)] shrink-0 flex-col border-l border-white/[0.09] bg-[#0a0a0a] [padding-bottom:env(safe-area-inset-bottom)] lg:static lg:z-auto lg:w-[360px]"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.09] px-3 py-2">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.09] px-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold text-white">{entry.name}</p>
+          <p className="truncate text-xs font-medium text-white">{entry.name}</p>
           <p className="mono truncate text-[11px] text-[#8c8c8c]">{entry.path}</p>
         </div>
-        {isImage && hasPrev && (
-          <IconButton label="Previous image" icon={ArrowLeft} onClick={onPrev} />
-        )}
-        {isImage && hasNext && (
-          <IconButton label="Next image" icon={ArrowRight} onClick={onNext} />
-        )}
+        {entry.is_image && hasPrev && <IconButton label="Previous image" icon={ArrowLeft} onClick={onPrev} />}
+        {entry.is_image && hasNext && <IconButton label="Next image" icon={ArrowRight} onClick={onNext} />}
         <IconButton label="Close preview" icon={X} onClick={onClose} />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {entry.kind === 'dir' ? (
-          <div className="space-y-4 px-4 py-4">
-            <div className="flex flex-col items-center border border-white/[0.09] bg-[#000000] px-4 py-6">
-              <Folder
-                className="size-16"
-                style={{ color: colorHex(entry.color) }}
-                fill={entry.color ? `${COLOR_HEX[entry.color]}33` : 'transparent'}
-              />
-              <p className="mt-2 break-all text-center font-mono text-xs text-[#b3b3b3]">{entry.path}</p>
-            </div>
-            <div>
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#8c8c8c]">Folder color</p>
-              <ColorSwatches current={entry.color} busy={colorBusy} onPick={onColor} />
-            </div>
-            <div>
-              <MetaRow label="Owner" value={`${entry.owner}:${entry.group}`} />
-              <MetaRow label="Permissions" value={entry.perms} />
-              <MetaRow label="Modified" value={formatModified(entry.modified_ms)} />
-              <MetaRow label="Type" value="Folder" />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="primary" icon={FolderOpen} onClick={onOpen}>Open</Button>
-              <Button size="sm" variant="secondary" icon={Upload} onClick={onUploadHere}>Upload here</Button>
-            </div>
-            <PreviewActions onRename={onRename} onDelete={onDelete} />
-          </div>
-        ) : isImage ? (
-          <div className="space-y-3 px-4 py-4">
-            <div
-              className="relative flex items-center justify-center border border-white/[0.1] bg-[#000000]"
-              style={{
-                backgroundImage:
-                  'repeating-conic-gradient(#111111 0% 25%, #000000 0% 50%)',
-                backgroundSize: '16px 16px',
-              }}
-            >
-              {hasPrev && (
-                <button
-                  type="button"
-                  aria-label="Previous image"
-                  onClick={onPrev}
-                  className="absolute left-2 top-1/2 z-10 -translate-y-1/2 border border-white/[0.15] bg-[#000000]/80 p-1.5 text-white hover:bg-[#2563eb]"
-                >
-                  <ArrowLeft className="size-4" />
-                </button>
-              )}
-              <img
-                src={rawSrc}
-                alt={entry.name}
-                className="max-h-[420px] w-full object-contain"
-                onLoad={(e) => onImageLoad(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-              />
-              {hasNext && (
-                <button
-                  type="button"
-                  aria-label="Next image"
-                  onClick={onNext}
-                  className="absolute right-2 top-1/2 z-10 -translate-y-1/2 border border-white/[0.15] bg-[#000000]/80 p-1.5 text-white hover:bg-[#2563eb]"
-                >
-                  <ArrowRight className="size-4" />
-                </button>
-              )}
-            </div>
-            <div>
-              <MetaRow label="Dimensions" value={imageDims ? `${imageDims.w} × ${imageDims.h}` : '—'} />
-              <MetaRow label="Size" value={formatBytes(entry.size)} />
-              <MetaRow label="MIME" value={entry.mime || previewData?.mime || '—'} />
-              <MetaRow label="Modified" value={formatModified(entry.modified_ms)} />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="primary" icon={Download} onClick={onDownload}>Download</Button>
-              <a
-                href={rawSrc}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-8 items-center border border-white/[0.14] bg-transparent px-3 text-xs font-semibold text-white hover:bg-white/[0.06]"
-              >
-                Open raw
-              </a>
-            </div>
-            <PreviewActions onRename={onRename} onDelete={onDelete} />
-          </div>
-        ) : isText ? (
-          <div className="space-y-3 px-4 py-4">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone="cyan">{previewData?.encoding || 'text'}</Badge>
-              {previewData?.mime && <Badge tone="zinc">{previewData.mime}</Badge>}
-              <span className="tnum text-[11px] text-[#8c8c8c]">{formatBytes(entry.size)}</span>
-            </div>
-            {previewLoading && !previewData && <Skeleton className="h-40 w-full" />}
-            {previewError && <Notice tone="rose">{previewError}</Notice>}
-            {previewData?.truncated && (
-              <Notice tone="amber">Preview truncated. Download the file to see all contents.</Notice>
-            )}
-            {previewData?.content != null && (
-              <pre className="code-panel max-h-[480px] overflow-auto whitespace-pre-wrap break-words p-3 text-xs leading-relaxed">
-                {previewData.content}
-              </pre>
-            )}
-            {!previewLoading && !previewError && previewData?.content == null && (
-              <p className="text-xs text-[#8c8c8c]">No text preview available.</p>
-            )}
-            <div>
-              <MetaRow label="Modified" value={formatModified(entry.modified_ms)} />
-              <MetaRow label="Permissions" value={entry.perms} />
-              <MetaRow label="Owner" value={`${entry.owner}:${entry.group}`} />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {previewData?.content != null && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={Copy}
-                  onClick={() =>
-                    void copyText(previewData.content ?? '').then((ok) => {
-                      if (ok) toast.success('Text copied');
-                    })
-                  }
-                >
-                  Copy text
-                </Button>
-              )}
-              <Button size="sm" variant="primary" icon={Download} onClick={onDownload}>Download</Button>
-              <a href={downloadSrc} className="hidden" aria-hidden tabIndex={-1} />
-            </div>
-            <PreviewActions onRename={onRename} onDelete={onDelete} />
-          </div>
-        ) : (
-          <div className="space-y-3 px-4 py-4">
-            <div className="flex flex-col items-center border border-white/[0.09] bg-[#000000] px-4 py-6">
-              <EntryIcon entry={entry} className="size-12 text-[#8c8c8c]" />
-              <p className="mt-2 break-all text-center font-mono text-xs text-[#b3b3b3]">{entry.path}</p>
-            </div>
-            {previewLoading && <Skeleton className="h-24 w-full" />}
-            {previewError && <Notice tone="rose">{previewError}</Notice>}
-            <div>
-              <MetaRow label="Size" value={formatBytes(previewData?.size ?? entry.size)} />
-              <MetaRow label="MIME" value={previewData?.mime || entry.mime || '—'} />
-              <MetaRow label="Modified" value={formatModified(previewData?.modified_ms ?? entry.modified_ms)} />
-              <MetaRow label="Permissions" value={entry.perms} />
-              <MetaRow label="Owner" value={`${entry.owner}:${entry.group}`} />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="primary" icon={Download} onClick={onDownload}>Download</Button>
-            </div>
-            <PreviewActions onRename={onRename} onDelete={onDelete} />
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+        {previewError && <Notice tone="rose">{previewError}</Notice>}
+
+        {entry.is_image && entry.kind === 'file' && (
+          <div className="flex min-h-[200px] items-center justify-center border border-white/[0.09] bg-[#000000] p-2">
+            <img
+              src={rawUrl(account, entry.path, false)}
+              alt={entry.name}
+              onLoad={(e) => onImageLoad(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+              className="max-h-[320px] max-w-full object-contain"
+            />
           </div>
         )}
+
+        {entry.kind === 'dir' && (
+          <div className="flex h-28 items-center justify-center border border-white/[0.09] bg-[#000000]">
+            <Folder className="size-12 text-[#8c8c8c]" />
+          </div>
+        )}
+
+        {previewLoading && !previewData && entry.kind !== 'dir' && !entry.is_image && (
+          <Skeleton className="h-40 w-full" />
+        )}
+
+        {previewData?.kind === 'text' && (
+          <div className="border border-white/[0.09] bg-[#000000]">
+            <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-1.5 font-mono text-[11px] text-[#8c8c8c]">
+              <span>{previewData.encoding || 'UTF-8'}</span>
+              {previewData.truncated && <span>Truncated</span>}
+            </div>
+            <pre className="mono max-h-[320px] overflow-auto p-3 text-[11px] leading-relaxed text-[#e5e5e5]">
+              {previewData.content}
+            </pre>
+          </div>
+        )}
+
+        {/* Metadata (size shown cleanly without a bar) */}
+        <div>
+          <MetaRow label="Size" value={formatSize(effectiveSize, effectivePartial)} />
+          {imageDims && <MetaRow label="Dimensions" value={`${imageDims.w} × ${imageDims.h}`} />}
+          {previewData?.item_count !== undefined && previewData.item_count !== null && (
+            <MetaRow label="Items" value={String(previewData.item_count)} />
+          )}
+          <MetaRow label="Type" value={entry.mime} />
+          <MetaRow label="Perms" value={entry.perms} />
+          <MetaRow label="Owner" value={`${entry.owner}:${entry.group}`} />
+          <MetaRow label="Modified" value={formatModified(entry.modified_ms)} />
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-wrap gap-2">
+          {entry.kind === 'dir' ? (
+            <Button size="sm" variant="primary" icon={FolderOpen} onClick={onOpen}>
+              Open
+            </Button>
+          ) : (
+            <Button size="sm" variant="primary" icon={Download} onClick={onDownload}>
+              Download
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" icon={Pencil} onClick={onRename}>
+            Rename
+          </Button>
+          <Button size="sm" variant="danger" icon={Trash2} onClick={onDelete}>
+            Delete
+          </Button>
+        </div>
       </div>
     </aside>
-  );
-}
-
-function PreviewActions({ onRename, onDelete }: { onRename: () => void; onDelete: () => void }) {
-  return (
-    <div className="flex flex-wrap gap-2 border-t border-white/[0.09] pt-3">
-      <Button size="sm" variant="ghost" icon={Pencil} onClick={onRename}>Rename</Button>
-      <Button size="sm" variant="danger" icon={Trash2} onClick={onDelete}>Delete</Button>
-    </div>
   );
 }

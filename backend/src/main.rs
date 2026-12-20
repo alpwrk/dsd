@@ -205,12 +205,15 @@ fn build_router(state: AppState) -> Router {
         .route("/api/files/preview", get(files::preview))
         .route("/api/files/raw", get(files::raw))
         .route("/api/files/upload", post(files::upload))
+        .route("/api/files/upload/init", post(files::upload_init))
+        .route("/api/files/upload/part", put(files::upload_part))
+        .route("/api/files/upload/complete", post(files::upload_complete))
+        .route("/api/files/upload/{id}", delete(files::upload_abort))
         .route("/api/files/mkdir", post(files::mkdir))
         .route("/api/files/rename", post(files::rename))
         .route("/api/files/move", post(files::move_items))
         .route("/api/files/copy", post(files::copy_items))
         .route("/api/files/delete", post(files::delete_items))
-        .route("/api/files/color", put(files::set_color))
         .route("/api/files/state", get(files::get_state).put(files::put_state))
         // SPA / static
         .route("/", get(root))
@@ -954,20 +957,12 @@ mod tests {
         .await;
         assert_eq!(status, HttpStatus::OK);
 
-        // assign folder color
+        // create a hidden dotfile and a nested file inside photos for size calculation
         let photos_path = format!("{tmp_s}/photos");
-        let (status, _, v) = call(
-            &app,
-            "PUT",
-            "/api/files/color",
-            Some(&operator),
-            Some(serde_json::json!({ "path": photos_path, "color": "blue" })),
-        )
-        .await;
-        assert_eq!(status, HttpStatus::OK);
-        assert_eq!(v["color"], "blue");
+        std::fs::write(format!("{photos_path}/pic.bin"), vec![1u8; 2048]).unwrap();
+        std::fs::write(format!("{tmp_s}/.secret"), b"dot").unwrap();
 
-        // list shows folder with color
+        // list hides dotfiles by default and computes real folder size + totals
         let (status, _, listed) = call(
             &app,
             "GET",
@@ -980,7 +975,21 @@ mod tests {
         let entries = listed["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["name"], "photos");
-        assert_eq!(entries[0]["color"], "blue");
+        assert_eq!(entries[0]["size"], 2048);
+        assert_eq!(listed["max_entry_size"], 2048);
+        assert_eq!(listed["total_size_bytes"], 2048);
+
+        // show_hidden=1 reveals dotfiles
+        let (status, _, listed_h) = call(
+            &app,
+            "GET",
+            &format!("/api/files/list?account={default_acct}&path={enc_tmp}&show_hidden=1"),
+            Some(&operator),
+            None,
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        assert!(listed_h["entries"].as_array().unwrap().iter().any(|e| e["name"] == ".secret"));
 
         // raw streaming upload (text file)
         let upload_uri = format!("/api/files/upload?account={default_acct}&dir={enc_tmp}&name=hello.txt");
@@ -1008,7 +1017,7 @@ mod tests {
         assert_eq!(prev["kind"], "text");
         assert_eq!(prev["content"], "hello rustyfiles");
 
-        // rename colored folder migrates its color
+        // rename folder and verify preview reports its real size & item count
         let (status, _, _) = call(
             &app,
             "POST",
@@ -1018,17 +1027,34 @@ mod tests {
         )
         .await;
         assert_eq!(status, HttpStatus::OK);
-        let (status, _, listed2) = call(
+        let gallery_enc: String = url::form_urlencoded::byte_serialize(format!("{tmp_s}/gallery").as_bytes()).collect();
+        let (status, _, dir_prev) = call(
             &app,
             "GET",
-            &format!("/api/files/list?account={default_acct}&path={enc_tmp}"),
+            &format!("/api/files/preview?account={default_acct}&path={gallery_enc}"),
             Some(&operator),
             None,
         )
         .await;
         assert_eq!(status, HttpStatus::OK);
-        let gallery = listed2["entries"].as_array().unwrap().iter().find(|e| e["name"] == "gallery").unwrap();
-        assert_eq!(gallery["color"], "blue");
+        assert_eq!(dir_prev["kind"], "dir");
+        assert_eq!(dir_prev["size"], 2048);
+        assert_eq!(dir_prev["item_count"], 1);
+
+        // settings expose and persist file_manager_idle_timeout_hours (default 3)
+        let (status, _, s_get) = call(&app, "GET", "/api/settings", Some(&operator), None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(s_get["file_manager_idle_timeout_hours"], 3);
+        let (status, _, s_put) = call(
+            &app,
+            "PUT",
+            "/api/settings",
+            Some(&admin),
+            Some(serde_json::json!({ "file_manager_idle_timeout_hours": 6 })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(s_put["file_manager_idle_timeout_hours"], 6);
 
         // protected delete refused
         let (status, _, _) = call(

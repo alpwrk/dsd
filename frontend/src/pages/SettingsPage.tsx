@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStatus } from '../contexts/StatusContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useTerminals } from '../contexts/TerminalContext';
+import { useFileManager } from '../contexts/FileManagerContext';
 import {
   Badge,
   Button,
@@ -65,6 +66,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
   const toast = useToast();
   const confirm = useConfirm();
   const { setIdleTimeoutMinutes, targets } = useTerminals();
+  const { setIdleTimeoutHours } = useFileManager();
   const { refresh: refreshTelemetry } = useTelemetry();
 
   const { setAuthMode } = useAuth();
@@ -74,6 +76,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [intervalHours, setIntervalHours] = useState<string>('6');
   const [idleMinutes, setIdleMinutes] = useState<string>('180');
+  const [fileIdleHours, setFileIdleHours] = useState<string>('3');
   const [hostnameDraft, setHostnameDraft] = useState('');
   const [hostnameError, setHostnameError] = useState<string | null>(null);
   const [savingHostname, setSavingHostname] = useState(false);
@@ -99,6 +102,9 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
       setSettings(res);
       setIntervalHours(String(res.update_check_interval_hours));
       setIdleMinutes(String(res.terminal_idle_timeout_minutes));
+      const fmHours = res.file_manager_idle_timeout_hours ?? 3;
+      setFileIdleHours(String(fmHours));
+      setIdleTimeoutHours(fmHours);
       setHostnameDraft(res.hostname ?? '');
       setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
       if (res.auth_mode) setAuthModeDraft(res.auth_mode);
@@ -108,7 +114,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
     } finally {
       setLoading(false);
     }
-  }, [setIdleTimeoutMinutes]);
+  }, [setIdleTimeoutMinutes, setIdleTimeoutHours]);
 
   useEffect(() => {
     void load();
@@ -118,12 +124,17 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
     e.preventDefault();
     const h = Number(intervalHours);
     const m = Number(idleMinutes);
+    const fmH = Number(fileIdleHours);
     if (!Number.isInteger(h) || h < 0 || h > 168) {
       toast.error('Invalid update interval', 'Whole hours from 0 (manual) to 168');
       return;
     }
     if (!Number.isInteger(m) || m < 1 || m > 1440) {
       toast.error('Invalid terminal timeout', 'Whole minutes from 1 to 1440');
+      return;
+    }
+    if (!Number.isInteger(fmH) || fmH < 1 || fmH > 168) {
+      toast.error('Invalid file manager reset timeout', 'Whole hours from 1 to 168');
       return;
     }
     setSaving(true);
@@ -133,11 +144,15 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
         body: {
           update_check_interval_hours: h,
           terminal_idle_timeout_minutes: m,
+          file_manager_idle_timeout_hours: fmH,
         },
       });
       setSettings(res);
       setIntervalHours(String(res.update_check_interval_hours));
       setIdleMinutes(String(res.terminal_idle_timeout_minutes));
+      const savedFmH = res.file_manager_idle_timeout_hours ?? fmH;
+      setFileIdleHours(String(savedFmH));
+      setIdleTimeoutHours(savedFmH);
       setHostnameDraft((prev) => res.hostname ?? prev);
       setIdleTimeoutMinutes(res.terminal_idle_timeout_minutes);
       toast.success('Settings saved');
@@ -478,6 +493,63 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
                   className={classNames(
                     'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-50',
                     idleMinutes === p.v
+                      ? 'border-[#2563eb]/50 bg-[#2563eb]/15 text-[#ffffff]'
+                      : 'border-white/[0.08] bg-white/[0.03] text-[#b3b3b3] hover:bg-white/[0.06] hover:text-[#ffffff]',
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <SectionTitle
+          title="File manager"
+          actions={
+            <Link to="/files" className="text-xs text-[#60a5fa] hover:underline">
+              Open files →
+            </Link>
+          }
+        />
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Reset to home after inactivity (hours)"
+            hint="1 to 168 hours"
+          >
+            <input
+              type="number"
+              min={1}
+              max={168}
+              step={1}
+              className="input mono"
+              value={fileIdleHours}
+              disabled={!isAdmin}
+              onChange={(e) => setFileIdleHours(e.target.value)}
+            />
+          </Field>
+
+          <div className="space-y-2">
+            <p className="label">Presets</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: '1h', v: '1' },
+                { label: '3h', v: '3' },
+                { label: '6h', v: '6' },
+                { label: '12h', v: '12' },
+                { label: '24h', v: '24' },
+              ].map((p) => (
+                <button
+                  key={p.v}
+                  type="button"
+                  disabled={!isAdmin}
+                  onClick={() => setFileIdleHours(p.v)}
+                  className={classNames(
+                    'border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-50',
+                    fileIdleHours === p.v
                       ? 'border-[#2563eb]/50 bg-[#2563eb]/15 text-[#ffffff]'
                       : 'border-white/[0.08] bg-white/[0.03] text-[#b3b3b3] hover:bg-white/[0.06] hover:text-[#ffffff]',
                   )}

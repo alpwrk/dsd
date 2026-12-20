@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.30] - 2026-12-20
+### Added
+- **Persistent multi-account File Manager** (`backend/src/files.rs`, `frontend/src/pages/FilesPage.tsx`, `frontend/src/contexts/FileManagerContext.tsx`):
+  - Permanent, non-closeable file explorer tab for every host Linux account with independent per-account folder tabs (drag-to-reorder, duplicate, close others, middle-click close).
+  - Exact `rustyfiles` drag-and-drop UX: drag files across tabs, across accounts, onto Quick Location chips (`Home`, `Stacks`, `Srv`, `Opt`, `Root`), or into subfolders with `500ms` hover-to-open and `700ms` / `6px` spring-loaded folders (`Ctrl`/`Alt` to copy, default move).
+  - High-speed transfer engine: pipelined 4 MiB coalesced blocking uploads (`~1.49 GB/s` local 200 MB), pre-allocated parallel sliced `pwrite` uploads for huge (`>= 32 MiB`) files, and 1 MiB read-ahead downloads (`~3.89 GB/s` local 200 MB) with HTTP `Range`/`206` support.
+  - Persistent global upload tray (`Layout.tsx`) that continues transferring seamlessly while switching tabs, accounts, or routes, with live speed readout and cancel support.
+  - Bounded recursive directory sizing (`dir_size_bounded`) with always-visible proportional size bars in list and grid views, clean `Size` metadata row in preview, live image/SVG (sandboxed CSP) & text previews, `.hidden` dotfiles eye toggle, and `S` / `M` / `L` UI scaling.
+  - Persistent inactivity reset to home directory (default `3h`, configurable `1–168h` in Settings → File manager).
+- **Terminal upgrades** (`frontend/src/pages/TerminalPage.tsx`): font size stepper (`8–28px`, default `12px`, click to reset, persisted) and mobile virtual key bar (`Esc`, `Tab`, sticky `Ctrl`/`Alt`, `^C`/`^D`/`^L`, arrows, `Home`/`End`, shell symbols) with `visualViewport` keyboard-aware resizing.
+### Changed
+- **Full-height workspace headers** (`Layout.tsx`): collapsed desktop `<header>` on `/files` and `/terminal` while preserving the mobile menu button.
+- **Mobile & visual polish**: unslopped monochrome File Manager with uniform zero-resize tab switching, touch-visible row actions, safe-area padding, and horizontally scrollable quick-location chips.
+- **Website** (`site/index.html`): bumped displayed version to `v0.1.30`.
+
 ## [0.1.26] - 2026-12-20
 ### Added
 - **Tailscale visibility setting** (`SettingsPage.tsx`, `StatusContext.tsx`, `Layout.tsx`, `OverviewPage.tsx`): new **Settings → Appearance → Show Tailscale** toggle (default on, per-browser `localStorage`). When off, the sidebar entry, dashboard setup banner and Tailnet peers stat are hidden (remaining cards reflow) and background `/api/tailscale/status` polling pauses; direct visits to `/tailscale` still load and poll via the page itself. Auth and server configuration unchanged.

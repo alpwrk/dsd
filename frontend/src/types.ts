@@ -226,6 +226,7 @@ export interface UpdatesResponse {
 export interface SettingsResponse {
   update_check_interval_hours: number;
   terminal_idle_timeout_minutes: number;
+  file_manager_idle_timeout_hours?: number;
   last_update_check_at: string | null;
   next_update_check_at: string | null;
   dsd_auto_update: boolean;
@@ -532,9 +533,7 @@ export interface AlertsResponse {
   webhooks: WebhookConfig[];
 }
 
-export type FileColor = 'red' | 'orange' | 'amber' | 'green' | 'blue' | 'violet' | 'gray';
-
-export type FileSortKey = 'name' | 'modified' | 'size' | 'type' | 'color';
+export type FileSortKey = 'name' | 'modified' | 'size' | 'type';
 export type FileSortDir = 'asc' | 'desc';
 export type FileViewMode = 'list' | 'grid';
 
@@ -566,6 +565,7 @@ export interface FileEntry {
   path: string;
   kind: 'dir' | 'file' | 'symlink' | 'other';
   size: number;
+  size_partial?: boolean;
   modified_ms: number;
   mode: number;
   perms: string;
@@ -578,7 +578,6 @@ export interface FileEntry {
   mime: string;
   is_image: boolean;
   is_text: boolean;
-  color: FileColor | null;
 }
 
 export interface FileListResponse {
@@ -590,6 +589,8 @@ export interface FileListResponse {
   entries: FileEntry[];
   total_count: number;
   filtered_count: number;
+  total_size_bytes: number;
+  max_entry_size: number;
 }
 
 export interface FilePreviewResponse {
@@ -597,6 +598,8 @@ export interface FilePreviewResponse {
   name: string;
   kind: 'image' | 'text' | 'binary' | 'dir' | 'other';
   size: number;
+  size_partial?: boolean;
+  item_count?: number | null;
   modified_ms: number;
   perms: string;
   owner: string;
@@ -607,7 +610,6 @@ export interface FilePreviewResponse {
   content?: string | null;
   encoding?: string | null;
   truncated?: boolean;
-  color: FileColor | null;
 }
 
 export interface FileAccountViewState {
@@ -634,6 +636,7 @@ export interface FileAccountWorkspace {
 export interface FileManagerPersistedState {
   activeAccount: string;
   openAccounts: string[];
+  lastActivity?: number;
   workspaces?: Record<string, FileAccountWorkspace>;
   /** Legacy v1 shape migrated automatically on hydration. */
   tabs?: Record<string, FileAccountViewState>;

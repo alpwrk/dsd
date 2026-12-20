@@ -581,6 +581,7 @@ fn settings_value(state: &AppState) -> Value {
     json!({
         "update_check_interval_hours": collectors::updates::update_interval_hours(state),
         "terminal_idle_timeout_minutes": crate::terminal::terminal_timeout_minutes(state),
+        "file_manager_idle_timeout_hours": crate::files::file_manager_timeout_hours(state),
         "last_update_check_at": collectors::updates::last_check_at(state),
         "next_update_check_at": collectors::updates::next_check_at(state),
         "dsd_auto_update": crate::self_update::auto_update_enabled(state),
@@ -599,6 +600,7 @@ pub async fn settings_get(State(state): State<AppState>, headers: HeaderMap) -> 
 pub struct SettingsUpdate {
     pub update_check_interval_hours: Option<u64>,
     pub terminal_idle_timeout_minutes: Option<u64>,
+    pub file_manager_idle_timeout_hours: Option<u64>,
     pub dsd_auto_update: Option<bool>,
     pub host_auto_update: Option<bool>,
     pub sudo_password: Option<String>,
@@ -624,6 +626,11 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
     if let Some(m) = b.terminal_idle_timeout_minutes {
         if !(1..=1440).contains(&m) {
             return Err(ApiErr::bad("terminal_idle_timeout_minutes must be between 1 and 1440"));
+        }
+    }
+    if let Some(h) = b.file_manager_idle_timeout_hours {
+        if !(1..=168).contains(&h) {
+            return Err(ApiErr::bad("file_manager_idle_timeout_hours must be between 1 and 168"));
         }
     }
     if let Some(mode) = b.auth_mode.as_deref() {
@@ -652,6 +659,9 @@ pub async fn settings_put(State(state): State<AppState>, headers: HeaderMap, Jso
     }
     if let Some(m) = b.terminal_idle_timeout_minutes {
         state.db.setting_set("terminal_idle_timeout_minutes", &m.to_string());
+    }
+    if let Some(h) = b.file_manager_idle_timeout_hours {
+        state.db.setting_set("file_manager_idle_timeout_hours", &h.to_string());
     }
     if let Some(auto) = b.dsd_auto_update {
         crate::self_update::set_auto_update(&state, auto);

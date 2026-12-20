@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BellRing,
   Boxes,
+  Check,
   ChevronLeft,
   ChevronRight,
   FolderOpen,
@@ -16,13 +17,15 @@ import {
   Server,
   Settings2,
   SquareTerminal,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useStatus } from '../contexts/StatusContext';
-import { classNames } from '../lib/format';
+import { useFileManager } from '../contexts/FileManagerContext';
+import { classNames, formatBytes } from '../lib/format';
 import { DockerIcon, TailscaleIcon } from './BrandIcons';
 import { type IconComponent } from './ui';
 import { PowerModal } from './PowerModal';
@@ -344,6 +347,75 @@ export function Layout() {
       {(user?.role === 'admin' || user?.role === 'operator') && (
         <SelfUpdateModal isAdmin={user.role === 'admin'} />
       )}
+
+      <GlobalUploadTray />
+    </div>
+  );
+}
+
+function GlobalUploadTray() {
+  const { uploads, cancelUpload, dismissUpload, clearFinishedUploads } = useFileManager();
+  if (uploads.length === 0) return null;
+  const activeCount = uploads.filter((u) => u.status === 'uploading').length;
+  return (
+    <div
+      aria-label="Uploads"
+      className="fixed bottom-3 left-3 right-3 z-50 border border-white/[0.12] bg-[#111111] [padding-bottom:env(safe-area-inset-bottom)] sm:bottom-4 sm:left-auto sm:right-4 sm:w-[360px]"
+    >
+      <div className="flex items-center justify-between border-b border-white/[0.09] px-3 py-2">
+        <span className="inline-flex items-center gap-2 text-xs font-medium text-white">
+          <Upload className="size-3.5 text-[#60a5fa]" />
+          {activeCount > 0 ? `Transferring ${activeCount}` : 'Transfers'}
+        </span>
+        {activeCount < uploads.length && (
+          <button
+            type="button"
+            onClick={clearFinishedUploads}
+            className="text-[11px] text-[#8c8c8c] transition-colors hover:text-white"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <div className="max-h-60 divide-y divide-white/[0.06] overflow-y-auto">
+        {uploads.map((u) => {
+          const pct = u.size > 0 ? Math.min(100, Math.round((u.loaded / u.size) * 100)) : 100;
+          return (
+            <div key={u.id} className="px-3 py-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-white" title={`${u.account}:${u.dir}/${u.name}`}>
+                  {u.name}
+                </span>
+                {u.status === 'done' ? (
+                  <Check className="size-3.5 shrink-0 text-[#4cc38a]" />
+                ) : u.status === 'cancelled' ? (
+                  <span className="text-[11px] text-[#8c8c8c]">Cancelled</span>
+                ) : u.status === 'error' ? (
+                  <span className="text-[11px] text-[#e57376]">Error</span>
+                ) : (
+                  <span className="tnum shrink-0 text-[11px] text-[#8c8c8c]">
+                    {pct}%{u.speedBps > 0 ? ` · ${formatBytes(u.speedBps)}/s` : ''}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={u.status === 'uploading' ? `Cancel ${u.name}` : `Dismiss ${u.name}`}
+                  onClick={() => (u.status === 'uploading' ? cancelUpload(u.id) : dismissUpload(u.id))}
+                  className="text-[#8c8c8c] hover:text-white"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+              {u.status === 'uploading' && (
+                <div className="mt-1.5 h-[2px] w-full bg-white/[0.08]">
+                  <div className="h-full bg-[#2563eb]" style={{ width: `${pct}%` }} />
+                </div>
+              )}
+              {u.error && <p className="mt-1 truncate text-[11px] text-[#e57376]">{u.error}</p>}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
