@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dsd — Dank Server Dashboard</title>
+    <meta
+      name="description"
+      content="Lightweight homelab server dashboard built as a single static Rust binary with an embedded React frontend."
+    />
+    <meta name="theme-color" content="#0a0a0a" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --deep: #000000;
+        --panel: #111111;
+        --line: rgba(255, 255, 255, 0.09);
+        --line-strong: rgba(255, 255, 255, 0.2);
+        --fg: #ffffff;
+        --fg-2: #b3b3b3;
+        --fg-3: #8c8c8c;
+        --accent: #2563eb;
+        --accent-ink: #60a5fa;
+        --ok: #4cc38a;
+        --mono: "SF Mono", SFMono-Regular, ui-monospace, "JetBrains Mono", Menlo,
+          Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        border-radius: 0;
+      }
+
+      html {
+        color-scheme: dark;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: var(--mono);
+        font-size: 13px;
+        line-height: 1.55;
+        font-weight: 400;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+        display: flex;
+        flex-direction: column;
+      }
+
+      ::selection {
+        background: rgba(37, 99, 235, 0.35);
+        color: #ffffff;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      a:focus-visible,
+      button:focus-visible {
+        outline: 1px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .wrap {
+        width: 100%;
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      /* Top bar */
+      header {
+        border-bottom: 1px solid var(--line);
+      }
+
+      .nav {
+        height: 56px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .version {
+        color: var(--fg-3);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .brand:hover .version {
+        color: var(--fg);
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        font-size: 12px;
+        color: var(--fg-2);
+      }
+
+      .nav-links a:hover {
+        color: var(--fg);
+      }
+
+      /* Main */
+      main {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 44px 0 36px;
+      }
+
+      .hero-mark {
+        width: 156px;
+        height: 67px;
+        display: block;
+        margin-bottom: 24px;
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: var(--fg);
+      }
+
+      .lead {
+        margin: 0 0 28px;
+        max-width: 60ch;
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 1.65;
+      }
+
+      /* Install box */
+      .install-block {
+        margin-bottom: 14px;
+        border: 1px solid var(--line-strong);
+        background: var(--deep);
+        display: flex;
+        align-items: stretch;
+        transition: border-color 0.12s ease-out;
+      }
+
+      .install-block:hover,
+      .install-block:focus-within {
+        border-color: var(--accent);
+      }
+
+      .install-cmd {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        padding: 14px 16px;
+        font-family: var(--mono);
+        font-size: 13px;
+        line-height: 1.4;
+        color: var(--fg);
+        overflow-x: auto;
+        white-space: nowrap;
+        scrollbar-width: none;
+      }
+
+      .install-cmd::-webkit-scrollbar {
+        display: none;
+      }
+
+      .prompt {
+        color: var(--accent-ink);
+        user-select: none;
+        margin-right: 10px;
+      }
+
+      .copy-btn {
+        flex-shrink: 0;
+        width: 84px;
+        border: 0;
+        border-left: 1px solid var(--line);
+        background: transparent;
+        color: var(--fg-2);
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition:
+          background-color 0.12s ease-out,
+          color 0.12s ease-out;
+      }
+
+      .copy-btn:hover {
+        background: var(--panel);
+        color: var(--fg);
+      }
+
+      .copy-btn[data-copied="true"] {
+        color: var(--ok);
+      }
+
+      .install-meta {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        font-size: 11px;
+        color: var(--fg-3);
+      }
+
+      .install-meta a {
+        color: var(--fg-2);
+        border-bottom: 1px solid var(--line-strong);
+        padding-bottom: 1px;
+      }
+
+      .install-meta a:hover {
+        color: var(--fg);
+        border-color: var(--fg);
+      }
+
+      /* Footer */
+      footer {
+        border-top: 1px solid var(--line);
+      }
+
+      .foot {
+        min-height: 52px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 16px;
+        font-size: 11.5px;
+        color: var(--fg-3);
+      }
+
+      .foot-links {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .foot-links a:hover {
+        color: var(--fg);
+      }
+
+      @media (max-width: 600px) {
+        .wrap {
+          padding: 0 18px;
+        }
+
+        main {
+          padding: 48px 0 48px;
+        }
+
+        .hero-mark {
+          width: 140px;
+          height: 60px;
+        }
+
+        .nav-links {
+          gap: 14px;
+        }
+
+        .install-cmd {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <a class="brand" href="/" aria-label="dsd home">
+          <span class="version">(v0.1.23)</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/install.sh">install.sh</a>
+          <a
+            href="https://github.com/piskevalee-cpu/dsd/releases"
+            rel="noopener noreferrer"
+            >Releases</a
+          >
+          <a
+            href="https://github.com/piskevalee-cpu/dsd"
+            rel="noopener noreferrer"
+            >GitHub</a
+          >
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <div class="wrap">
+        <img
+          src="/favicon.svg"
+          alt="dsd"
+          class="hero-mark"
+          width="168"
+          height="72"
+        />
+
+        <h1>Dank Server Dashboard</h1>
+        <p class="lead">
+          lightweight dashboard for container first servers. built with old, low
+          powered linux machines in mind.
+        </p>
+
+        <div class="install-block">
+          <pre
+            class="install-cmd"
+            id="install-cmd"
+          ><span class="prompt">$</span>curl -fsSL https://dsd.pskv.cc/install.sh | sh</pre>
+          <button
+            type="button"
+            class="copy-btn"
+            id="copy-btn"
+            aria-label="Copy install command"
+          >
+            Copy
+          </button>
+        </div>
+
+        <div class="install-meta">
+          <a href="/install.sh">inspect</a>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <span>built for fun with agents, still early.</span>
+        <div class="foot-links">
+          <a
+            href="https://github.com/piskevalee-cpu/dsd/blob/main/CHANGELOG.md"
+            rel="noopener noreferrer"
+            >Changelog</a
+          >
+          <a href="/install.sh">install.sh</a>
+          <a
+            href="https://github.com/piskevalee-cpu/dsd"
+            rel="noopener noreferrer"
+            >Source</a
+          >
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        var cmd = "curl -fsSL https://dsd.pskv.cc/install.sh | sh";
+        var btn = document.getElementById("copy-btn");
+        var timer = null;
+
+        function markCopied() {
+          btn.textContent = "Copied";
+          btn.setAttribute("data-copied", "true");
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(function () {
+            btn.textContent = "Copy";
+            btn.removeAttribute("data-copied");
+          }, 1600);
+        }
+
+        function fallbackCopy() {
+          var ta = document.createElement("textarea");
+          ta.value = cmd;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+            markCopied();
+          } catch (_) {}
+          document.body.removeChild(ta);
+        }
+
+        btn.addEventListener("click", function () {
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(cmd).then(markCopied, fallbackCopy);
+          } else {
+            fallbackCopy();
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

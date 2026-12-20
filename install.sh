@@ -2,7 +2,7 @@
 # ============================================================================
 # DSD - Dank Server Dashboard - one-line installer
 #
-#   curl -fsSL https://raw.githubusercontent.com/piskevalee-cpu/dsd/main/install.sh | sh
+#   curl -fsSL https://dsd.pskv.cc/install.sh | sh
 #
 # Built for low-power and old machines: DSD ships as a single static (musl)
 # binary attached to each GitHub release. This script never compiles
@@ -38,7 +38,7 @@ usage() {
     cat <<'EOF'
 DSD - Dank Server Dashboard - one-line installer
 
-  curl -fsSL https://raw.githubusercontent.com/piskevalee-cpu/dsd/main/install.sh | sh
+  curl -fsSL https://dsd.pskv.cc/install.sh | sh
 
 Built for low-power and old machines: DSD ships as a single static (musl)
 binary attached to each GitHub release. This script never compiles
@@ -1052,7 +1052,7 @@ if [ "$USE_PIXEL" = 1 ]; then
     printf '\n'
     printf "  ${_DIM}First run:${_R} ${_SUB}create the admin account in the setup wizard.${_R}\n"
     printf "  ${_DIM}Manage:${_R}    ${_SUB}systemctl {status|restart|stop} dsd${_R}\n"
-    printf "  ${_DIM}Uninstall:${_R} ${_SUB}curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh -s -- --uninstall${_R}\n" "$REPO"
+    printf "  ${_DIM}Uninstall:${_R} ${_SUB}curl -fsSL https://dsd.pskv.cc/install.sh | sh -s -- --uninstall${_R}\n"
     if [ "$DRY_RUN" = 1 ]; then
         printf '\n'
         printf "  ${_AMBER}${_SQ}${_R} ${_AMBER}DRY RUN complete${_R} ${_DIM}- nothing was changed.${_R}\n"
@@ -1077,7 +1077,7 @@ else
     log "  First run: create the admin account in the browser setup wizard."
     log ""
     log "  Manage:   systemctl {status|restart|stop} dsd   (service installs)"
-    log "  Uninstall: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --uninstall"
+    log "  Uninstall: curl -fsSL https://dsd.pskv.cc/install.sh | sh -s -- --uninstall"
     if [ "$DRY_RUN" = 1 ]; then
         log ""
         log "DRY RUN complete - nothing was changed."

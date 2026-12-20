@@ -11,7 +11,7 @@ Built for fun with AI. Still under development.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/piskevalee-cpu/dsd/main/install.sh | sh
+curl -fsSL https://dsd.pskv.cc/install.sh | sh
 ```
 
 Useful flags: `--dry-run`, `--yes`, `--version <ver>`, `--no-service`, `--uninstall`. Run `sh install.sh --help` for all options.
