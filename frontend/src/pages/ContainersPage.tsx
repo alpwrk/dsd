@@ -4,6 +4,7 @@ import {
   Boxes,
   Container,
   FileCode2,
+  FolderOpen,
   Layers,
   Pencil,
   Play,
@@ -585,6 +586,7 @@ function ContainerActionButtons({
   onLogs: (c: ContainerInfo) => void;
   onShell: (c: ContainerInfo) => void;
 }) {
+  const navigate = useNavigate();
   const running = isContainerRunning(c.state);
   const paused = isContainerPaused(c.state);
   return (
@@ -604,6 +606,11 @@ function ContainerActionButtons({
       {!running && !paused && (
         <IconButton label="Start" icon={Play} tone="success" onClick={() => onAction(c, 'start')} />
       )}
+      <IconButton
+        label="Browse container files"
+        icon={FolderOpen}
+        onClick={() => navigate(`/files?${new URLSearchParams({ runtime_id: c.runtime_id, container_id: c.id, path: '/' })}`)}
+      />
       <IconButton label="View live logs" icon={ScrollText} onClick={() => onLogs(c)} />
       {running && <IconButton label="Open shell in Terminal" icon={Terminal} onClick={() => onShell(c)} />}
       <IconButton label="Remove container" icon={Trash2} tone="danger" onClick={() => onAction(c, 'remove')} />

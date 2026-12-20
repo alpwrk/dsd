@@ -6,6 +6,8 @@
 //! - Atomic temp-file + rename writes, `name (2).ext` collision avoidance, and
 //!   cross-device copy+remove moves (`rf-linux/src/ops.rs`)
 
+pub mod container;
+
 use crate::auth::{self, ApiErr, ApiResult};
 use crate::collectors::users;
 use crate::state::AppState;
@@ -1262,8 +1264,6 @@ pub async fn raw(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".into());
-    let ext = ext_of(&name, false);
-    let mime = mime_for_ext(&ext);
     let force_download = matches!(q.download.as_deref(), Some("1") | Some("true") | Some("yes"));
 
     let file = match std::fs::File::open(&target) {
@@ -1271,6 +1271,16 @@ pub async fn raw(
         Err(e) => return io_err_to_api(e, &path_str).into_response(),
     };
     let total_len = md.len();
+    stream_file(file, total_len, &name, &headers, force_download, |file, start| {
+        file.seek(SeekFrom::Start(start)).map(|_| ())
+    })
+}
+
+fn stream_file<R: Read + Send + 'static>(
+    file: R, total_len: u64, name: &str, headers: &HeaderMap, force_download: bool,
+    seek: impl FnOnce(&mut R, u64) -> std::io::Result<()> + Send + 'static,
+) -> Response {
+    let mime = mime_for_ext(&ext_of(name, false));
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -1290,7 +1300,7 @@ pub async fn raw(
     tokio::task::spawn_blocking(move || {
         let mut f = file;
         if start > 0 {
-            if let Err(e) = f.seek(SeekFrom::Start(start)) {
+            if let Err(e) = seek(&mut f, start) {
                 let _ = tx.blocking_send(Err(e));
                 return;
             }
@@ -1320,7 +1330,7 @@ pub async fn raw(
         rx.recv().await.map(|item| (item, rx))
     });
 
-    let safe_name = sanitize_header_filename(&name);
+    let safe_name = sanitize_header_filename(name);
     let mut builder = Response::builder()
         .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header(header::CONTENT_TYPE, mime)

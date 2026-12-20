@@ -27,6 +27,14 @@ systemctl status dsd        # once the snippet is in your configuration
 
 Re-running the installer on NixOS updates the binary and restarts the service; if you changed `--port`/`--host`/`--prefix`/`--state-dir`, it also updates the snippet and tells you a rebuild is needed. In-dashboard self-update works as usual (declare the service once, updates restart it). Until the snippet is declared, start DSD manually with the command the installer prints, or pass `--no-service`, or provide the installer's dependencies with `nix-shell -p curl gnutar gzip coreutils`.
 
+## Container files
+
+Select **Containers** in **Files**, or use the folder button on a container. Operators and admins can browse, preview, download, upload, create directories and copy within a Docker or Podman container, even when it is stopped. DSD never starts the container for file access. Changes in a bind mount or volume can affect shared data.
+
+Rename, move and delete require a running container and local access to its process root. DSD verifies the container ID in the process cgroup and uses Linux `openat2` for direct access. Otherwise it uses the runtime archive API. Listing a large directory through that API can take time because the runtime streams its entire subtree. Uploads and copies need temporary disk space on the DSD host.
+
+Moves stay on one filesystem. Archive copies support regular files and directories without links or special files. The browser excludes `/proc`, `/sys` and `/dev`.
+
 ## Build from source
 
 Requires Rust (stable) and Node.js.

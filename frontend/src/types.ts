@@ -581,6 +581,10 @@ export interface FileEntry {
 }
 
 export interface FileListResponse {
+  mounts?: { path: string; kind: string; writable: boolean }[];
+  running?: boolean;
+  can_modify?: boolean;
+  writable?: boolean;
   account: string;
   current_path: string;
   parent_path: string | null;
