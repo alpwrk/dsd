@@ -5,6 +5,7 @@ import { api, getErrorMessage } from '../lib/api';
 import { classNames, formatDateTime, formatRelative } from '../lib/format';
 import type { AuthMode, SelfUpdateStatus, SettingsResponse } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { useStatus } from '../contexts/StatusContext';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useTerminals } from '../contexts/TerminalContext';
 import {
@@ -26,11 +27,24 @@ import { SudoPasswordModal } from '../components/SudoPasswordModal';
 
 export function SettingsPage() {
   const { user } = useAuth();
+  const { showTailscale, setShowTailscale } = useStatus();
   const isAdmin = user?.role === 'admin';
   const canOperate = isAdmin || user?.role === 'operator';
   return (
     <div className="space-y-5">
       <PageHeader title="Settings" />
+      <Card className="space-y-4 p-5">
+        <SectionTitle title="Appearance" />
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-white">Show Tailscale</p>
+            <p className="mt-1 text-xs text-[#b3b3b3]">
+              Show Tailscale in the sidebar and on the dashboard in this browser.
+            </p>
+          </div>
+          <Toggle label="Show Tailscale" checked={showTailscale} onChange={setShowTailscale} />
+        </div>
+      </Card>
       <SettingsTab isAdmin={isAdmin} canOperate={canOperate} />
     </div>
   );

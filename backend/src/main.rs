@@ -385,6 +385,86 @@ mod tests {
         headers.get("set-cookie").unwrap().to_str().unwrap().split(';').next().unwrap().to_string()
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stack_delete_persistence_and_failures() {
+        use std::fs;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let base = std::env::temp_dir().join(format!("dsd-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&base).unwrap();
+        let config = crate::config::Config { stacks_dir: base.clone(), ..Default::default() };
+        let restart = || {
+            let db = Arc::new(crate::db::Db::open_in_memory().unwrap());
+            AppState::new(db, config.clone())
+        };
+        let state = restart();
+        let app = build_router(state.clone());
+        let engine = base.join("engine");
+        let script = |body: &str| {
+            fs::write(&engine, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&engine, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        let save = || crate::compose::save_stack(
+            &state, "demo", engine.to_str().unwrap(), "root", "services: {web: {image: nginx}}",
+        ).unwrap();
+        let dir = save();
+        let yaml = dir.join("compose.yaml");
+        let data = dir.join("data");
+        fs::write(&data, "keep").unwrap();
+        let delete = |uri| call(&app, "DELETE", uri, None, None);
+        let uri = "/api/stacks/demo?remove_files=compose";
+        let down = r#"test "$#" = 4 && test "$1" = compose && test "$2" = -f && test -f "$3" && test "$4" = down"#;
+        script(down);
+        for keep in ["/api/stacks/demo", "/api/stacks/demo?remove_files=false"] {
+            assert_eq!(delete(keep).await.0, HttpStatus::OK);
+            assert!(yaml.exists());
+        }
+        symlink(&dir, base.join("alias")).unwrap();
+        assert_eq!(delete("/api/stacks/alias?remove_files=true").await.0, HttpStatus::BAD_REQUEST);
+        fs::remove_file(base.join("alias")).unwrap();
+
+        script(r#"if test "$1" = compose; then echo 'env file: No such file or directory' >&2; exit 1; fi"#);
+        let (status, _, body) = delete(uri).await;
+        assert_eq!(status, HttpStatus::INTERNAL_SERVER_ERROR);
+        assert!(body["error"].as_str().unwrap().contains("env file"));
+        assert!(yaml.exists());
+
+        script(r#"case "$1" in
+            compose) echo 'looking up compose provider failed' >&2; exit 1 ;;
+            ps) echo abcd ;;
+            rm) echo 'removal failed' >&2; exit 1 ;;
+        esac"#);
+        let (status, _, body) = delete(uri).await;
+        assert_eq!(status, HttpStatus::INTERNAL_SERVER_ERROR);
+        assert!(body["error"].as_str().unwrap().contains("removal failed"));
+        assert!(yaml.exists());
+
+        script(down);
+        let alternate = dir.join("docker-compose.yml");
+        fs::create_dir(&alternate).unwrap();
+        assert_eq!(delete(uri).await.0, HttpStatus::INTERNAL_SERVER_ERROR);
+        assert!(yaml.exists());
+        fs::remove_dir(&alternate).unwrap();
+        fs::copy(&yaml, &alternate).unwrap();
+        assert_eq!(delete(uri).await.0, HttpStatus::OK);
+        assert!(!yaml.exists() && !alternate.exists() && !dir.join(".dsd-meta.json").exists());
+        assert_eq!(fs::read_to_string(&data).unwrap(), "keep");
+        let (_, _, body) = call(&build_router(restart()), "GET", "/api/stacks", None, None).await;
+        assert_eq!(body["stacks"], serde_json::json!([]));
+        assert_eq!(delete(uri).await.0, HttpStatus::NOT_FOUND);
+
+        save();
+        script(r#"case "$1" in
+            compose) echo 'looking up compose provider failed' >&2; exit 1 ;;
+            ps) test "$4" = label=com.docker.compose.project=demo ;;
+            *) exit 1 ;;
+        esac"#);
+        assert_eq!(delete("/api/stacks/demo?remove_files=true").await.0, HttpStatus::OK);
+        assert!(!dir.exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[tokio::test]
     async fn self_update_status_route_and_skip_flow() {
         let (app, _state) = fresh_app();

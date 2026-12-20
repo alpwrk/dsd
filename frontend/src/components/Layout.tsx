@@ -87,7 +87,7 @@ export function Layout() {
   const location = useLocation();
   const { user, authMode, logout } = useAuth();
   const { snapshot } = useTelemetry();
-  const { tailscale, tailscaleLoading, activeAlerts } = useStatus();
+  const { showTailscale, tailscale, tailscaleLoading, activeAlerts } = useStatus();
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -169,6 +169,7 @@ export function Layout() {
               )}
               <div className="space-y-1">
                 {group.items.map((item) => {
+                  if (!showTailscale && item.to === '/tailscale') return null;
                   const Icon = item.icon;
                   return (
                     <NavLink

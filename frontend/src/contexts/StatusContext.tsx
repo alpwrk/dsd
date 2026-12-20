@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useMatch } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useInterval } from '../lib/ws';
 import { isAlertActive } from '../lib/alerts';
@@ -15,6 +16,8 @@ import type { AlertsResponse, TailscaleStatus } from '../types';
 import { useTelemetry } from './TelemetryContext';
 
 interface StatusContextValue {
+  showTailscale: boolean;
+  setShowTailscale: (visible: boolean) => void;
   tailscale: TailscaleStatus | null;
   tailscaleLoading: boolean;
   tailscaleError: string | null;
@@ -25,8 +28,26 @@ interface StatusContextValue {
 }
 
 const StatusContext = createContext<StatusContextValue | null>(null);
+const SHOW_TAILSCALE_KEY = 'dsd.showTailscale';
 
 export function StatusProvider({ children }: { children: ReactNode }) {
+  const [showTailscale, setShowTailscale] = useState(() => {
+    try {
+      return window.localStorage.getItem(SHOW_TAILSCALE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SHOW_TAILSCALE_KEY, showTailscale ? '1' : '0');
+    } catch {
+      // Keep the preference in memory when browser storage is unavailable.
+    }
+  }, [showTailscale]);
+
+  const tailscalePage = useMatch('/tailscale');
+  const loadTailscale = showTailscale || Boolean(tailscalePage);
   const [tailscale, setTailscale] = useState<TailscaleStatus | null>(null);
   const [tailscaleLoading, setTailscaleLoading] = useState(true);
   const [tailscaleError, setTailscaleError] = useState<string | null>(null);
@@ -59,13 +80,17 @@ export function StatusProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshTailscale();
-    void refreshAlerts();
-  }, [refreshTailscale, refreshAlerts]);
+    if (loadTailscale) void refreshTailscale();
+  }, [loadTailscale, refreshTailscale]);
 
+  useEffect(() => {
+    void refreshAlerts();
+  }, [refreshAlerts]);
+
+  // The Tailscale page already polls at its own connection-dependent interval.
   useInterval(() => {
     void refreshTailscale(true);
-  }, 15000);
+  }, showTailscale && !tailscalePage ? 15000 : null);
 
   useInterval(() => {
     void refreshAlerts();
@@ -86,6 +111,8 @@ export function StatusProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<StatusContextValue>(
     () => ({
+      showTailscale,
+      setShowTailscale,
       tailscale,
       tailscaleLoading,
       tailscaleError,
@@ -94,7 +121,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
       activeAlerts,
       refreshAlerts,
     }),
-    [tailscale, tailscaleLoading, tailscaleError, refreshTailscale, alerts, activeAlerts, refreshAlerts],
+    [showTailscale, tailscale, tailscaleLoading, tailscaleError, refreshTailscale, alerts, activeAlerts, refreshAlerts],
   );
 
   return <StatusContext.Provider value={value}>{children}</StatusContext.Provider>;

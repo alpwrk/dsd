@@ -83,7 +83,7 @@ const RANGES: HistoryRange[] = ['1h', '24h', '7d'];
 
 export function OverviewPage() {
   const { snapshot, refresh: refreshTelemetry } = useTelemetry();
-  const { tailscale, activeAlerts, alerts } = useStatus();
+  const { showTailscale, tailscale, activeAlerts, alerts } = useStatus();
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -297,7 +297,7 @@ export function OverviewPage() {
   }, [bookmarks, activeCategory]);
 
   const notInstalled = tailscale ? !tailscale.installed || tailscale.backend_state === 'NotInstalled' : false;
-  const showTailscaleBanner = Boolean(tailscale && (notInstalled || tailscale.backend_state !== 'Running'));
+  const showTailscaleBanner = showTailscale && Boolean(tailscale && (notInstalled || tailscale.backend_state !== 'Running'));
 
   const openAddBookmark = () => {
     setEditingBookmark(null);
@@ -622,7 +622,10 @@ export function OverviewPage() {
       </Card>
 
       {/* Quick stats strip */}
-      <section aria-label="Quick stats" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section
+        aria-label="Quick stats"
+        className={showTailscale ? 'grid gap-4 sm:grid-cols-2 xl:grid-cols-4' : 'grid gap-4 sm:grid-cols-3'}
+      >
         <QuickStat
           to="/containers"
           label="Running containers"
@@ -653,18 +656,20 @@ export function OverviewPage() {
               : 'All systems clear'
           }
         />
-        <QuickStat
-          to="/tailscale"
-          label="Tailnet peers"
-          value={tailscale?.backend_state === 'Running' ? `${onlinePeers}/${totalPeers}` : '—'}
-          hint={
-            tailscale?.backend_state === 'Running'
-              ? `${onlinePeers} online of ${totalPeers}`
-              : notInstalled
-                ? 'Not installed'
-                : 'Not connected'
-          }
-        />
+        {showTailscale && (
+          <QuickStat
+            to="/tailscale"
+            label="Tailnet peers"
+            value={tailscale?.backend_state === 'Running' ? `${onlinePeers}/${totalPeers}` : '—'}
+            hint={
+              tailscale?.backend_state === 'Running'
+                ? `${onlinePeers} online of ${totalPeers}`
+                : notInstalled
+                  ? 'Not installed'
+                  : 'Not connected'
+            }
+          />
+        )}
       </section>
 
       {/* History charts */}

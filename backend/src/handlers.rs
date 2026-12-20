@@ -294,20 +294,14 @@ pub async fn update_stack(
 }
 
 #[derive(Deserialize)]
-pub struct StackDeleteQuery { pub remove_files: Option<bool> }
+pub struct StackDeleteQuery { #[serde(default)] pub remove_files: compose::RemoveFiles }
 
 pub async fn delete_stack(
     State(state): State<AppState>, headers: HeaderMap,
     Path(name): Path<String>, Query(q): Query<StackDeleteQuery>,
 ) -> ApiResult<Response> {
     let user = state.require(&headers, "operator")?;
-    let dir = compose::stack_dir(&state, &name);
-    if !dir.exists() { return Err(ApiErr::not_found("stack not found")); }
-    let meta = compose::read_meta(&dir);
-    let _ = compose::compose_cmd(&state, &dir, &meta.engine, &meta.owner, &["down"]).await;
-    if q.remove_files.unwrap_or(false) {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    compose::delete_stack(&state, &name, q.remove_files).await?;
     if let Some(u) = &user { state.db.audit(&u.username, "stack-delete", &name); }
     Ok(ok_json(json!({ "ok": true })))
 }
