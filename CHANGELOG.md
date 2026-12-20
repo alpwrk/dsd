@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.26] - 2026-12-20
+### Added
+- **Tailscale visibility setting** (`SettingsPage.tsx`, `StatusContext.tsx`, `Layout.tsx`, `OverviewPage.tsx`): new **Settings → Appearance → Show Tailscale** toggle (default on, per-browser `localStorage`). When off, the sidebar entry, dashboard setup banner and Tailnet peers stat are hidden (remaining cards reflow) and background `/api/tailscale/status` polling pauses; direct visits to `/tailscale` still load and poll via the page itself. Auth and server configuration unchanged.
+### Fixed
+- **Compose stacks reappearing after deletion** (`compose.rs`, `handlers.rs`, `ContainersPage.tsx`): deleting a stack now runs `compose down` and then removes the four recognized Compose filenames and `.dsd-meta.json` while preserving volumes and unrelated files, so the stack stays gone after refresh/restart. Teardown/cleanup failures are reported (the UI only shows success once the refreshed list confirms removal, and no longer optimistically hides the stack first). `remove_files` now accepts `compose` in addition to the existing boolean values; `true` deletes the whole directory and, as an escape hatch for stale stacks, still does so when `down` fails (returned as a `warning`, containers may be orphaned). Symlinked stack dirs/Compose files and name `.` are rejected, the direct Podman fallback `down` removes containers by project label (raw and Compose-normalized) instead of by service name, and failed deletes are now audited with their mode.
+- **CI** (`.github/workflows/ci.yml`): runs `cargo test` in addition to the frontend/backend build and mobile e2e checks.
+
 ## [0.1.25] - 2026-12-20
 ### Added
 - **NixOS support (beta)** (`install.sh`): on NixOS (ID=nixos) the installer no longer tries to write `/etc/systemd/system/dsd.service` (read-only there). Instead it installs the binary/data as usual and writes a declarative `systemd.services.dsd` snippet to `/var/lib/dsd/dsd-nixos.nix` for the user's NixOS configuration (`sudo nixos-rebuild switch` activates it). Re-running the installer restarts an already-declared service, and detects snippet changes (port/host/prefix/state) to prompt for a rebuild; in-dashboard self-update (restart-only) already worked. Uninstall on NixOS prints the configuration-removal steps instead of touching `/etc`, and missing-dependency errors point at `nix-shell -p curl gnutar gzip coreutils`.
