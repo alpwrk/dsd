@@ -56,9 +56,9 @@ function BootError({ message, onRetry }: { message: string; onRetry: () => Promi
 function AppRoutes() {
   return (
     <TelemetryProvider>
-      <StatusProvider>
-        <TerminalProvider>
-          <BrowserRouter>
+      <BrowserRouter>
+        <StatusProvider>
+          <TerminalProvider>
             <Routes>
               <Route element={<Layout />}>
                 <Route index element={<OverviewPage />} />
@@ -74,9 +74,9 @@ function AppRoutes() {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
-          </BrowserRouter>
-        </TerminalProvider>
-      </StatusProvider>
+          </TerminalProvider>
+        </StatusProvider>
+      </BrowserRouter>
     </TelemetryProvider>
   );
 }

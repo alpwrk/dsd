@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useMatch } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useInterval } from '../lib/ws';
 import { isAlertActive } from '../lib/alerts';
@@ -45,6 +46,8 @@ export function StatusProvider({ children }: { children: ReactNode }) {
     }
   }, [showTailscale]);
 
+  const tailscalePage = useMatch('/tailscale');
+  const loadTailscale = showTailscale || Boolean(tailscalePage);
   const [tailscale, setTailscale] = useState<TailscaleStatus | null>(null);
   const [tailscaleLoading, setTailscaleLoading] = useState(true);
   const [tailscaleError, setTailscaleError] = useState<string | null>(null);
@@ -77,13 +80,17 @@ export function StatusProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshTailscale();
-    void refreshAlerts();
-  }, [refreshTailscale, refreshAlerts]);
+    if (loadTailscale) void refreshTailscale();
+  }, [loadTailscale, refreshTailscale]);
 
+  useEffect(() => {
+    void refreshAlerts();
+  }, [refreshAlerts]);
+
+  // The Tailscale page already polls at its own connection-dependent interval.
   useInterval(() => {
     void refreshTailscale(true);
-  }, 15000);
+  }, showTailscale && !tailscalePage ? 15000 : null);
 
   useInterval(() => {
     void refreshAlerts();
