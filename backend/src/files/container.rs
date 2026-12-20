@@ -376,7 +376,7 @@ async fn preview(
                 .map_err(io_error)?;
             data.truncated = buf.len() > PREVIEW_MAX_BYTES;
             buf.truncate(PREVIEW_MAX_BYTES);
-            if let Some((text, encoding)) = sniff_and_decode_text(&buf) {
+            if let Some((text, encoding)) = sniff_and_decode_text_owned(buf) {
                 data.kind = "text".into();
                 data.content = Some(text);
                 data.encoding = Some(encoding.into());
