@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-20
+### Added
+- **NixOS support (beta)** (`install.sh`): on NixOS (ID=nixos) the installer no longer tries to write `/etc/systemd/system/dsd.service` (read-only there). Instead it installs the binary/data as usual and writes a declarative `systemd.services.dsd` snippet to `/var/lib/dsd/dsd-nixos.nix` for the user's NixOS configuration (`sudo nixos-rebuild switch` activates it). Re-running the installer restarts an already-declared service, and detects snippet changes (port/host/prefix/state) to prompt for a rebuild; in-dashboard self-update (restart-only) already worked. Uninstall on NixOS prints the configuration-removal steps instead of touching `/etc`, and missing-dependency errors point at `nix-shell -p curl gnutar gzip coreutils`.
+- **Tests** (`tests/install_test.sh` T21-T26): mocked NixOS install/dry-run/re-run/uninstall cases; all 52 pre-existing installer tests still pass unchanged.
+
 ## [0.1.24] - 2026-12-20
 ### Fixed
 - **Mobile layout** (`Layout.tsx`, `App.tsx`, `LoginPage.tsx`, `ui.tsx`): app shells now use `h-dvh` instead of `100vh` so content is no longer hidden/jumping under the iOS Safari URL bar; modals use `92dvh` and respect `env(safe-area-inset-bottom)`; header respects `safe-area-inset-top` (with `viewport-fit=cover`).
