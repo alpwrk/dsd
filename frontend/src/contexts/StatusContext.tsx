@@ -15,6 +15,8 @@ import type { AlertsResponse, TailscaleStatus } from '../types';
 import { useTelemetry } from './TelemetryContext';
 
 interface StatusContextValue {
+  showTailscale: boolean;
+  setShowTailscale: (visible: boolean) => void;
   tailscale: TailscaleStatus | null;
   tailscaleLoading: boolean;
   tailscaleError: string | null;
@@ -25,8 +27,24 @@ interface StatusContextValue {
 }
 
 const StatusContext = createContext<StatusContextValue | null>(null);
+const SHOW_TAILSCALE_KEY = 'dsd.showTailscale';
 
 export function StatusProvider({ children }: { children: ReactNode }) {
+  const [showTailscale, setShowTailscale] = useState(() => {
+    try {
+      return window.localStorage.getItem(SHOW_TAILSCALE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SHOW_TAILSCALE_KEY, showTailscale ? '1' : '0');
+    } catch {
+      // Keep the preference in memory when browser storage is unavailable.
+    }
+  }, [showTailscale]);
+
   const [tailscale, setTailscale] = useState<TailscaleStatus | null>(null);
   const [tailscaleLoading, setTailscaleLoading] = useState(true);
   const [tailscaleError, setTailscaleError] = useState<string | null>(null);
@@ -86,6 +104,8 @@ export function StatusProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<StatusContextValue>(
     () => ({
+      showTailscale,
+      setShowTailscale,
       tailscale,
       tailscaleLoading,
       tailscaleError,
@@ -94,7 +114,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
       activeAlerts,
       refreshAlerts,
     }),
-    [tailscale, tailscaleLoading, tailscaleError, refreshTailscale, alerts, activeAlerts, refreshAlerts],
+    [showTailscale, tailscale, tailscaleLoading, tailscaleError, refreshTailscale, alerts, activeAlerts, refreshAlerts],
   );
 
   return <StatusContext.Provider value={value}>{children}</StatusContext.Provider>;
