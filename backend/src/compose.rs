@@ -12,8 +12,10 @@ pub struct StackMeta {
 }
 
 fn meta_path(dir: &Path) -> PathBuf { dir.join(".dsd-meta.json") }
+const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+
 fn compose_file(dir: &Path) -> Option<PathBuf> {
-    for name in ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"] {
+    for name in COMPOSE_FILES {
         let p = dir.join(name);
         if p.exists() { return Some(p); }
     }
@@ -21,13 +23,67 @@ fn compose_file(dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn validate_stack_name(name: &str) -> ApiResult<()> {
-    if name.is_empty() || name.len() > 64 || name.contains("..") || name.contains('/') || name.contains('\\') {
+    if name.is_empty() || name == "." || name.len() > 64 || name.contains("..") || name.contains('/') || name.contains('\\') {
         return Err(ApiErr::bad("invalid stack name"));
     }
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
         return Err(ApiErr::bad("stack name may only contain letters, digits, '-' '_' '.'"));
     }
     Ok(())
+}
+
+#[derive(Deserialize, Default)]
+pub enum RemoveFiles {
+    #[default]
+    #[serde(rename = "false")]
+    Keep,
+    #[serde(rename = "compose")]
+    Compose,
+    #[serde(rename = "true")]
+    All,
+}
+
+fn check_stack_dir(dir: &Path) -> ApiResult<()> {
+    match dir.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(ApiErr::bad("expected a stack directory, not a file or symlink")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(ApiErr::not_found("stack not found")),
+        Err(e) => Err(ApiErr::internal(e.to_string())),
+    }
+}
+
+pub async fn delete_stack(state: &AppState, name: &str, files: RemoveFiles) -> ApiResult<()> {
+    validate_stack_name(name)?;
+    let dir = stack_dir(state, name);
+    check_stack_dir(&dir)?;
+    let file = compose_file(&dir).ok_or_else(|| ApiErr::not_found("stack configuration not found"))?;
+    if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(ApiErr::bad("expected a regular Compose file"));
+    }
+    let meta = read_meta(&dir);
+    let (output, ok) = compose_cmd_status(state, &dir, &meta.engine, &meta.owner, &["down"]).await;
+    if !ok {
+        return Err(ApiErr::internal(format!("Compose down failed: {}", output.trim())));
+    }
+
+    check_stack_dir(&dir)?;
+    match files {
+        RemoveFiles::Keep => Ok(()),
+        RemoveFiles::All => std::fs::remove_dir_all(&dir)
+            .map_err(|e| ApiErr::internal(format!("Could not remove stack directory: {e}"))),
+        RemoveFiles::Compose => {
+            // Keep the active file until last so a failed cleanup can be retried.
+            let alternatives = COMPOSE_FILES.iter().map(|name| dir.join(name)).filter(|p| p != &file);
+            for path in alternatives.chain([meta_path(&dir), file.clone()]) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(ApiErr::internal(format!("Could not remove {}: {e}", path.display()))),
+                }
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Fully qualify short image names (e.g. `caddy` -> `docker.io/library/caddy`)
@@ -190,7 +246,8 @@ pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owne
         || combined.contains("unknown command")
         || combined.contains("unknown shorthand flag")
         || combined.contains("compose: command not found")
-        || combined.contains("No such file or directory");
+        // A missing env file or socket during down is not a missing Compose provider.
+        || (args.first() != Some(&"down") && combined.contains("No such file or directory"));
     if missing_compose && util::which(&bin).is_some() {
         let stack_name = dir
             .file_name()
@@ -318,14 +375,17 @@ async fn direct_compose_fallback(
             Some((log.join("\n"), true))
         }
         "down" => {
-            for (svc_key, svc_val) in services {
-                let svc_name = svc_val
-                    .get("container_name")
-                    .and_then(|v| v.as_str())
-                    .or_else(|| svc_key.as_str())
-                    .unwrap_or(stack_name);
-                let _ = run_for_owner(bin, owner, &["rm".into(), "-f".into(), svc_name.into()]).await;
-                log.push(format!("removed {svc_name}"));
+            // Direct deployments carry the project label. A service name alone
+            // could refer to an unrelated container when the stack is already down.
+            let (ids, err, ok) = run_for_owner(bin, owner, &[
+                "ps".into(), "-aq".into(), "--filter".into(),
+                format!("label=com.docker.compose.project={stack_name}"),
+            ]).await;
+            if !ok { return Some((format!("{ids}{err}"), false)); }
+            for id in ids.split_whitespace() {
+                let (out, err, ok) = run_for_owner(bin, owner, &["rm".into(), "-f".into(), id.into()]).await;
+                if !ok { return Some((format!("{out}{err}"), false)); }
+                log.push(format!("removed {id}"));
             }
             Some((log.join("\n"), true))
         }
@@ -401,5 +461,6 @@ mod tests {
         assert!(validate_stack_name("../etc").is_err());
         assert!(validate_stack_name("a/b").is_err());
         assert!(validate_stack_name("").is_err());
+        assert!(validate_stack_name(".").is_err());
     }
 }
