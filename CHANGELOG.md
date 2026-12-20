@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.31] - 2026-12-20
+### Fixed
+- **Mobile File Manager** (`FilesPage.tsx`): fixed table overflow at `360px` (`max-sm:table-fixed`, single-line `76px` Size column, `116px` Actions column so Download/Rename/Delete stay on-screen), compacted phone toolbar from 5 wrapped rows to 3 ordered rows, auto-scrolled breadcrumbs to the tail segment, enlarged tap targets (`>= 32px`), and added safe-area top inset to the mobile preview drawer.
+- **Mobile Terminal** (`TerminalPage.tsx`): converted the virtual key bar into a 9×2 grid on phones so all 17 keys (`Esc`, `Tab`, sticky `Ctrl`/`Alt`, `^C`/`^D`/`^L`, arrows, `Home`/`End`, symbols) are visible without swiping, moved `New` out of the scrollable tab strip, made `New`/`Clear` icon-only on narrow phones, and enlarged font `±` / tab-close targets to `32px`.
+- **Mobile polish** (`Layout.tsx`, `SettingsPage.tsx`, `UpdatesPage.tsx`): slimmer mobile header on `/files` and `/terminal`, `32px` upload-tray dismiss button, and `>= 32px` inline action links on touch devices.
+- **Website** (`site/index.html`): bumped displayed version to `v0.1.31`.
+
 ## [0.1.30] - 2026-12-20
 ### Added
 - **Persistent multi-account File Manager** (`backend/src/files.rs`, `frontend/src/pages/FilesPage.tsx`, `frontend/src/contexts/FileManagerContext.tsx`):

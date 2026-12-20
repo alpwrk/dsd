@@ -225,7 +225,7 @@ export function TerminalPage() {
                 <button
                   type="button"
                   onClick={() => void closeTab(target.key)}
-                  className="p-1 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.08] hover:text-white"
+                  className="-mr-0.5 inline-flex size-8 shrink-0 items-center justify-center text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.08] hover:text-white"
                   aria-label={`Close ${target.label}`}
                   title="Close session"
                 >
@@ -235,16 +235,18 @@ export function TerminalPage() {
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => setPickerOpen(true)}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 border border-dashed border-white/[0.18] px-2.5 text-xs font-semibold text-[#b3b3b3] transition-[background-color,border-color,color] duration-120 ease-out hover:border-[#2563eb] hover:bg-[#2563eb]/12 hover:text-white"
-            title="Open container or account terminal"
-          >
-            <Plus className="size-3.5" />
-            New
-          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setPickerOpen(true)}
+          aria-label="New terminal"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 border border-dashed border-white/[0.18] px-2 text-xs font-semibold text-[#b3b3b3] transition-[background-color,border-color,color] duration-120 ease-out hover:border-[#2563eb] hover:bg-[#2563eb]/12 hover:text-white sm:px-2.5"
+          title="Open container or account terminal"
+        >
+          <Plus className="size-3.5 shrink-0" />
+          <span className="max-[400px]:hidden">New</span>
+        </button>
 
         <div className="flex shrink-0 items-center gap-2">
           <div
@@ -258,7 +260,7 @@ export function TerminalPage() {
               disabled={fontSize <= MIN_TERMINAL_FONT_SIZE}
               aria-label="Decrease terminal font size"
               title="Smaller font"
-              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+              className="inline-flex size-8 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35 sm:size-7"
             >
               <Minus className="size-3.5" />
             </button>
@@ -277,7 +279,7 @@ export function TerminalPage() {
               disabled={fontSize >= MAX_TERMINAL_FONT_SIZE}
               aria-label="Increase terminal font size"
               title="Bigger font"
-              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+              className="inline-flex size-8 items-center justify-center text-[#b3b3b3] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-35 sm:size-7"
             >
               <Plus className="size-3.5" />
             </button>
@@ -297,10 +299,12 @@ export function TerminalPage() {
             variant={activeStatus === 'closed' ? 'primary' : 'secondary'}
             icon={RotateCcw}
             loading={clearing}
+            aria-label="Clear terminal"
+            className="max-sm:px-2.5"
             onClick={() => void handleClear()}
             title="Terminate and restart a fresh terminal session"
           >
-            Clear
+            <span className="max-sm:hidden">Clear</span>
           </Button>
         </div>
       </div>
@@ -326,7 +330,7 @@ export function TerminalPage() {
       <div
         role="toolbar"
         aria-label="Terminal virtual keys"
-        className="flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-t border-white/[0.12] bg-[#0a0a0a] px-2 py-1.5 [padding-bottom:calc(0.375rem+env(safe-area-inset-bottom))] lg:hidden"
+        className="grid grid-cols-9 shrink-0 items-center gap-1 overflow-hidden border-t border-white/[0.12] bg-[#0a0a0a] px-2 py-1.5 [padding-bottom:calc(0.375rem+env(safe-area-inset-bottom))] sm:flex sm:flex-wrap sm:overflow-x-auto sm:overflow-y-hidden lg:hidden"
       >
         <VirtualKey label="Esc" onPress={() => sendVirtualKey('\x1b', true)} />
         <VirtualKey label="Tab" onPress={() => sendVirtualKey('\t', true)} />
@@ -342,16 +346,16 @@ export function TerminalPage() {
           ariaPressed={altArmed}
           onPress={() => setAltArmed((v) => !v)}
         />
-        <span className="mx-0.5 h-5 w-px shrink-0 bg-white/[0.1]" aria-hidden />
+        <span className="mx-0.5 hidden h-5 w-px shrink-0 bg-white/[0.1] sm:block" aria-hidden />
         <VirtualKey label="^C" onPress={() => sendVirtualKey('\x03', true)} />
         <VirtualKey label="^D" onPress={() => sendVirtualKey('\x04', true)} />
         <VirtualKey label="^L" onPress={() => sendVirtualKey('\x0c', true)} />
-        <span className="mx-0.5 h-5 w-px shrink-0 bg-white/[0.1]" aria-hidden />
+        <span className="mx-0.5 hidden h-5 w-px shrink-0 bg-white/[0.1] sm:block" aria-hidden />
         <VirtualKey label="←" ariaLabel="Left arrow" onPress={() => sendVirtualKey('\x1b[D', true)} />
         <VirtualKey label="↓" ariaLabel="Down arrow" onPress={() => sendVirtualKey('\x1b[B', true)} />
         <VirtualKey label="↑" ariaLabel="Up arrow" onPress={() => sendVirtualKey('\x1b[A', true)} />
         <VirtualKey label="→" ariaLabel="Right arrow" onPress={() => sendVirtualKey('\x1b[C', true)} />
-        <span className="mx-0.5 h-5 w-px shrink-0 bg-white/[0.1]" aria-hidden />
+        <span className="mx-0.5 hidden h-5 w-px shrink-0 bg-white/[0.1] sm:block" aria-hidden />
         <VirtualKey label="Home" onPress={() => sendVirtualKey('\x1b[H', true)} />
         <VirtualKey label="End" onPress={() => sendVirtualKey('\x1b[F', true)} />
         <VirtualKey label="|" onPress={() => sendVirtualKey('|')} />
@@ -400,7 +404,7 @@ function VirtualKey({
       }}
       onClick={onPress}
       className={classNames(
-        'mono inline-flex h-10 min-w-[40px] shrink-0 select-none items-center justify-center border px-2.5 text-xs font-medium transition-[background-color,border-color,color] duration-120 active:bg-[#2563eb]/25',
+        'mono inline-flex h-10 min-w-0 shrink-0 select-none items-center justify-center border px-0.5 text-xs font-medium transition-[background-color,border-color,color] duration-120 active:bg-[#2563eb]/25 sm:min-w-[40px] sm:px-2.5',
         active
           ? 'border-[#2563eb] bg-[#2563eb]/20 text-[#93c5fd]'
           : 'border-white/[0.12] bg-[#141414] text-[#e5e5e5] hover:border-white/[0.24]',

@@ -309,8 +309,8 @@ export function Layout() {
       <div className="flex h-full min-w-0 flex-1 flex-col bg-[#0a0a0a]">
         <header
           className={classNames(
-            'z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-white/[0.09] bg-[#0a0a0a] px-4 [padding-top:env(safe-area-inset-top)] sm:px-6',
-            isFullHeight && 'lg:hidden',
+            'z-20 flex shrink-0 items-center gap-3 border-b border-white/[0.09] bg-[#0a0a0a] px-4 [padding-top:env(safe-area-inset-top)] sm:px-6',
+            isFullHeight ? 'min-h-12 lg:hidden' : 'min-h-14',
           )}
         >
           <button
@@ -401,7 +401,7 @@ function GlobalUploadTray() {
                   type="button"
                   aria-label={u.status === 'uploading' ? `Cancel ${u.name}` : `Dismiss ${u.name}`}
                   onClick={() => (u.status === 'uploading' ? cancelUpload(u.id) : dismissUpload(u.id))}
-                  className="text-[#8c8c8c] hover:text-white"
+                  className="inline-flex size-8 shrink-0 items-center justify-center text-[#8c8c8c] hover:text-white"
                 >
                   <X className="size-3" />
                 </button>

@@ -289,7 +289,7 @@ export function UpdatesPage() {
             <p className="mt-0.5 truncate text-[11px] text-[#8c8c8c]">
               {intervalHours > 0 ? `Auto every ${intervalHours}h` : 'Manual only'}
               {' · '}
-              <Link to="/settings" className="text-[#60a5fa] hover:underline">
+              <Link to="/settings" className="text-[#60a5fa] hover:underline max-sm:inline-flex max-sm:min-h-8 max-sm:items-center max-sm:py-1">
                 Configure
               </Link>
             </p>

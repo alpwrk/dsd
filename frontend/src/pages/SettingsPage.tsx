@@ -452,7 +452,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
         <SectionTitle
           title="Persistent web terminals"
           actions={
-            <Link to="/terminal" className="text-xs text-[#60a5fa] hover:underline">
+            <Link to="/terminal" className="inline-flex min-h-8 items-center py-1 text-xs text-[#60a5fa] hover:underline sm:min-h-0 sm:py-0">
               {targets.length} open tab{targets.length === 1 ? '' : 's'} →
             </Link>
           }
@@ -509,7 +509,7 @@ function SettingsTab({ isAdmin, canOperate }: { isAdmin: boolean; canOperate: bo
         <SectionTitle
           title="File manager"
           actions={
-            <Link to="/files" className="text-xs text-[#60a5fa] hover:underline">
+            <Link to="/files" className="inline-flex min-h-8 items-center py-1 text-xs text-[#60a5fa] hover:underline sm:min-h-0 sm:py-0">
               Open files →
             </Link>
           }

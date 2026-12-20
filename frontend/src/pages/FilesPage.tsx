@@ -428,6 +428,12 @@ export function FilesPage() {
   );
 
   /* Path editing */
+  const breadcrumbRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = breadcrumbRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [currentPath]);
+
   const [pathEditing, setPathEditing] = useState(false);
   const [pathDraft, setPathDraft] = useState('');
   const pathInputRef = useRef<HTMLInputElement>(null);
@@ -1040,7 +1046,7 @@ export function FilesPage() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#000000]" aria-label="Files">
       {/* ---------- Account strip (all host accounts permanently open) ---------- */}
-      <div className="flex h-10 shrink-0 items-center border-b border-white/[0.09] bg-[#000000] px-4">
+      <div className="flex h-10 shrink-0 items-center border-b border-white/[0.09] bg-[#000000] px-3 sm:px-4">
         <div
           role="tablist"
           aria-label="File accounts"
@@ -1148,7 +1154,7 @@ export function FilesPage() {
         <div
           role="tablist"
           aria-label={`Tabs for ${activeAccount}`}
-          className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-white/[0.09] bg-[#000000] px-4"
+          className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-white/[0.09] bg-[#000000] px-3 sm:h-10 sm:px-4"
         >
           {activeWorkspace.tabs.map((ft, idx) => {
             const isActiveFt = ft.id === activeTab?.id;
@@ -1254,7 +1260,7 @@ export function FilesPage() {
                       e.stopPropagation();
                       closeFolderTab(activeAccount, ft.id);
                     }}
-                    className="-mr-1.5 ml-1 p-1 text-[#8c8c8c] transition-colors duration-150 hover:bg-white/[0.08] hover:text-white"
+                    className="-mr-1.5 ml-1 inline-flex size-8 shrink-0 items-center justify-center text-[#8c8c8c] transition-colors duration-150 hover:bg-white/[0.08] hover:text-white"
                   >
                     <X className="size-3" />
                   </button>
@@ -1276,7 +1282,7 @@ export function FilesPage() {
               touchActivity();
               openFolderTab(activeAccount, currentPath, true);
             }}
-            className="mb-0.5 inline-flex size-7 shrink-0 items-center justify-center border border-transparent text-[#8c8c8c] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white"
+            className="mb-0.5 inline-flex size-8 shrink-0 items-center justify-center border border-transparent text-[#8c8c8c] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white"
           >
             <Plus className="size-3.5" />
           </button>
@@ -1284,7 +1290,7 @@ export function FilesPage() {
       )}
 
       {/* ---------- Toolbar (shares #111111 surface with active folder tab) ---------- */}
-      <div className="shrink-0 border-b border-white/[0.09] bg-[#111111] px-4 py-2">
+      <div className="shrink-0 border-b border-white/[0.09] bg-[#111111] px-3 py-1.5 sm:px-4 sm:py-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-0.5">
             <IconButton label="Back" icon={ArrowLeft} disabled={!canGoBack} onClick={() => { touchActivity(); goBack(activeAccount); }} />
@@ -1308,7 +1314,8 @@ export function FilesPage() {
             />
           ) : (
             <div
-              className="flex h-8 min-w-[180px] flex-1 cursor-text items-center gap-0.5 overflow-x-auto overflow-y-hidden border border-white/[0.12] bg-[#000000] px-2 font-mono text-xs"
+              ref={breadcrumbRef}
+              className="flex h-8 min-w-0 flex-1 cursor-text items-center gap-0.5 overflow-x-auto overflow-y-hidden border border-white/[0.12] bg-[#000000] px-2 font-mono text-xs sm:min-w-[180px]"
               aria-label="Current path"
               onClick={beginPathEdit}
             >
@@ -1324,7 +1331,7 @@ export function FilesPage() {
                       navigate(activeAccount, seg.path);
                     }}
                     className={classNames(
-                      'px-1 py-0.5 transition-colors duration-150 hover:text-[#60a5fa]',
+                      'inline-flex min-h-8 items-center px-1 py-0.5 transition-colors duration-150 hover:text-[#60a5fa]',
                       i === crumbs.length - 1 ? 'font-medium text-white' : 'text-[#8c8c8c]',
                     )}
                   >
@@ -1335,7 +1342,7 @@ export function FilesPage() {
             </div>
           )}
 
-          <div className="relative w-full sm:w-36">
+          <div className="relative min-w-0 flex-1 max-sm:order-1 max-sm:basis-[calc(100%-112px)] sm:w-36 sm:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
             <input
               className="input h-8 pl-8 text-xs"
@@ -1349,7 +1356,7 @@ export function FilesPage() {
             />
           </div>
 
-          <div className="flex items-center gap-0.5" role="group" aria-label="View mode">
+          <div className="flex items-center gap-0.5 max-sm:order-3" role="group" aria-label="View mode">
             <IconButton
               label="List view"
               icon={List}
@@ -1379,8 +1386,8 @@ export function FilesPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1">
-            <div className="w-[104px]">
+          <div className="flex items-center gap-1 max-sm:order-3">
+            <div className="w-24 sm:w-[104px]">
               <select
                 className="input h-8 text-xs"
                 aria-label="Sort by"
@@ -1407,7 +1414,7 @@ export function FilesPage() {
           </div>
 
           <div
-            className="inline-flex h-8 items-center border border-white/[0.12] bg-[#000000]"
+            className="inline-flex h-8 items-center border border-white/[0.12] bg-[#000000] max-sm:order-2"
             role="group"
             aria-label="File size"
           >
@@ -1417,7 +1424,7 @@ export function FilesPage() {
               disabled={scaleIdx <= 0}
               aria-label="Smaller files"
               title="Smaller items"
-              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+              className="inline-flex size-8 items-center justify-center text-[#b3b3b3] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white disabled:opacity-35 sm:size-7"
             >
               <Minus className="size-3.5" />
             </button>
@@ -1436,7 +1443,7 @@ export function FilesPage() {
               disabled={scaleIdx >= UI_SCALE_ORDER.length - 1}
               aria-label="Bigger files"
               title="Bigger items"
-              className="inline-flex size-7 items-center justify-center text-[#b3b3b3] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white disabled:opacity-35"
+              className="inline-flex size-8 items-center justify-center text-[#b3b3b3] transition-colors duration-150 hover:bg-white/[0.06] hover:text-white disabled:opacity-35 sm:size-7"
             >
               <Plus className="size-3.5" />
             </button>
@@ -1447,18 +1454,19 @@ export function FilesPage() {
             variant="secondary"
             icon={FolderPlus}
             aria-label="New folder"
+            className="max-sm:order-3 max-sm:px-2.5"
             onClick={() => {
               setNewFolderName('');
               setNewFolderOpen(true);
             }}
           >
-            New folder
+            <span className="max-sm:hidden">New folder</span>
           </Button>
         </div>
 
         {/* Quick locations (hover 500ms while dragging to open, or drop directly) */}
         {data && data.roots.length > 0 && (
-          <div className="mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden" aria-label="Quick locations">
+          <div className="mt-1.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden sm:mt-2" aria-label="Quick locations">
             <HardDrive className="size-3.5 shrink-0 text-[#8c8c8c]" />
             {data.roots.map((root) => {
               const isCurrent = effectivePath === root.path;
@@ -1505,7 +1513,7 @@ export function FilesPage() {
                   }}
                   aria-label={`Go to ${root.label}`}
                   className={classNames(
-                    'relative shrink-0 overflow-hidden border px-2 py-0.5 font-mono text-[11px] transition-[background-color,border-color,color] duration-150 ease-out',
+                    'relative shrink-0 overflow-hidden border px-2 py-0.5 font-mono text-[11px] transition-[background-color,border-color,color] duration-150 ease-out max-sm:inline-flex max-sm:h-8 max-sm:min-h-8 max-sm:items-center',
                     isCurrent
                       ? 'border-[#2563eb]/60 bg-[#2563eb]/15 text-[#93c5fd]'
                       : 'border-white/[0.1] bg-[#000000] text-[#b3b3b3] hover:border-white/[0.22] hover:text-white',
@@ -1575,13 +1583,13 @@ export function FilesPage() {
                 />
               </div>
             ) : viewMode === 'list' ? (
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="w-full border-collapse text-left text-xs max-sm:table-fixed">
                 <thead className="sticky top-0 z-10 bg-[#0a0a0a]">
                   <tr className="border-b border-white/[0.09]">
-                    <th className="px-4 py-2 font-medium text-[#8c8c8c]">
+                    <th className="px-3 py-2 font-medium text-[#8c8c8c] sm:px-4">
                       <SortButton label="Name" active={sortKey === 'name'} dir={sortDir} onClick={() => toggleSort('name')} />
                     </th>
-                    <th className="w-[144px] px-3 py-2 text-right font-medium text-[#8c8c8c]">
+                    <th className="w-[76px] px-2 py-2 text-right font-medium text-[#8c8c8c] sm:w-[144px] sm:px-3">
                       <SortButton label="Size" active={sortKey === 'size'} dir={sortDir} onClick={() => toggleSort('size')} align="right" />
                     </th>
                     <th className="hidden w-[196px] whitespace-nowrap px-3 py-2 font-medium text-[#8c8c8c] md:table-cell">
@@ -1593,7 +1601,7 @@ export function FilesPage() {
                     <th className="hidden w-[104px] px-3 py-2 font-medium text-[#8c8c8c] xl:table-cell">
                       Owner
                     </th>
-                    <th className="w-[108px] px-4 py-2 text-right font-medium text-[#8c8c8c]">
+                    <th className="w-[116px] px-2 py-2 text-right font-medium text-[#8c8c8c] sm:w-[108px] sm:px-4">
                       Actions
                     </th>
                   </tr>
@@ -1694,7 +1702,7 @@ export function FilesPage() {
                 : `${data ? data.total_count : entries.length} items`}
             </span>
             <span className="tnum text-[#b3b3b3]">{formatBytes(totalSizeBytes)}</span>
-            {selectedEntry && <span className="min-w-0 truncate text-[#8c8c8c]">{selectedEntry.path}</span>}
+            {selectedEntry && <span className="hidden min-w-0 truncate text-[#8c8c8c] sm:block">{selectedEntry.path}</span>}
             <span className="flex-1" />
             {draggingInternal && (
               <span className="text-[#60a5fa]">
@@ -1969,7 +1977,7 @@ function SortButton({
       onClick={onClick}
       aria-label={`Sort by ${label}`}
       className={classNames(
-        'inline-flex items-center gap-1 text-xs transition-colors hover:text-white',
+        'inline-flex items-center gap-1 text-xs transition-colors hover:text-white max-sm:min-h-8',
         align === 'right' && 'ml-auto',
         active ? 'text-white' : 'text-[#8c8c8c]',
       )}
@@ -2094,7 +2102,7 @@ function ListRow({
         springActive && 'shadow-[inset_0_-2px_0_#2563eb]',
       )}
     >
-      <td className="px-4 py-1.5">
+      <td className="px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           {entry.is_image && entry.kind === 'file' ? (
             <img
@@ -2118,10 +2126,10 @@ function ListRow({
           </span>
         </div>
       </td>
-      <td className="tnum px-3 py-1.5 text-right">
+      <td className="tnum whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
         <div className="flex flex-col items-end gap-1">
-          <span className="text-[#b3b3b3]">{formatSize(entry.size, entry.size_partial)}</span>
-          <div className="h-[2px] w-full max-w-[96px] bg-white/[0.07]">
+          <span className="whitespace-nowrap text-[#b3b3b3]">{formatSize(entry.size, entry.size_partial)}</span>
+          <div className="hidden h-[2px] w-full max-w-[96px] bg-white/[0.07] sm:block">
             <div
               className={classNames('h-full', selected ? 'bg-[#2563eb]' : 'bg-white/[0.28]')}
               style={{ width: `${entry.size > 0 ? Math.max(3, barPct) : 0}%` }}
@@ -2298,7 +2306,7 @@ function PreviewPanel({
   return (
     <aside
       aria-label={`Preview ${entry.name}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-[min(92vw,380px)] shrink-0 flex-col border-l border-white/[0.09] bg-[#0a0a0a] [padding-bottom:env(safe-area-inset-bottom)] lg:static lg:z-auto lg:w-[360px]"
+      className="fixed inset-y-0 right-0 z-40 flex w-[min(92vw,380px)] shrink-0 flex-col border-l border-white/[0.09] bg-[#0a0a0a] [padding-bottom:env(safe-area-inset-bottom)] [padding-top:env(safe-area-inset-top)] lg:static lg:z-auto lg:w-[360px] lg:[padding-top:0]"
     >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.09] px-4">
         <div className="min-w-0 flex-1">
