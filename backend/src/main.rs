@@ -255,6 +255,7 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    mod container_files;
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode as HttpStatus};

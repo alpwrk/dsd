@@ -2,6 +2,7 @@
 //! host. Finish reading a copy before PUT: engines may lock during GET.
 use super::*;
 use reqwest::blocking::{RequestBuilder, Response as EngineResponse};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use tar::{Archive, Builder, Entry, EntryType, Header};
 
 struct Cancellable<R>(R, std::sync::Weak<()>);
@@ -39,10 +40,12 @@ fn metadata<R: Read>(item: &Entry<'_, R>) -> ApiResult<Metadata> {
 // A directory archive is rooted at the requested basename (or "." for /).
 fn relative<R: Read>(item: &Entry<'_, R>, src: &Path) -> ApiResult<PathBuf> {
     let name = item.path().map_err(io_error)?;
-    let mut parts = name.components();
     let mut clean = PathBuf::new();
-    for part in &mut parts {
+    for part in name.components() {
         match part {
+            // Docker rebases "." to an empty name for the root listing.
+            // Accept the leading slash only there, never in copies.
+            Component::RootDir if src == Path::new("/") => (),
             Component::CurDir => (),
             Component::Normal(n) => clean.push(n),
             _ => return Err(ApiErr::bad("Unsafe container archive path")),
@@ -67,7 +70,7 @@ fn list<R: Read>(reader: R, p: &Path) -> ApiResult<Vec<FileEntry>> {
             0 if !item.header().entry_type().is_dir() => {
                 return Err(ApiErr::bad("Not a directory"))
             }
-            1 => entries.push(metadata(&item)?.entry(&p.join(rel))?),
+            1 if rel.to_str().is_some() => entries.push(metadata(&item)?.entry(&p.join(rel))?),
             _ => (),
         }
     }
@@ -207,6 +210,14 @@ impl Container {
         self.check_write(dir)?;
         let mut file = archive.into_inner().map_err(io_error)?;
         file.rewind().map_err(io_error)?;
+        // The archive API has no exclusive-create flag. Serialize the final
+        // HEAD/PUT pair for concurrent DSD uploads to the same destination.
+        static WRITES: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+        let mut hash = DefaultHasher::new();
+        (&self.url, dst).hash(&mut hash);
+        let _guard = WRITES[hash.finish() as usize % WRITES.len()]
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self.exists(dst)? {
             return Err(ApiErr("Destination already exists".into(), 409));
         }
@@ -264,6 +275,21 @@ impl Container {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_root_listing_handles_absolute_member_names() {
+        let mut tar = Builder::new(Vec::new());
+        for name in ["/", "/etc/", "/etc/subdir/"] {
+            let mut h = header(true, 0o755, 0);
+            h.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+            h.set_cksum();
+            tar.append(&h, io::empty()).unwrap();
+        }
+        let bytes = tar.into_inner().unwrap();
+        let entries = list(bytes.as_slice(), Path::new("/")).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "/etc");
+    }
 
     #[test]
     fn listing_and_copy_are_relative_to_the_requested_directory() {

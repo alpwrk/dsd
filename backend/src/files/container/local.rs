@@ -134,7 +134,9 @@ pub(super) fn rename(root: &File, src: &Path, dst: &Path) -> ApiResult<()> {
         basename(dst)?,
         RenameFlags::NOREPLACE,
     )
-    .map_err(error)
+    .map_err(|e| if e == rustix::io::Errno::XDEV {
+        ApiErr::bad("Cannot move across mounts. Copy the item and verify it before deleting the original.")
+    } else { error(e) })
 }
 
 pub(super) fn remove(root: &File, p: &Path) -> ApiResult<()> {

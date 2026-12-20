@@ -1921,13 +1921,15 @@ export function FilesPage() {
               selectEntry(contextMenu.entry, true);
             }}
           />
-          {contextMenu.entry.kind !== 'dir' && (
+          {(containerActive ? contextMenu.entry.kind === 'file' : contextMenu.entry.kind !== 'dir') && (
             <MenuItem icon={Download} label="Download" onClick={() => downloadEntry(contextMenu.entry)} />
           )}
           <div className="my-1 border-t border-white/[0.08]" />
           <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Pencil} label="Rename" onClick={() => openRename(contextMenu.entry)} />
           <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Move} label="Move to…" onClick={() => openMove(contextMenu.entry, 'move')} />
-          <MenuItem icon={Copy} label="Copy" onClick={() => openMove(contextMenu.entry, 'copy')} />
+          <MenuItem
+            disabledReason={containerActive && !['dir', 'file'].includes(contextMenu.entry.kind) ? 'Cannot copy links or special files' : undefined}
+            icon={Copy} label="Copy" onClick={() => openMove(contextMenu.entry, 'copy')} />
           <MenuItem icon={Copy} label="Copy path" onClick={() => copyEntryPath(contextMenu.entry)} />
           <div className="my-1 border-t border-white/[0.08]" />
           <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Trash2} label="Delete" danger onClick={() => void deleteEntry(contextMenu.entry)} />
@@ -2261,7 +2263,7 @@ function ListRow({
       <td className="hidden px-3 py-1.5 text-[#8c8c8c] xl:table-cell">{entry.owner}</td>
       <td className="px-2 py-1.5 sm:px-4">
         <div className="flex items-center justify-end gap-0.5 opacity-100 transition-opacity duration-120 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
-          {entry.kind !== 'dir' && (
+          {(isContainerKey(account) ? entry.kind === 'file' : entry.kind !== 'dir') && (
             <IconButton label={`Download ${entry.name}`} icon={Download} onClick={(e) => { e.stopPropagation(); onDownload(); }} />
           )}
           <IconButton disabled={!!changeReason} title={changeReason || `Rename ${entry.name}`} label={`Rename ${entry.name}`} icon={Pencil} onClick={(e) => { e.stopPropagation(); onRename(); }} />
@@ -2493,7 +2495,7 @@ function PreviewPanel({
               Open
             </Button>
           ) : (
-            <Button size="sm" variant="primary" icon={Download} onClick={onDownload}>
+            <Button size="sm" variant="primary" icon={Download} disabled={isContainerKey(account) && entry.kind !== 'file'} onClick={onDownload}>
               Download
             </Button>
           )}
