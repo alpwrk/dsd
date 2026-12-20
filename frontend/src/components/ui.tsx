@@ -575,7 +575,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={classNames(
-          'relative z-10 flex max-h-[92vh] w-full animate-slide-up flex-col overflow-hidden rounded-t-xl border border-white/[0.12] bg-[#111111] shadow-[0_24px_64px_rgba(0,0,0,0.55)] sm:rounded-xl',
+          'relative z-10 flex max-h-[92dvh] w-full animate-slide-up flex-col overflow-hidden rounded-t-xl border border-white/[0.12] bg-[#111111] shadow-[0_24px_64px_rgba(0,0,0,0.55)] [padding-bottom:env(safe-area-inset-bottom)] sm:rounded-xl',
           modalSizes[size],
         )}
       >

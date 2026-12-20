@@ -615,7 +615,7 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
   const availableCount = (runtimes ?? []).filter((r) => r.available).length;
   return (
     <section aria-label="Detected runtimes">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h2 className="text-xs font-medium text-[#8c8c8c]">
           Detected container runtimes
         </h2>

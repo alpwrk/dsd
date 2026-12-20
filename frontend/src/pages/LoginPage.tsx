@@ -30,7 +30,7 @@ export function LoginPage() {
     attempts > 0 ? `wrong password! try again #${attempts}` : 'Password';
 
   return (
-    <div className="flex h-screen w-full flex-col items-center justify-center overflow-y-auto px-4 py-10 font-semibold">
+    <div className="flex min-h-dvh w-full flex-col items-center justify-center overflow-y-auto px-4 py-10 font-semibold">
       <div className="w-full max-w-sm animate-slide-up">
         <div className="mb-7 flex flex-col items-center gap-4 text-center">
           <img src="/logo.png" alt="dsd" className="h-14 w-auto" />

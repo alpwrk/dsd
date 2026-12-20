@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>dsd — Dank Server Dashboard</title>
     <meta
       name="description"
@@ -11,6 +11,37 @@
     <meta name="theme-color" content="#0a0a0a" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
+      /* Bundled SF Mono (same files the dashboard ships) so the site renders
+         in SF Mono on every platform, not just Apple devices. */
+      @font-face {
+        font-family: "SF Mono";
+        src: url("/fonts/SFMono-Regular.otf") format("opentype");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SF Mono";
+        src: url("/fonts/SFMono-Medium.otf") format("opentype");
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SF Mono";
+        src: url("/fonts/SFMono-Semibold.otf") format("opentype");
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SF Mono";
+        src: url("/fonts/SFMono-Bold.otf") format("opentype");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+
       :root {
         --bg: #0a0a0a;
         --deep: #000000;
@@ -231,6 +262,17 @@
         border-color: var(--fg);
       }
 
+      /* Dashboard screenshot in a transparent-background iPad frame */
+      .device-shot {
+        margin: 44px 0 0;
+      }
+
+      .device-shot img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
       /* Footer */
       footer {
         border-top: 1px solid var(--line);
@@ -339,6 +381,16 @@
         <div class="install-meta">
           <a href="/install.sh">inspect</a>
         </div>
+
+        <figure class="device-shot">
+          <img
+            src="/ipad-dashboard.png"
+            alt="dsd dashboard overview shown on an iPad"
+            width="2048"
+            height="1448"
+            loading="lazy"
+          />
+        </figure>
       </div>
     </main>
 

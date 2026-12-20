@@ -125,7 +125,7 @@ export function Layout() {
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="p-1.5 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff]"
+          className="p-2.5 text-[#8c8c8c] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff]"
           aria-label="Close navigation"
         >
           <X className="size-4" />
@@ -178,7 +178,7 @@ export function Layout() {
                       title={collapsed ? item.label : undefined}
                       className={({ isActive }) =>
                         classNames(
-                          'group flex h-8 items-center gap-2.5 border px-2.5 text-[13px] transition-[background-color,border-color,color] duration-120 ease-out',
+                          'group flex h-11 items-center gap-2.5 border px-2.5 text-[13px] transition-[background-color,border-color,color] duration-120 ease-out lg:h-8',
                           collapsed && 'lg:justify-center lg:px-0',
                           isActive
                             ? 'border-white/[0.1] bg-[#1a1a1a] font-semibold text-[#ffffff]'
@@ -231,7 +231,7 @@ export function Layout() {
                     }}
                     title={collapsed ? 'Power' : undefined}
                     className={classNames(
-                      'group flex h-8 w-full items-center gap-2.5 border border-transparent px-2.5 text-[13px] font-medium text-[#b3b3b3] transition-[background-color,border-color,color] duration-120 ease-out hover:bg-white/[0.04] hover:text-[#ffffff]',
+                      'group flex h-11 w-full items-center gap-2.5 border border-transparent px-2.5 text-[13px] font-medium text-[#b3b3b3] transition-[background-color,border-color,color] duration-120 ease-out hover:bg-white/[0.04] hover:text-[#ffffff] lg:h-8',
                       collapsed && 'lg:justify-center lg:px-0',
                     )}
                   >
@@ -278,7 +278,7 @@ export function Layout() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#0a0a0a] text-[#ffffff]">
+    <div className="flex h-dvh w-full overflow-hidden bg-[#0a0a0a] text-[#ffffff]">
       {/* Mobile backdrop */}
       {mobileOpen && (
         <div
@@ -301,11 +301,11 @@ export function Layout() {
 
       {/* Main workspace column */}
       <div className="flex h-full min-w-0 flex-1 flex-col bg-[#0a0a0a]">
-        <header className="z-20 flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.09] bg-[#0a0a0a] px-4 sm:px-6">
+        <header className="z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-white/[0.09] bg-[#0a0a0a] px-4 [padding-top:env(safe-area-inset-top)] sm:px-6">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="p-1.5 text-[#b3b3b3] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:hidden"
+            className="-ml-2 p-2.5 text-[#b3b3b3] transition-colors duration-120 ease-out hover:bg-white/[0.06] hover:text-[#ffffff] lg:hidden"
             aria-label="Open navigation"
           >
             <Menu className="size-4" />

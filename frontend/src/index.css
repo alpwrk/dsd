@@ -246,6 +246,28 @@
   input[type='radio'] {
     accent-color: var(--color-accent);
   }
+
+  /*
+   * Touch devices (phones/tablets): inputs at >=16px stop iOS Safari's
+   * focus auto-zoom (which made the whole page appear scaled/broken),
+   * and controls grow to tappable sizes. Desktop/mouse unaffected.
+   */
+  @media (pointer: coarse) {
+    .input {
+      font-size: 16px;
+      min-height: 44px;
+    }
+
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+
+    button {
+      min-height: 40px;
+    }
+  }
 }
 
 @layer components {

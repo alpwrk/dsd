@@ -1,0 +1,94 @@
+# Build everything in the cloud (the dev machine is weak/shared) and run
+# mobile-viewport e2e checks against the real binary before anything is
+# considered done. Also verifies the static website ships its fonts + the
+# framed dashboard screenshot.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - 'site/**'
+      - 'tests/mobile_e2e.py'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-mobile-test:
+    name: Build + mobile e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        run: npm ci --prefix frontend && npm run --prefix frontend build
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build backend (embeds the frontend)
+        run: cargo build --release
+
+      - name: Website ships bundled SF Mono + framed screenshot
+        run: |
+          set -eu
+          for f in SFMono-Regular.otf SFMono-Medium.otf SFMono-Semibold.otf SFMono-Bold.otf; do
+            test -s "site/fonts/$f"
+            cmp -s "site/fonts/$f" "frontend/public/fonts/$f"
+          done
+          grep -q '@font-face' site/index.html
+          grep -q 'url("/fonts/SFMono-Regular.otf")' site/index.html
+          grep -q '/ipad-dashboard.png' site/index.html
+          test -s site/ipad-dashboard.png
+          pip install -q pillow
+          python3 -c "
+          from PIL import Image
+          im = Image.open('site/ipad-dashboard.png')
+          assert im.mode == 'RGBA', im.mode
+          assert im.getpixel((0, 0))[3] == 0, 'frame background must be transparent'
+          print('ipad-dashboard.png OK:', im.size)
+          "
+
+      - name: Start dashboard
+        run: |
+          mkdir -p /tmp/dsd-ci/stacks
+          nohup ./target/release/dsd --host 127.0.0.1 --port 18440 \
+            --db /tmp/dsd-ci/dsd.db --stacks-dir /tmp/dsd-ci/stacks \
+            > /tmp/dsd-ci/server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:18440/api/health && break || sleep 1
+          done
+
+      - name: Set up Python + Playwright
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -q playwright pillow && playwright install --with-deps chromium-headless-shell
+
+      - name: Mobile e2e (phone + tablet viewports, all routes)
+        env:
+          DSD_BASE_URL: http://127.0.0.1:18440
+          MOBILE_SHOT_DIR: mobile-shots
+        run: python3 tests/mobile_e2e.py
+
+      - name: Upload mobile screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-screenshots
+          path: mobile-shots/
+          if-no-files-found: ignore

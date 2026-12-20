@@ -23,7 +23,7 @@ import { SettingsPage } from './pages/SettingsPage';
 
 function BootScreen() {
   return (
-    <div className="flex h-screen w-full flex-col items-center justify-center gap-4 px-4">
+    <div className="flex h-dvh w-full flex-col items-center justify-center gap-4 px-4">
       <Logo className="size-14" />
       <div className="flex items-center gap-2 text-sm text-[#b3b3b3]">
         <Spinner className="size-4" />
@@ -35,7 +35,7 @@ function BootScreen() {
 
 function BootError({ message, onRetry }: { message: string; onRetry: () => Promise<void> }) {
   return (
-    <div className="flex h-screen w-full items-center justify-center px-4">
+    <div className="flex min-h-dvh w-full items-center justify-center px-4">
       <div className="card w-full max-w-md p-6 text-center">
         <Logo className="mx-auto size-12" />
         <h1 className="mt-4 text-lg font-medium text-white">Cannot reach the DSD backend</h1>
