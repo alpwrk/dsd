@@ -81,6 +81,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (loadTailscale) void refreshTailscale();
+    else setTailscaleLoading(false);
   }, [loadTailscale, refreshTailscale]);
 
   useEffect(() => {

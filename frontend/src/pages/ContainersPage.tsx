@@ -942,7 +942,6 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     setDeleting(true);
     try {
       await api(`/api/stacks/${encodeURIComponent(stack.name)}?remove_files=compose`, { method: 'DELETE' });
-      setStacks(current => current?.filter(s => s.name !== stack.name) ?? null);
       setSelectedName(null);
       const refreshed = await loadStacks(true);
       if (!refreshed) {

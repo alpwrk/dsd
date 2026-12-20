@@ -32,7 +32,7 @@ pub fn validate_stack_name(name: &str) -> ApiResult<()> {
     Ok(())
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone, Copy)]
 pub enum RemoveFiles {
     #[default]
     #[serde(rename = "false")]
@@ -41,6 +41,37 @@ pub enum RemoveFiles {
     Compose,
     #[serde(rename = "true")]
     All,
+}
+
+impl RemoveFiles {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RemoveFiles::Keep => "false",
+            RemoveFiles::Compose => "compose",
+            RemoveFiles::All => "true",
+        }
+    }
+}
+
+/// Bound user-visible command output: keep the front of the message, cap length.
+fn short_output(output: &str) -> String {
+    const MAX: usize = 500;
+    let trimmed = output.trim();
+    if trimmed.chars().count() <= MAX {
+        trimmed.to_string()
+    } else {
+        format!("{}…", trimmed.chars().take(MAX).collect::<String>())
+    }
+}
+
+/// Compose project names are normalized (lowercase, only [a-z0-9_-] kept) when
+/// labeling containers created by real Compose; direct fallback deployments
+/// label with the raw stack name. Down must therefore try both spellings.
+fn normalize_project_name(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
 }
 
 fn check_stack_dir(dir: &Path) -> ApiResult<()> {
@@ -52,7 +83,11 @@ fn check_stack_dir(dir: &Path) -> ApiResult<()> {
     }
 }
 
-pub async fn delete_stack(state: &AppState, name: &str, files: RemoveFiles) -> ApiResult<()> {
+/// Deletes a stack. Returns `Some(warning)` only for the `All` escape hatch:
+/// `remove_files=true` still removes the (stale) stack directory when
+/// `compose down` fails — e.g. the engine is gone — so such stacks stay
+/// deletable; the caller reports the warning and containers may be orphaned.
+pub async fn delete_stack(state: &AppState, name: &str, files: RemoveFiles) -> ApiResult<Option<String>> {
     validate_stack_name(name)?;
     let dir = stack_dir(state, name);
     check_stack_dir(&dir)?;
@@ -62,14 +97,21 @@ pub async fn delete_stack(state: &AppState, name: &str, files: RemoveFiles) -> A
     }
     let meta = read_meta(&dir);
     let (output, ok) = compose_cmd_status(state, &dir, &meta.engine, &meta.owner, &["down"]).await;
+    let mut warning = None;
     if !ok {
-        return Err(ApiErr::internal(format!("Compose down failed: {}", output.trim())));
+        let detail = short_output(&output);
+        if matches!(files, RemoveFiles::All) {
+            warning = Some(format!("Compose down failed: {detail}"));
+        } else {
+            return Err(ApiErr::internal(format!("Compose down failed: {detail}")));
+        }
     }
 
     check_stack_dir(&dir)?;
     match files {
-        RemoveFiles::Keep => Ok(()),
+        RemoveFiles::Keep => Ok(warning),
         RemoveFiles::All => std::fs::remove_dir_all(&dir)
+            .map(|()| warning)
             .map_err(|e| ApiErr::internal(format!("Could not remove stack directory: {e}"))),
         RemoveFiles::Compose => {
             // Keep the active file until last so a failed cleanup can be retried.
@@ -81,7 +123,7 @@ pub async fn delete_stack(state: &AppState, name: &str, files: RemoveFiles) -> A
                     Err(e) => return Err(ApiErr::internal(format!("Could not remove {}: {e}", path.display()))),
                 }
             }
-            Ok(())
+            Ok(warning)
         }
     }
 }
@@ -377,13 +419,24 @@ async fn direct_compose_fallback(
         "down" => {
             // Direct deployments carry the project label. A service name alone
             // could refer to an unrelated container when the stack is already down.
-            let (ids, err, ok) = run_for_owner(bin, owner, &[
-                "ps".into(), "-aq".into(), "--filter".into(),
-                format!("label=com.docker.compose.project={stack_name}"),
-            ]).await;
-            if !ok { return Some((format!("{ids}{err}"), false)); }
-            for id in ids.split_whitespace() {
-                let (out, err, ok) = run_for_owner(bin, owner, &["rm".into(), "-f".into(), id.into()]).await;
+            // Try the raw stack name (direct deployments) and Compose's
+            // normalized project name (real Compose deployments), deduped.
+            let normalized = normalize_project_name(stack_name);
+            let mut projects = vec![stack_name.to_string()];
+            if normalized != stack_name { projects.push(normalized); }
+            let mut ids: Vec<String> = Vec::new();
+            for project in &projects {
+                let (found, err, ok) = run_for_owner(bin, owner, &[
+                    "ps".into(), "-aq".into(), "--filter".into(),
+                    format!("label=com.docker.compose.project={project}"),
+                ]).await;
+                if !ok { return Some((format!("{found}{err}"), false)); }
+                for id in found.split_whitespace() {
+                    if !ids.iter().any(|seen| seen == id) { ids.push(id.to_string()); }
+                }
+            }
+            for id in &ids {
+                let (out, err, ok) = run_for_owner(bin, owner, &["rm".into(), "-f".into(), id.clone()]).await;
                 if !ok { return Some((format!("{out}{err}"), false)); }
                 log.push(format!("removed {id}"));
             }
@@ -462,5 +515,13 @@ mod tests {
         assert!(validate_stack_name("a/b").is_err());
         assert!(validate_stack_name("").is_err());
         assert!(validate_stack_name(".").is_err());
+    }
+    #[test]
+    fn project_name_normalization_and_short_output() {
+        assert_eq!(normalize_project_name("My_App.1"), "my_app1");
+        assert_eq!(normalize_project_name("demo"), "demo");
+        assert_eq!(short_output("  boom\n"), "boom");
+        let long = short_output(&"x".repeat(600));
+        assert!(long.chars().count() == 501 && long.ends_with('…'));
     }
 }

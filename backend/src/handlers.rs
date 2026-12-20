@@ -301,9 +301,20 @@ pub async fn delete_stack(
     Path(name): Path<String>, Query(q): Query<StackDeleteQuery>,
 ) -> ApiResult<Response> {
     let user = state.require(&headers, "operator")?;
-    compose::delete_stack(&state, &name, q.remove_files).await?;
-    if let Some(u) = &user { state.db.audit(&u.username, "stack-delete", &name); }
-    Ok(ok_json(json!({ "ok": true })))
+    let target = format!("{name}?remove_files={}", q.remove_files.as_str());
+    let result = compose::delete_stack(&state, &name, q.remove_files).await;
+    match &result {
+        Ok(_) => {
+            if let Some(u) = &user { state.db.audit(&u.username, "stack-delete", &target); }
+        }
+        Err(_) => {
+            if let Some(u) = &user { state.db.audit(&u.username, "stack-delete-failed", &target); }
+        }
+    }
+    let warning = result?;
+    let mut body = json!({ "ok": true });
+    if let Some(warning) = warning { body["warning"] = json!(warning); }
+    Ok(ok_json(body))
 }
 
 // ---------------- App Store ----------------

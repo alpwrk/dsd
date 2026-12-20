@@ -386,6 +386,14 @@ mod tests {
     }
 
     #[cfg(unix)]
+    struct CleanupDir(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for CleanupDir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn stack_delete_persistence_and_failures() {
         use std::fs;
@@ -393,6 +401,7 @@ mod tests {
 
         let base = std::env::temp_dir().join(format!("dsd-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&base).unwrap();
+        let _cleanup = CleanupDir(base.clone());
         let config = crate::config::Config { stacks_dir: base.clone(), ..Default::default() };
         let restart = || {
             let db = Arc::new(crate::db::Db::open_in_memory().unwrap());
@@ -423,6 +432,22 @@ mod tests {
         symlink(&dir, base.join("alias")).unwrap();
         assert_eq!(delete("/api/stacks/alias?remove_files=true").await.0, HttpStatus::BAD_REQUEST);
         fs::remove_file(base.join("alias")).unwrap();
+
+        // Unknown remove_files values are rejected, never guessed.
+        assert_eq!(delete("/api/stacks/demo?remove_files=banana").await.0, HttpStatus::BAD_REQUEST);
+        assert!(yaml.exists());
+
+        // A symlinked Compose file is refused before `down` runs and its
+        // target is never followed or removed.
+        let target = base.join("real-target.yaml");
+        fs::write(&target, "target").unwrap();
+        fs::remove_file(&yaml).unwrap();
+        symlink(&target, &yaml).unwrap();
+        assert_eq!(delete(uri).await.0, HttpStatus::BAD_REQUEST);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "target");
+        assert!(yaml.symlink_metadata().unwrap().file_type().is_symlink());
+        fs::remove_file(&yaml).unwrap();
+        fs::write(&yaml, "services: {web: {image: nginx}}").unwrap();
 
         script(r#"if test "$1" = compose; then echo 'env file: No such file or directory' >&2; exit 1; fi"#);
         let (status, _, body) = delete(uri).await;
@@ -462,7 +487,60 @@ mod tests {
         esac"#);
         assert_eq!(delete("/api/stacks/demo?remove_files=true").await.0, HttpStatus::OK);
         assert!(!dir.exists());
+
+        // remove_files=true is the escape hatch: even when `down` fails the
+        // stale directory is removed, with the failure reported as a warning.
+        save();
+        script(r#"if test "$1" = compose; then echo 'engine boom' >&2; exit 1; fi"#);
+        let (status, _, body) = delete("/api/stacks/demo?remove_files=true").await;
+        assert_eq!(status, HttpStatus::OK);
+        assert!(body["warning"].as_str().unwrap().contains("engine boom"));
+        assert!(!dir.exists());
+
+        // The direct fallback also matches Compose-normalized project labels
+        // (containers created by real Compose), not just the raw stack name.
+        let mixed_dir = crate::compose::save_stack(
+            &state, "MyApp", engine.to_str().unwrap(), "root", "services: {web: {image: nginx}}",
+        ).unwrap();
+        let marker = base.join("rm-normalized");
+        script(&format!(r#"case "$1" in
+            compose) echo 'looking up compose provider failed' >&2; exit 1 ;;
+            ps) if test "$4" = label=com.docker.compose.project=myapp; then echo abcd; fi ;;
+            rm) echo removed > {marker} ;;
+            *) exit 1 ;;
+        esac"#, marker = marker.display()));
+        assert_eq!(delete("/api/stacks/MyApp?remove_files=compose").await.0, HttpStatus::OK);
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "removed");
+        assert!(!mixed_dir.join("compose.yaml").exists());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stack_delete_requires_operator() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!("dsd-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&base).unwrap();
+        let _cleanup = CleanupDir(base.clone());
+        let db = Arc::new(crate::db::Db::open_in_memory().unwrap());
+        let config = crate::config::Config { stacks_dir: base.clone(), ..Default::default() };
+        let state = AppState::new(db, config);
+        let app = build_router(state.clone());
+        let (_admin, viewer_cookie, operator_cookie) = setup_users(&app).await;
+        let engine = base.join("engine");
+        fs::write(&engine, "#!/bin/sh\ntest \"$1\" = compose && test \"$4\" = down\n").unwrap();
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = crate::compose::save_stack(
+            &state, "demo", engine.to_str().unwrap(), "root", "services: {web: {image: nginx}}",
+        ).unwrap();
+        let uri = "/api/stacks/demo?remove_files=compose";
+        assert_eq!(call(&app, "DELETE", uri, None, None).await.0, HttpStatus::UNAUTHORIZED);
+        assert_eq!(call(&app, "DELETE", uri, Some(&viewer_cookie), None).await.0, HttpStatus::FORBIDDEN);
+        assert!(dir.join("compose.yaml").exists());
+        assert_eq!(call(&app, "DELETE", uri, Some(&operator_cookie), None).await.0, HttpStatus::OK);
+        assert!(!dir.join("compose.yaml").exists());
     }
 
     #[tokio::test]
