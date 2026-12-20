@@ -148,6 +148,15 @@
   }
 }
 
+@keyframes rf-dwell {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @layer base {
   html {
     color-scheme: dark;

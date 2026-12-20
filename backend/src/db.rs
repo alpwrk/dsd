@@ -89,6 +89,11 @@ CREATE TABLE IF NOT EXISTS update_cache(
   checked_at TEXT,
   PRIMARY KEY(runtime_id, container_id)
 );
+CREATE TABLE IF NOT EXISTS file_colors(
+  path TEXT PRIMARY KEY,
+  color TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 "#;
 
 /// Additive migrations for databases created before a column existed.
@@ -344,6 +349,99 @@ impl Db {
         })).unwrap();
         rows.filter_map(|r| r.ok()).collect()
     }
+
+    // file/folder color tags (adapted from rustyfiles rf-core/src/tags.rs concept)
+    pub fn get_file_color(&self, path: &str) -> Option<String> {
+        let c = self.lock().ok()?;
+        c.query_row("SELECT color FROM file_colors WHERE path=?1", params![path], |r| r.get(0)).ok()
+    }
+
+    pub fn get_file_colors_in_dir(&self, dir: &str) -> std::collections::HashMap<String, String> {
+        let mut out = std::collections::HashMap::new();
+        let Ok(c) = self.lock() else { return out; };
+        let prefix = if dir == "/" { "/".to_string() } else { format!("{}/", dir.trim_end_matches('/')) };
+        let upper = format!("{prefix}\u{10ffff}");
+        let Ok(mut stmt) = c.prepare("SELECT path, color FROM file_colors WHERE path >= ?1 AND path < ?2") else {
+            return out;
+        };
+        let Ok(rows) = stmt.query_map(params![prefix, upper], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else {
+            return out;
+        };
+        for row in rows.flatten() {
+            let (p, col) = row;
+            if let Some(rest) = p.strip_prefix(&prefix) {
+                if !rest.is_empty() && !rest.contains('/') {
+                    out.insert(p, col);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn set_file_color(&self, path: &str, color: Option<&str>) -> anyhow::Result<()> {
+        let c = self.lock()?;
+        match color {
+            Some(col) => {
+                c.execute(
+                    "INSERT INTO file_colors(path, color, updated_at) VALUES(?1, ?2, ?3) \
+                     ON CONFLICT(path) DO UPDATE SET color=excluded.color, updated_at=excluded.updated_at",
+                    params![path, col, now_rfc3339()],
+                )?;
+            }
+            None => {
+                c.execute("DELETE FROM file_colors WHERE path=?1", params![path])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn move_file_colors(&self, old_path: &str, new_path: &str) {
+        let Ok(mut c) = self.lock() else { return; };
+        let old_clean = if old_path == "/" { "/" } else { old_path.trim_end_matches('/') };
+        let new_clean = if new_path == "/" { "/" } else { new_path.trim_end_matches('/') };
+        if old_clean == new_clean { return; }
+        let prefix = format!("{old_clean}/");
+        let upper = format!("{prefix}\u{10ffff}");
+        let mut updates: Vec<(String, String, String)> = Vec::new();
+        if let Ok(mut stmt) = c.prepare("SELECT path, color FROM file_colors WHERE path=?1 OR (path >= ?2 AND path < ?3)") {
+            if let Ok(rows) = stmt.query_map(params![old_clean, prefix, upper], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for row in rows.flatten() {
+                    let (p, col) = row;
+                    let target = if p == old_clean {
+                        new_clean.to_string()
+                    } else if let Some(rest) = p.strip_prefix(&prefix) {
+                        format!("{new_clean}/{rest}")
+                    } else {
+                        continue;
+                    };
+                    updates.push((p, target, col));
+                }
+            }
+        }
+        if updates.is_empty() { return; }
+        if let Ok(tx) = c.transaction() {
+            let now = now_rfc3339();
+            for (old_k, _, _) in &updates {
+                let _ = tx.execute("DELETE FROM file_colors WHERE path=?1", params![old_k]);
+            }
+            for (_, new_k, col) in &updates {
+                let _ = tx.execute(
+                    "INSERT INTO file_colors(path, color, updated_at) VALUES(?1, ?2, ?3) \
+                     ON CONFLICT(path) DO UPDATE SET color=excluded.color, updated_at=excluded.updated_at",
+                    params![new_k, col, now],
+                );
+            }
+            let _ = tx.commit();
+        };
+    }
+
+    pub fn delete_file_colors(&self, path: &str) {
+        let Ok(c) = self.lock() else { return; };
+        let clean = if path == "/" { "/" } else { path.trim_end_matches('/') };
+        let prefix = format!("{clean}/");
+        let upper = format!("{prefix}\u{10ffff}");
+        let _ = c.execute("DELETE FROM file_colors WHERE path=?1 OR (path >= ?2 AND path < ?3)", params![clean, prefix, upper]);
+    }
 }
 
 #[cfg(test)]
@@ -382,5 +480,29 @@ mod tests {
         let stored_w = &db.list_webhooks()[0];
         assert_eq!(stored_w.kind, "discord");
         assert!(stored_w.enabled);
+    }
+    #[test]
+    fn file_colors_roundtrip_move_and_delete() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_file_color("/home/alice/projects", Some("blue")).unwrap();
+        db.set_file_color("/home/alice/projects/web", Some("green")).unwrap();
+        db.set_file_color("/home/alice/other", Some("red")).unwrap();
+        db.set_file_color("/home/alice/projects/web/deep", Some("amber")).unwrap();
+
+        let direct = db.get_file_colors_in_dir("/home/alice");
+        assert_eq!(direct.get("/home/alice/projects").map(|s| s.as_str()), Some("blue"));
+        assert_eq!(direct.get("/home/alice/other").map(|s| s.as_str()), Some("red"));
+        assert!(!direct.contains_key("/home/alice/projects/web"));
+
+        db.move_file_colors("/home/alice/projects", "/home/alice/work");
+        assert_eq!(db.get_file_color("/home/alice/projects"), None);
+        assert_eq!(db.get_file_color("/home/alice/work").as_deref(), Some("blue"));
+        assert_eq!(db.get_file_color("/home/alice/work/web").as_deref(), Some("green"));
+        assert_eq!(db.get_file_color("/home/alice/work/web/deep").as_deref(), Some("amber"));
+
+        db.delete_file_colors("/home/alice/work");
+        assert_eq!(db.get_file_color("/home/alice/work"), None);
+        assert_eq!(db.get_file_color("/home/alice/work/web"), None);
+        assert_eq!(db.get_file_color("/home/alice/other").as_deref(), Some("red"));
     }
 }

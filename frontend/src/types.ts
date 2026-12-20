@@ -531,3 +531,110 @@ export interface AlertsResponse {
   events: AlertEvent[];
   webhooks: WebhookConfig[];
 }
+
+export type FileColor = 'red' | 'orange' | 'amber' | 'green' | 'blue' | 'violet' | 'gray';
+
+export type FileSortKey = 'name' | 'modified' | 'size' | 'type' | 'color';
+export type FileSortDir = 'asc' | 'desc';
+export type FileViewMode = 'list' | 'grid';
+
+export interface FileAccount {
+  username: string;
+  uid: number;
+  gid: number;
+  home: string;
+  shell: string;
+  is_default: boolean;
+  has_podman_socket: boolean;
+  accessible: boolean;
+}
+
+export interface FileAccountsResponse {
+  default_account: string;
+  is_root: boolean;
+  stacks_dir: string;
+  accounts: FileAccount[];
+}
+
+export interface FileRootShortcut {
+  label: string;
+  path: string;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  kind: 'dir' | 'file' | 'symlink' | 'other';
+  size: number;
+  modified_ms: number;
+  mode: number;
+  perms: string;
+  owner: string;
+  group: string;
+  is_hidden: boolean;
+  is_symlink: boolean;
+  symlink_target: string | null;
+  ext: string;
+  mime: string;
+  is_image: boolean;
+  is_text: boolean;
+  color: FileColor | null;
+}
+
+export interface FileListResponse {
+  account: string;
+  current_path: string;
+  parent_path: string | null;
+  home: string;
+  roots: FileRootShortcut[];
+  entries: FileEntry[];
+  total_count: number;
+  filtered_count: number;
+}
+
+export interface FilePreviewResponse {
+  path: string;
+  name: string;
+  kind: 'image' | 'text' | 'binary' | 'dir' | 'other';
+  size: number;
+  modified_ms: number;
+  perms: string;
+  owner: string;
+  group: string;
+  mime: string;
+  raw_url: string;
+  download_url: string;
+  content?: string | null;
+  encoding?: string | null;
+  truncated?: boolean;
+  color: FileColor | null;
+}
+
+export interface FileAccountViewState {
+  account: string;
+  currentPath: string;
+  history: string[];
+  historyIndex: number;
+  viewMode: FileViewMode;
+  sortKey: FileSortKey;
+  sortDir: FileSortDir;
+  showHidden: boolean;
+}
+
+export interface FileTabState extends FileAccountViewState {
+  id: string;
+}
+
+export interface FileAccountWorkspace {
+  account: string;
+  tabs: FileTabState[];
+  activeTabId: string;
+}
+
+export interface FileManagerPersistedState {
+  activeAccount: string;
+  openAccounts: string[];
+  workspaces?: Record<string, FileAccountWorkspace>;
+  /** Legacy v1 shape migrated automatically on hydration. */
+  tabs?: Record<string, FileAccountViewState>;
+}

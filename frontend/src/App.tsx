@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { TelemetryProvider } from './contexts/TelemetryContext';
 import { StatusProvider } from './contexts/StatusContext';
 import { TerminalProvider } from './contexts/TerminalContext';
+import { FileManagerProvider } from './contexts/FileManagerContext';
 import { ConfirmProvider } from './components/Confirm';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
@@ -18,6 +19,7 @@ import { TailscalePage } from './pages/TailscalePage';
 import { UsersPage } from './pages/UsersPage';
 import { InfrastructurePage } from './pages/InfrastructurePage';
 import { TerminalPage } from './pages/TerminalPage';
+import { FilesPage } from './pages/FilesPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -59,21 +61,24 @@ function AppRoutes() {
       <BrowserRouter>
         <StatusProvider>
           <TerminalProvider>
-            <Routes>
-              <Route element={<Layout />}>
-                <Route index element={<OverviewPage />} />
-                <Route path="containers" element={<ContainersPage />} />
-                <Route path="appstore" element={<AppStorePage />} />
-                <Route path="updates" element={<UpdatesPage />} />
-                <Route path="tailscale" element={<TailscalePage />} />
-                <Route path="users" element={<UsersPage />} />
-                <Route path="infrastructure" element={<InfrastructurePage />} />
-                <Route path="terminal" element={<TerminalPage />} />
-                <Route path="alerts" element={<AlertsPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
+            <FileManagerProvider>
+              <Routes>
+                <Route element={<Layout />}>
+                  <Route index element={<OverviewPage />} />
+                  <Route path="containers" element={<ContainersPage />} />
+                  <Route path="appstore" element={<AppStorePage />} />
+                  <Route path="updates" element={<UpdatesPage />} />
+                  <Route path="tailscale" element={<TailscalePage />} />
+                  <Route path="infrastructure" element={<InfrastructurePage />} />
+                  <Route path="terminal" element={<TerminalPage />} />
+                  <Route path="files" element={<FilesPage />} />
+                  <Route path="users" element={<UsersPage />} />
+                  <Route path="alerts" element={<AlertsPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </FileManagerProvider>
           </TerminalProvider>
         </StatusProvider>
       </BrowserRouter>

@@ -3,6 +3,7 @@ mod collectors;
 mod compose;
 mod config;
 mod db;
+mod files;
 mod handlers;
 mod models;
 mod self_update;
@@ -198,6 +199,19 @@ fn build_router(state: AppState) -> Router {
         .route("/api/terminals", get(handlers::terminals_list))
         .route("/api/terminals/{id}", delete(handlers::terminal_delete))
         .route("/api/ws/terminal", get(ws::ws_terminal))
+        // File manager (persistent per account)
+        .route("/api/files/accounts", get(files::accounts))
+        .route("/api/files/list", get(files::list))
+        .route("/api/files/preview", get(files::preview))
+        .route("/api/files/raw", get(files::raw))
+        .route("/api/files/upload", post(files::upload))
+        .route("/api/files/mkdir", post(files::mkdir))
+        .route("/api/files/rename", post(files::rename))
+        .route("/api/files/move", post(files::move_items))
+        .route("/api/files/copy", post(files::copy_items))
+        .route("/api/files/delete", post(files::delete_items))
+        .route("/api/files/color", put(files::set_color))
+        .route("/api/files/state", get(files::get_state).put(files::put_state))
         // SPA / static
         .route("/", get(root))
         .fallback(spa_fallback)
@@ -903,5 +917,193 @@ mod tests {
         assert!(u::install_command("dnf", "fish").unwrap().1.contains(&"install".to_string()));
         assert!(u::install_command("nope", "zsh").is_none());
         assert!(u::shell_options().iter().any(|s| s["name"] == "nologin"));
+    }
+
+    #[tokio::test]
+    async fn files_endpoints_roundtrip_and_guards() {
+        let (app, _state) = fresh_app();
+        let (admin, viewer, operator) = setup_users(&app).await;
+
+        // Viewer is forbidden from browsing host files
+        let (status, _, _) = call(&app, "GET", "/api/files/accounts", Some(&viewer), None).await;
+        assert_eq!(status, HttpStatus::FORBIDDEN);
+        let (status, _, _) = call(&app, "GET", "/api/files/accounts", None, None).await;
+        assert_eq!(status, HttpStatus::UNAUTHORIZED);
+
+        // Operator can list accounts and gets a default account
+        let (status, _, accts) = call(&app, "GET", "/api/files/accounts", Some(&operator), None).await;
+        assert_eq!(status, HttpStatus::OK);
+        let default_acct = accts["default_account"].as_str().unwrap().to_string();
+        assert!(!default_acct.is_empty());
+        assert!(accts["accounts"].as_array().unwrap().iter().any(|a| a["is_default"] == true));
+
+        // Work inside an isolated temp directory
+        let tmp = std::env::temp_dir().join(format!("dsd-files-api-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tmp_s = tmp.to_string_lossy().to_string();
+        let enc_tmp: String = url::form_urlencoded::byte_serialize(tmp_s.as_bytes()).collect();
+
+        // mkdir
+        let (status, _, _) = call(
+            &app,
+            "POST",
+            "/api/files/mkdir",
+            Some(&operator),
+            Some(serde_json::json!({ "account": default_acct, "path": tmp_s, "name": "photos" })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+
+        // assign folder color
+        let photos_path = format!("{tmp_s}/photos");
+        let (status, _, v) = call(
+            &app,
+            "PUT",
+            "/api/files/color",
+            Some(&operator),
+            Some(serde_json::json!({ "path": photos_path, "color": "blue" })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(v["color"], "blue");
+
+        // list shows folder with color
+        let (status, _, listed) = call(
+            &app,
+            "GET",
+            &format!("/api/files/list?account={default_acct}&path={enc_tmp}"),
+            Some(&operator),
+            None,
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        let entries = listed["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], "photos");
+        assert_eq!(entries[0]["color"], "blue");
+
+        // raw streaming upload (text file)
+        let upload_uri = format!("/api/files/upload?account={default_acct}&dir={enc_tmp}&name=hello.txt");
+        let req = Request::builder()
+            .method("POST")
+            .uri(&upload_uri)
+            .header("cookie", &operator)
+            .header("content-type", "application/octet-stream")
+            .body(Body::from("hello rustyfiles"))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), HttpStatus::OK);
+
+        // preview text file
+        let hello_enc: String = url::form_urlencoded::byte_serialize(format!("{tmp_s}/hello.txt").as_bytes()).collect();
+        let (status, _, prev) = call(
+            &app,
+            "GET",
+            &format!("/api/files/preview?account={default_acct}&path={hello_enc}"),
+            Some(&operator),
+            None,
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(prev["kind"], "text");
+        assert_eq!(prev["content"], "hello rustyfiles");
+
+        // rename colored folder migrates its color
+        let (status, _, _) = call(
+            &app,
+            "POST",
+            "/api/files/rename",
+            Some(&admin),
+            Some(serde_json::json!({ "account": default_acct, "path": photos_path, "new_name": "gallery" })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        let (status, _, listed2) = call(
+            &app,
+            "GET",
+            &format!("/api/files/list?account={default_acct}&path={enc_tmp}"),
+            Some(&operator),
+            None,
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        let gallery = listed2["entries"].as_array().unwrap().iter().find(|e| e["name"] == "gallery").unwrap();
+        assert_eq!(gallery["color"], "blue");
+
+        // protected delete refused
+        let (status, _, _) = call(
+            &app,
+            "POST",
+            "/api/files/delete",
+            Some(&admin),
+            Some(serde_json::json!({ "account": default_acct, "paths": ["/etc"] })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+
+        // persist and restore file manager state
+        let state_payload = serde_json::json!({
+            "state": {
+                "activeAccount": default_acct,
+                "openAccounts": [default_acct],
+                "tabs": {}
+            }
+        });
+        let (status, _, _) = call(&app, "PUT", "/api/files/state", Some(&operator), Some(state_payload)).await;
+        assert_eq!(status, HttpStatus::OK);
+        let (status, _, saved) = call(&app, "GET", "/api/files/state", Some(&operator), None).await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(saved["state"]["activeAccount"], default_acct);
+
+        // SVG raw preview carries sandbox CSP header
+        let svg_uri = format!("/api/files/upload?account={default_acct}&dir={enc_tmp}&name=icon.svg");
+        let req = Request::builder()
+            .method("POST")
+            .uri(&svg_uri)
+            .header("cookie", &operator)
+            .body(Body::from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), HttpStatus::OK);
+        let svg_enc: String = url::form_urlencoded::byte_serialize(format!("{tmp_s}/icon.svg").as_bytes()).collect();
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("/api/files/raw?account={default_acct}&path={svg_enc}"))
+            .header("cookie", &operator)
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), HttpStatus::OK);
+        assert!(resp.headers().get(header::CONTENT_SECURITY_POLICY).unwrap().to_str().unwrap().contains("sandbox"));
+        assert_eq!(resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+
+        // move file into gallery
+        let (status, _, mv) = call(
+            &app,
+            "POST",
+            "/api/files/move",
+            Some(&operator),
+            Some(serde_json::json!({
+                "account": default_acct,
+                "paths": [format!("{tmp_s}/hello.txt")],
+                "destination": format!("{tmp_s}/gallery")
+            })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(mv["moved"], 1);
+
+        // delete gallery cleans up
+        let (status, _, del) = call(
+            &app,
+            "POST",
+            "/api/files/delete",
+            Some(&operator),
+            Some(serde_json::json!({ "account": default_acct, "paths": [format!("{tmp_s}/gallery")] })),
+        )
+        .await;
+        assert_eq!(status, HttpStatus::OK);
+        assert_eq!(del["deleted"], 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

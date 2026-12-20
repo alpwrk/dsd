@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { useNavigate } from 'react-router-dom';
 import {
   Container,
+  FolderOpen,
   KeyRound,
   Layers,
   RefreshCw,
@@ -67,6 +68,7 @@ const FALLBACK_SHELLS: ShellOption[] = ['/bin/bash', '/bin/zsh', '/bin/fish', '/
 }));
 
 function HostUsersTab() {
+  const navigate = useNavigate();
   const toast = useToast();
   const { user: me } = useAuth();
   const [users, setUsers] = useState<HostUser[] | null>(null);
@@ -286,6 +288,11 @@ function HostUsersTab() {
                       </td>
                       <td className="px-3 py-3 text-right align-top">
                         <div className="flex items-center justify-end gap-1.5">
+                          <IconButton
+                            label={`Browse files for ${u.username}`}
+                            icon={FolderOpen}
+                            onClick={() => navigate(`/files?account=${encodeURIComponent(u.username)}`)}
+                          />
                           <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
                             Inspect
                           </Button>
@@ -313,6 +320,11 @@ function HostUsersTab() {
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <IconButton
+                      label={`Browse files for ${u.username}`}
+                      icon={FolderOpen}
+                      onClick={() => navigate(`/files?account=${encodeURIComponent(u.username)}`)}
+                    />
                     <Button size="sm" variant="secondary" icon={Layers} onClick={() => setServicesUser(u)}>
                       Inspect
                     </Button>

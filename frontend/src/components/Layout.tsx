@@ -7,6 +7,7 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
+  FolderOpen,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -48,6 +49,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { to: '/tailscale', label: 'Tailscale', icon: TailscaleIcon },
       { to: '/infrastructure', label: 'Infrastructure', icon: Server },
+      { to: '/files', label: 'Files', icon: FolderOpen },
       { to: '/terminal', label: 'Terminal', icon: SquareTerminal },
       { to: '/alerts', label: 'Alerts', icon: BellRing },
     ],
@@ -115,7 +117,7 @@ export function Layout() {
     }
   }, [collapsed]);
 
-  const isTerminal = location.pathname === '/terminal';
+  const isFullHeight = location.pathname === '/terminal' || location.pathname === '/files';
   const ts = tailscaleSummary(tailscale, tailscaleLoading);
 
   const sidebar = (
@@ -302,7 +304,12 @@ export function Layout() {
 
       {/* Main workspace column */}
       <div className="flex h-full min-w-0 flex-1 flex-col bg-[#0a0a0a]">
-        <header className="z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-white/[0.09] bg-[#0a0a0a] px-4 [padding-top:env(safe-area-inset-top)] sm:px-6">
+        <header
+          className={classNames(
+            'z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-white/[0.09] bg-[#0a0a0a] px-4 [padding-top:env(safe-area-inset-top)] sm:px-6',
+            isFullHeight && 'lg:hidden',
+          )}
+        >
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -319,7 +326,7 @@ export function Layout() {
           <NotificationBell />
         </header>
 
-        {isTerminal ? (
+        {isFullHeight ? (
           <main className="min-h-0 flex-1 overflow-hidden">
             <Outlet />
           </main>
