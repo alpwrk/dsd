@@ -64,6 +64,41 @@ OVERFLOW_JS = """() => {
 }"""
 
 
+def check_tailscale_visibility(pg, label):
+    requests = []
+
+    def status(route):
+        requests.append(route.request.url)
+        route.fulfill(json={"installed": False, "backend_state": "NotInstalled", "peers": []})
+
+    pg.route("**/api/tailscale/status", status)
+    pg.clock.install()
+    pg.goto(BASE + "/settings")
+    toggle = pg.get_by_role("switch", name="Show Tailscale")
+    nav = pg.locator('aside a[href="/tailscale"]')
+    check(f"{label} Tailscale visible by default", toggle.is_checked() and nav.count() == 1)
+    toggle.click()
+    check(f"{label} sidebar updates immediately", nav.count() == 0)
+    pg.goto(BASE + "/", wait_until="networkidle")
+    stats = pg.get_by_role("region", name="Quick stats")
+    stats.wait_for()
+    pg.clock.fast_forward(16000)
+    check(f"{label} hidden after reload", pg.locator('a[href="/tailscale"]').count() == 0
+          and stats.locator("a").count() == 3)
+    check(f"{label} no hidden status requests", len(requests) == 1)
+
+    pg.goto(BASE + "/tailscale", wait_until="networkidle")
+    check(f"{label} direct access still loads status", len(requests) >= 2 and nav.count() == 0)
+    pg.goto(BASE + "/settings")
+    with pg.expect_request("**/api/tailscale/status"):
+        toggle.click()
+    pg.goto(BASE + "/")
+    pg.get_by_text("Tailscale not installed", exact=True).wait_for()
+    check(f"{label} Tailscale restored", nav.count() == 1 and stats.get_by_text("Tailnet peers").is_visible())
+    with pg.expect_request("**/api/tailscale/status"):
+        pg.clock.fast_forward(16000)
+
+
 def main():
     os.makedirs(SHOTS, exist_ok=True)
     cookie = {"name": "dsd_session", "value": api_cookie(), "domain": "127.0.0.1",
@@ -107,6 +142,7 @@ def main():
                 pg.tap("text=Containers & Stacks")
                 pg.wait_for_timeout(1200)
                 check("iphone390 nav tap reaches /containers", pg.url.rstrip("/").endswith("/containers"), pg.url)
+                check_tailscale_visibility(pg, label)
             ctx.close()
 
         # touch input font-size (iOS zoom guard) — fresh context shows the login page
@@ -137,6 +173,7 @@ def main():
         pg.goto(BASE + "/", wait_until="networkidle", timeout=30000)
         pg.wait_for_timeout(2000)
         pg.screenshot(path=os.path.join(SHOTS, "desktop-overview.png"))
+        check_tailscale_visibility(pg, "desktop")
         ctx.close()
         browser.close()
 
