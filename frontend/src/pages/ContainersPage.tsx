@@ -934,17 +934,24 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
   const deleteStack = async (stack: StackInfo) => {
     const ok = await confirm({
       title: `Delete stack "${stack.name}"?`,
-      description: 'DSD runs compose down for this stack, stopping and removing its containers. The compose files on disk are kept.',
+      description: 'This removes the stack’s containers, Compose files and DSD metadata. Volumes and other files in the stack folder are kept.',
       confirmLabel: 'Delete Stack',
       danger: true,
     });
     if (!ok) return;
     setDeleting(true);
     try {
-      await api(`/api/stacks/${encodeURIComponent(stack.name)}?remove_files=false`, { method: 'DELETE' });
-      toast.success(`Stack "${stack.name}" deleted`);
+      await api(`/api/stacks/${encodeURIComponent(stack.name)}?remove_files=compose`, { method: 'DELETE' });
+      setStacks(current => current?.filter(s => s.name !== stack.name) ?? null);
       setSelectedName(null);
-      await loadStacks(true);
+      const refreshed = await loadStacks(true);
+      if (!refreshed) {
+        toast.error('Could not verify deletion', 'Refresh the stack list to check the result.');
+      } else if (refreshed.some(s => s.name === stack.name)) {
+        toast.error('Could not delete stack', 'The stack is still listed after deletion.');
+      } else {
+        toast.success(`Stack "${stack.name}" deleted`);
+      }
     } catch (err) {
       toast.error('Could not delete stack', getErrorMessage(err));
     } finally {
