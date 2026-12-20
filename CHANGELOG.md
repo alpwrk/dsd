@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.24] - 2026-12-20
+### Fixed
+- **Mobile layout** (`Layout.tsx`, `App.tsx`, `LoginPage.tsx`, `ui.tsx`): app shells now use `h-dvh` instead of `100vh` so content is no longer hidden/jumping under the iOS Safari URL bar; modals use `92dvh` and respect `env(safe-area-inset-bottom)`; header respects `safe-area-inset-top` (with `viewport-fit=cover`).
+- **iOS focus zoom** (`index.css`): on touch devices (`pointer: coarse`) inputs render at 16px (was 12px, which made Safari auto-zoom the page on focus) and controls grow to tappable sizes; mobile nav rows are taller, hamburger/close hit areas enlarged. Desktop/mouse unchanged.
+- **Runtimes header** (`ContainersPage.tsx`): wrapped with a gap so the count no longer collides with the label on narrow screens.
+- **Website fonts** (`site/index.html`, `site/fonts/`): the landing page now bundles the same SF Mono files the dashboard ships (`@font-face` for 400/500/600/700) instead of naming SF Mono without shipping it, so non-Apple devices render in SF Mono too.
+
+### Added
+- **Website screenshot** (`site/ipad-dashboard.png`): dashboard overview framed in a transparent-background iPad, directly under the install command (regenerate with `tests/make_ipad_shot.py`).
+- **CI** (`.github/workflows/ci.yml`, `tests/mobile_e2e.py`): cloud build of frontend + backend with Playwright mobile-viewport checks (390/360/820px, all routes) — no compilation on the dev machine.
+
 ## [0.1.23] - 2026-12-20
 ### Changed
 - **Sidebar collapse button** (`Layout.tsx`): reverted the wider hit area to the original size.
