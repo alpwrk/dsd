@@ -131,6 +131,27 @@ if [ -n "$out" ] && [ "$out" != "-" ]; then cat "$src" > "$out"; else cat "$src"
 EOF
 chmod +x "$MOCKBIN/curl" "$MOCKBIN/wget"
 
+# Mock systemctl: logs every invocation; is-active succeeds only when
+# MOCK_SYSTEMCTL_ACTIVE=1 (simulating an already-declared NixOS unit).
+cat > "$MOCKBIN/systemctl" <<'EOF'
+#!/bin/sh
+printf 'systemctl %s\n' "$*" >> "${MOCK_LOG:-/dev/null}"
+case "$*" in
+    *is-active*) [ "${MOCK_SYSTEMCTL_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
+    *restart*) exit "${MOCK_SYSTEMCTL_RESTART_RC:-0}" ;;
+    *) exit 0 ;;
+esac
+EOF
+chmod +x "$MOCKBIN/systemctl"
+
+# Fake NixOS os-release (installer reads $DSD_OS_RELEASE instead of /etc/os-release).
+cat > "$FIX/os-release-nixos" <<'EOF'
+NAME="NixOS"
+ID=nixos
+ID_LIKE=""
+PRETTY_NAME="NixOS 24.11 (Vicuna)"
+EOF
+
 # Mock uname (unsupported-arch test).
 UNAMEBIN="$TMP/unamebin"; mkdir -p "$UNAMEBIN"
 printf '#!/bin/sh\necho sparc\n' > "$UNAMEBIN/uname"; chmod +x "$UNAMEBIN/uname"
@@ -318,6 +339,68 @@ chmod +x "$TSBIN/tailscale"
 env PATH="$TSBIN:$PATH" \
     sh "$INSTALLER" --dry-run --no-service --port 9000 --prefix "$TMP/p20" --state-dir "$TMP/s20" >"$TMP/t20.out" 2>&1; _rc=$?
 check "tailscale binary IP printed in summary" sh -c "test $_rc -eq 0 && grep -qF 'http://100.88.77.66:9000' '$TMP/t20.out'"
+
+# T21: NixOS dry-run with --service prints a declarative snippet, writes no /etc unit
+DSD_OS_RELEASE="$FIX/os-release-nixos" \
+    sh "$INSTALLER" --dry-run --service --port 8555 --prefix "$TMP/p21" --state-dir "$TMP/s21" >"$TMP/t21.out" 2>&1; _rc=$?
+check "nixos dry-run exits 0" test "$_rc" = 0
+check "nixos dry-run prints declarative snippet" has "systemd.services.dsd" "$TMP/t21.out"
+check "nixos dry-run snippet uses resolved prefix" has "$TMP/p21/dsd --host" "$TMP/t21.out"
+check "nixos dry-run snippet uses requested port" has "port 8555" "$TMP/t21.out"
+check "nixos dry-run points at nixos-rebuild" has "nixos-rebuild switch" "$TMP/t21.out"
+check_not "nixos dry-run would not write /etc unit" has "would write /etc/systemd/system" "$TMP/t21.out"
+check "nixos dry-run creates no snippet file" test ! -e "$TMP/s21/dsd-nixos.nix"
+
+# T22: NixOS first install (unit not active): binary + snippet file, no enable, no /etc write
+env PATH="$MOCKBIN:$PATH" MOCK_LOG="$TMP/t22.log" MOCK_SYSTEMCTL_ACTIVE=0 FIX_DIR="$FIX" \
+    DSD_OS_RELEASE="$FIX/os-release-nixos" \
+    sh "$INSTALLER" --yes --service --port 8555 --prefix "$TMP/p22" --state-dir "$TMP/s22" >"$TMP/t22.out" 2>&1; _rc=$?
+check "nixos first install exits 0" test "$_rc" = 0
+check "nixos first install installs the binary" test -x "$TMP/p22/dsd"
+check "nixos first install writes the snippet file" test -s "$TMP/s22/dsd-nixos.nix"
+check "nixos snippet declares systemd.services.dsd" has "systemd.services.dsd" "$TMP/s22/dsd-nixos.nix"
+check "nixos snippet has the full ExecStart line" has "ExecStart = \"$TMP/p22/dsd --host 0.0.0.0 --port 8555" "$TMP/s22/dsd-nixos.nix"
+check "nixos first install summary says ACTION REQUIRED" has "ACTION REQUIRED" "$TMP/t22.out"
+check "nixos first install output points at nixos-rebuild" has "sudo nixos-rebuild switch" "$TMP/t22.out"
+check_not "nixos first install never enables a unit" grep -q "systemctl enable" "$TMP/t22.log"
+check_not "nixos first install never writes /etc/systemd" has "/etc/systemd/system/dsd.service" "$TMP/t22.out"
+
+# T23: NixOS re-run with identical parameters, unit active: snippet unchanged, restart only
+md5sum "$TMP/s22/dsd-nixos.nix" > "$TMP/t23.before"
+env PATH="$MOCKBIN:$PATH" MOCK_LOG="$TMP/t23.log" MOCK_SYSTEMCTL_ACTIVE=1 FIX_DIR="$FIX" \
+    DSD_OS_RELEASE="$FIX/os-release-nixos" \
+    sh "$INSTALLER" --yes --service --port 8555 --prefix "$TMP/p22" --state-dir "$TMP/s22" >"$TMP/t23.out" 2>&1; _rc=$?
+md5sum "$TMP/s22/dsd-nixos.nix" > "$TMP/t23.after"
+check "nixos identical re-run exits 0" test "$_rc" = 0
+check "nixos identical re-run leaves the snippet unchanged" cmp -s "$TMP/t23.before" "$TMP/t23.after"
+check "nixos identical re-run restarts the service" has "systemctl restart dsd.service" "$TMP/t23.log"
+check "nixos identical re-run reports the restart" has "restarted to pick up the new binary" "$TMP/t23.out"
+check_not "nixos identical re-run needs no rebuild" has "ACTION REQUIRED" "$TMP/t23.out"
+
+# T24: NixOS re-run with a changed port, unit active: snippet updated + rebuild notice + restart
+env PATH="$MOCKBIN:$PATH" MOCK_LOG="$TMP/t24.log" MOCK_SYSTEMCTL_ACTIVE=1 FIX_DIR="$FIX" \
+    DSD_OS_RELEASE="$FIX/os-release-nixos" \
+    sh "$INSTALLER" --yes --service --port 8666 --prefix "$TMP/p22" --state-dir "$TMP/s22" >"$TMP/t24.out" 2>&1; _rc=$?
+check "nixos changed-port re-run exits 0" test "$_rc" = 0
+check "nixos changed-port snippet has the new port" has "port 8666" "$TMP/s22/dsd-nixos.nix"
+check "nixos changed-port re-run warns the snippet changed" has "snippet changed" "$TMP/t24.out"
+check "nixos changed-port re-run still restarts the service" has "systemctl restart dsd.service" "$TMP/t24.log"
+
+# T25: NixOS uninstall dry-run: no /etc removal attempted, rebuild instructions printed
+DSD_OS_RELEASE="$FIX/os-release-nixos" \
+    sh "$INSTALLER" --uninstall --dry-run --prefix "$TMP/p22" --state-dir "$TMP/s22" >"$TMP/t25.out" 2>&1; _rc=$?
+check "nixos uninstall dry-run exits 0" test "$_rc" = 0
+check "nixos uninstall dry-run explains the declarative unit" has "NixOS detected" "$TMP/t25.out"
+check "nixos uninstall dry-run points at nixos-rebuild" has "nixos-rebuild switch" "$TMP/t25.out"
+check_not "nixos uninstall dry-run does not rm /etc unit" has "rm -f /etc/systemd/system/dsd.service" "$TMP/t25.out"
+check "nixos uninstall dry-run removed nothing" test -x "$TMP/p22/dsd"
+
+# T26: NixOS manual mode (--no-service) is untouched by the service branch
+DSD_OS_RELEASE="$FIX/os-release-nixos" \
+    sh "$INSTALLER" --dry-run --no-service --prefix "$TMP/p26" --state-dir "$TMP/s26" >"$TMP/t26.out" 2>&1; _rc=$?
+check "nixos manual dry-run exits 0" test "$_rc" = 0
+check "nixos manual dry-run prints the manual run command" has "manual run command would be" "$TMP/t26.out"
+check_not "nixos manual dry-run prints no snippet" has "systemd.services.dsd" "$TMP/t26.out"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then

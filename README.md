@@ -16,6 +16,17 @@ curl -fsSL https://dsd.pskv.cc/install.sh | sh
 
 Useful flags: `--dry-run`, `--yes`, `--version <ver>`, `--no-service`, `--uninstall`. Run `sh install.sh --help` for all options.
 
+### NixOS (beta)
+
+NixOS's `/etc` is read-only, so the installer cannot write a systemd unit there. On NixOS it installs the binary and data as usual, then writes a ready-to-paste declarative snippet to `/var/lib/dsd/dsd-nixos.nix`. Add it to your configuration (or import it from your own module) and rebuild:
+
+```sh
+sudo nixos-rebuild switch
+systemctl status dsd        # once the snippet is in your configuration
+```
+
+Re-running the installer on NixOS updates the binary and restarts the service; if you changed `--port`/`--host`/`--prefix`/`--state-dir`, it also updates the snippet and tells you a rebuild is needed. In-dashboard self-update works as usual (declare the service once, updates restart it). Until the snippet is declared, start DSD manually with the command the installer prints, or pass `--no-service`, or provide the installer's dependencies with `nix-shell -p curl gnutar gzip coreutils`.
+
 ## Build from source
 
 Requires Rust (stable) and Node.js.
