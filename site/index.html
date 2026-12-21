@@ -262,15 +262,245 @@
         border-color: var(--fg);
       }
 
-      /* Dashboard screenshot in a transparent-background iPad frame */
+      /* Dashboard screenshot + tablet frame as a single interactive entity */
       .device-shot {
         margin: 44px 0 0;
       }
 
-      .device-shot img {
+      .tablet-trigger {
+        position: relative;
+        display: block;
+        width: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: zoom-in;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      .tablet-trigger:focus-visible {
+        outline: 1px solid var(--accent);
+        outline-offset: 6px;
+      }
+
+      .tablet-trigger-media {
+        position: relative;
+        display: block;
+        width: 100%;
+        transition:
+          transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+          filter 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 0.14s ease-out;
+        filter: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.45));
+      }
+
+      .tablet-trigger.is-focused .tablet-trigger-media {
+        opacity: 0;
+      }
+
+      .tablet-trigger img {
         display: block;
         width: 100%;
         height: auto;
+        user-select: none;
+        -webkit-user-select: none;
+        pointer-events: none;
+      }
+
+      .tablet-matte-hint {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0;
+        -webkit-mask-image: url("/ipad-dashboard.png");
+        mask-image: url("/ipad-dashboard.png");
+        -webkit-mask-size: 100% 100%;
+        mask-size: 100% 100%;
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        background: radial-gradient(
+          ellipse 72% 72% at 50% 24%,
+          rgba(255, 255, 255, 0.06) 0%,
+          rgba(255, 255, 255, 0.015) 45%,
+          rgba(255, 255, 255, 0) 78%
+        );
+        transition: opacity 0.24s ease-out;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .tablet-trigger:hover .tablet-trigger-media,
+        .tablet-trigger:focus-visible .tablet-trigger-media {
+          transform: translateY(-2px) scale(1.012);
+          filter: drop-shadow(0 22px 44px rgba(0, 0, 0, 0.68));
+        }
+
+        .tablet-trigger:hover .tablet-matte-hint,
+        .tablet-trigger:focus-visible .tablet-matte-hint {
+          opacity: 1;
+        }
+      }
+
+      /* Focused tablet modal */
+      .tablet-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-items: center;
+        padding: clamp(20px, 4vw, 52px);
+        overflow: hidden;
+      }
+
+      .tablet-modal:focus {
+        outline: none;
+      }
+
+      .tablet-modal[hidden] {
+        display: none;
+      }
+
+      .tablet-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(4, 4, 5, 0.86);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        opacity: 0;
+        transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .tablet-modal[data-open="true"] .tablet-backdrop {
+        opacity: 1;
+      }
+
+      .tablet-close {
+        position: fixed;
+        top: max(18px, env(safe-area-inset-top));
+        right: max(18px, env(safe-area-inset-right));
+        z-index: 2;
+        padding: 7px 12px;
+        border: 1px solid var(--line-strong);
+        background: rgba(10, 10, 10, 0.78);
+        color: var(--fg-2);
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        opacity: 0;
+        transform: translateY(-4px);
+        transition:
+          opacity 0.24s ease-out,
+          transform 0.24s ease-out,
+          color 0.12s ease-out,
+          border-color 0.12s ease-out,
+          background-color 0.12s ease-out;
+      }
+
+      .tablet-modal[data-open="true"] .tablet-close {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .tablet-close:hover {
+        color: var(--fg);
+        border-color: var(--fg-2);
+        background: rgba(17, 17, 17, 0.92);
+      }
+
+      .tablet-close .esc-hint {
+        color: var(--fg-3);
+        margin-left: 6px;
+      }
+
+      @media (hover: none), (max-width: 600px) {
+        .tablet-close .esc-hint {
+          display: none;
+        }
+      }
+
+      .tablet-stage {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        display: grid;
+        place-items: center;
+        perspective: 1250px;
+        perspective-origin: 50% 50%;
+      }
+
+      .tablet-entity {
+        position: relative;
+        width: min(100%, 1120px, calc(84dvh * 2048 / 1448));
+        aspect-ratio: 2048 / 1448;
+        transform-style: preserve-3d;
+        transform-origin: center center;
+        will-change: transform;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: manipulation;
+        --mx: 50%;
+        --my: 38%;
+        --shade-deg: 135deg;
+        --matte-opacity: 0.22;
+        --sd-x: 0px;
+        --sd-y: 28px;
+        filter:
+          drop-shadow(var(--sd-x) var(--sd-y) 54px rgba(0, 0, 0, 0.82))
+          drop-shadow(0 8px 18px rgba(0, 0, 0, 0.56));
+      }
+
+      .tablet-entity-img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-user-drag: none;
+      }
+
+      /* Matte anodized / anti-glare diffused hover lighting clipped strictly
+         to the tablet's alpha silhouette so the frame + screen act as one object. */
+      .tablet-matte {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        -webkit-mask-image: url("/ipad-dashboard.png");
+        mask-image: url("/ipad-dashboard.png");
+        -webkit-mask-size: 100% 100%;
+        mask-size: 100% 100%;
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        opacity: var(--matte-opacity);
+        background-image:
+          radial-gradient(
+            ellipse 70% 70% at var(--mx) var(--my),
+            rgba(255, 255, 255, 0.095) 0%,
+            rgba(255, 255, 255, 0.036) 36%,
+            rgba(255, 255, 255, 0) 74%
+          ),
+          linear-gradient(
+            var(--shade-deg),
+            rgba(255, 255, 255, 0.045) 0%,
+            rgba(255, 255, 255, 0) 40%,
+            rgba(0, 0, 0, 0.2) 100%
+          );
+        transition: opacity 0.22s ease-out;
+      }
+
+      body.tablet-modal-open {
+        overflow: hidden;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tablet-trigger-media,
+        .tablet-matte-hint,
+        .tablet-backdrop,
+        .tablet-close,
+        .tablet-matte {
+          transition: none !important;
+        }
       }
 
       /* Footer */
@@ -321,6 +551,14 @@
 
         .install-cmd {
           font-size: 12px;
+        }
+
+        .tablet-modal {
+          padding: 16px;
+        }
+
+        .tablet-entity {
+          width: min(100%, calc(84dvh * 2048 / 1448));
         }
       }
     </style>
@@ -383,16 +621,62 @@
         </div>
 
         <figure class="device-shot">
+          <button
+            type="button"
+            class="tablet-trigger"
+            id="tablet-trigger"
+            aria-label="Focus dashboard preview"
+            aria-haspopup="dialog"
+            aria-controls="tablet-modal"
+          >
+            <span class="tablet-trigger-media">
+              <img
+                src="/ipad-dashboard.png"
+                alt="dsd dashboard overview shown on an iPad"
+                width="2048"
+                height="1448"
+                loading="lazy"
+                draggable="false"
+              />
+              <span class="tablet-matte-hint" aria-hidden="true"></span>
+            </span>
+          </button>
+        </figure>
+      </div>
+    </main>
+
+    <div
+      class="tablet-modal"
+      id="tablet-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="dsd dashboard preview"
+      tabindex="-1"
+      data-open="false"
+      hidden
+    >
+      <div class="tablet-backdrop" id="tablet-backdrop" aria-hidden="true"></div>
+      <button
+        type="button"
+        class="tablet-close"
+        id="tablet-close"
+        aria-label="Close preview"
+      >close<span class="esc-hint">[esc]</span></button>
+      <div class="tablet-stage" id="tablet-stage">
+        <div class="tablet-entity" id="tablet-entity">
           <img
+            class="tablet-entity-img"
             src="/ipad-dashboard.png"
             alt="dsd dashboard overview shown on an iPad"
             width="2048"
             height="1448"
-            loading="lazy"
+            decoding="async"
+            draggable="false"
           />
-        </figure>
+          <span class="tablet-matte" aria-hidden="true"></span>
+        </div>
       </div>
-    </main>
+    </div>
 
     <footer>
       <div class="wrap foot">
@@ -449,6 +733,384 @@
             navigator.clipboard.writeText(cmd).then(markCopied, fallbackCopy);
           } else {
             fallbackCopy();
+          }
+        });
+
+        /* Interactive tablet preview modal with 3D perspective matte hover */
+        var trigger = document.getElementById("tablet-trigger");
+        var modal = document.getElementById("tablet-modal");
+        var closeBtn = document.getElementById("tablet-close");
+        var entity = document.getElementById("tablet-entity");
+
+        var hoverDesktopMQ = window.matchMedia(
+          "(hover: hover) and (pointer: fine)"
+        );
+        var reducedMotionMQ = window.matchMedia(
+          "(prefers-reduced-motion: reduce)"
+        );
+
+        var isOpen = false;
+        var isAnimating = false;
+        var isClosing = false;
+        var closeTimer = null;
+        var rafId = null;
+        var lastTime = 0;
+        var baseRect = null;
+        var savedPaddingRight = "";
+
+        var MAX_RX = 8;
+        var MAX_RY = 10;
+
+        var target = { rx: 0, ry: 0, mx: 50, my: 38, sheen: 0.22, hover: 0, nx: 0, ny: -0.3 };
+        var current = { rx: 0, ry: 0, mx: 50, my: 38, sheen: 0.22, hover: 0, nx: 0, ny: -0.3 };
+
+        function canTilt() {
+          return hoverDesktopMQ.matches && !reducedMotionMQ.matches;
+        }
+
+        function measureBaseRect() {
+          var prev = entity.style.transform;
+          var prevTransition = entity.style.transition;
+          entity.style.transition = "none";
+          entity.style.transform = "none";
+          baseRect = entity.getBoundingClientRect();
+          entity.style.transform = prev;
+          entity.style.transition = prevTransition;
+        }
+
+        function getFlipTransform(fromRect, toRect) {
+          var fromCx = fromRect.left + fromRect.width / 2;
+          var fromCy = fromRect.top + fromRect.height / 2;
+          var toCx = toRect.left + toRect.width / 2;
+          var toCy = toRect.top + toRect.height / 2;
+          var dx = fromCx - toCx;
+          var dy = fromCy - toCy;
+          var s = toRect.width > 0 ? fromRect.width / toRect.width : 1;
+          return (
+            "translate3d(" +
+            dx.toFixed(2) +
+            "px, " +
+            dy.toFixed(2) +
+            "px, 0) scale(" +
+            s.toFixed(4) +
+            ")"
+          );
+        }
+
+        function applyTiltVars() {
+          var scale = 1 + current.hover * 0.014;
+          var liftZ = current.hover * 18;
+          entity.style.transform =
+            "translate3d(0, 0, " +
+            liftZ.toFixed(2) +
+            "px) rotateX(" +
+            current.rx.toFixed(3) +
+            "deg) rotateY(" +
+            current.ry.toFixed(3) +
+            "deg) scale(" +
+            scale.toFixed(4) +
+            ")";
+
+          var sdX = current.ry * 1.6;
+          var sdY = 28 - current.rx * 1.2;
+          var shadeDeg =
+            Math.atan2(-current.nx, current.ny) * (180 / Math.PI);
+
+          entity.style.setProperty("--mx", current.mx.toFixed(2) + "%");
+          entity.style.setProperty("--my", current.my.toFixed(2) + "%");
+          entity.style.setProperty("--matte-opacity", current.sheen.toFixed(3));
+          entity.style.setProperty("--shade-deg", shadeDeg.toFixed(1) + "deg");
+          entity.style.setProperty("--sd-x", sdX.toFixed(1) + "px");
+          entity.style.setProperty("--sd-y", sdY.toFixed(1) + "px");
+        }
+
+        function resetTiltState() {
+          target.rx = 0;
+          target.ry = 0;
+          target.mx = 50;
+          target.my = 38;
+          target.sheen = 0.22;
+          target.hover = 0;
+          target.nx = 0;
+          target.ny = -0.3;
+          current.rx = 0;
+          current.ry = 0;
+          current.mx = 50;
+          current.my = 38;
+          current.sheen = 0.22;
+          current.hover = 0;
+          current.nx = 0;
+          current.ny = -0.3;
+          entity.style.setProperty("--mx", "50%");
+          entity.style.setProperty("--my", "38%");
+          entity.style.setProperty("--matte-opacity", "0.22");
+          entity.style.setProperty("--shade-deg", "180deg");
+          entity.style.setProperty("--sd-x", "0px");
+          entity.style.setProperty("--sd-y", "28px");
+        }
+
+        function stopRaf() {
+          if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          lastTime = 0;
+        }
+
+        function tick(now) {
+          if (!isOpen || isAnimating) {
+            stopRaf();
+            return;
+          }
+          var dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 1 / 60;
+          lastTime = now;
+          var alpha = 1 - Math.exp(-11 * dt);
+
+          current.rx += (target.rx - current.rx) * alpha;
+          current.ry += (target.ry - current.ry) * alpha;
+          current.mx += (target.mx - current.mx) * alpha;
+          current.my += (target.my - current.my) * alpha;
+          current.sheen += (target.sheen - current.sheen) * alpha;
+          current.hover += (target.hover - current.hover) * alpha;
+          current.nx += (target.nx - current.nx) * alpha;
+          current.ny += (target.ny - current.ny) * alpha;
+
+          applyTiltVars();
+
+          var settled =
+            Math.abs(target.rx - current.rx) < 0.01 &&
+            Math.abs(target.ry - current.ry) < 0.01 &&
+            Math.abs(target.mx - current.mx) < 0.05 &&
+            Math.abs(target.my - current.my) < 0.05 &&
+            Math.abs(target.sheen - current.sheen) < 0.004 &&
+            Math.abs(target.hover - current.hover) < 0.004 &&
+            Math.abs(target.nx - current.nx) < 0.004 &&
+            Math.abs(target.ny - current.ny) < 0.004;
+
+          if (settled) {
+            current.rx = target.rx;
+            current.ry = target.ry;
+            current.mx = target.mx;
+            current.my = target.my;
+            current.sheen = target.sheen;
+            current.hover = target.hover;
+            current.nx = target.nx;
+            current.ny = target.ny;
+            applyTiltVars();
+            stopRaf();
+            return;
+          }
+
+          rafId = requestAnimationFrame(tick);
+        }
+
+        function kickRaf() {
+          if (rafId === null && isOpen && !isAnimating && canTilt()) {
+            lastTime = 0;
+            rafId = requestAnimationFrame(tick);
+          }
+        }
+
+        function lockScroll() {
+          var sbw = window.innerWidth - document.documentElement.clientWidth;
+          savedPaddingRight = document.body.style.paddingRight;
+          if (sbw > 0) {
+            document.body.style.paddingRight = sbw + "px";
+          }
+          document.body.classList.add("tablet-modal-open");
+        }
+
+        function unlockScroll() {
+          document.body.classList.remove("tablet-modal-open");
+          document.body.style.paddingRight = savedPaddingRight;
+        }
+
+        function openModal(e) {
+          if (isOpen) return;
+          if (closeTimer) {
+            clearTimeout(closeTimer);
+            closeTimer = null;
+          }
+          stopRaf();
+          resetTiltState();
+
+          var viaKeyboard = !e || e.detail === 0;
+          var fromRect = trigger.getBoundingClientRect();
+          isOpen = true;
+          isAnimating = true;
+
+          lockScroll();
+          trigger.classList.add("is-focused");
+          modal.hidden = false;
+
+          entity.style.transition = "none";
+          entity.style.transform = "none";
+          baseRect = entity.getBoundingClientRect();
+
+          function focusOnOpen() {
+            if (viaKeyboard) {
+              closeBtn.focus({ preventScroll: true });
+            } else {
+              modal.focus({ preventScroll: true });
+            }
+          }
+
+          if (reducedMotionMQ.matches) {
+            modal.setAttribute("data-open", "true");
+            isAnimating = false;
+            focusOnOpen();
+            return;
+          }
+
+          entity.style.transform = getFlipTransform(fromRect, baseRect);
+          void entity.offsetWidth;
+
+          requestAnimationFrame(function () {
+            if (!isOpen) return;
+            modal.setAttribute("data-open", "true");
+            entity.style.transition =
+              "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)";
+            entity.style.transform = "translate3d(0, 0, 0) scale(1)";
+
+            closeTimer = setTimeout(function () {
+              closeTimer = null;
+              if (!isOpen) return;
+              entity.style.transition = "none";
+              isAnimating = false;
+              measureBaseRect();
+            }, 400);
+          });
+
+          focusOnOpen();
+        }
+
+        function finishClose() {
+          modal.hidden = true;
+          modal.setAttribute("data-open", "false");
+          entity.style.transition = "none";
+          entity.style.transform = "";
+          resetTiltState();
+          trigger.classList.remove("is-focused");
+          unlockScroll();
+          isOpen = false;
+          isAnimating = false;
+          isClosing = false;
+          baseRect = null;
+          trigger.focus({ preventScroll: true });
+        }
+
+        function closeModal() {
+          if (!isOpen || isClosing) return;
+          if (closeTimer) {
+            clearTimeout(closeTimer);
+            closeTimer = null;
+          }
+          stopRaf();
+          isClosing = true;
+
+          if (reducedMotionMQ.matches) {
+            finishClose();
+            return;
+          }
+
+          isAnimating = true;
+          var toRect = trigger.getBoundingClientRect();
+          measureBaseRect();
+          var fromRect = baseRect || entity.getBoundingClientRect();
+
+          modal.setAttribute("data-open", "false");
+          entity.style.transition =
+            "transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)";
+          entity.style.transform = getFlipTransform(toRect, fromRect);
+
+          closeTimer = setTimeout(function () {
+            closeTimer = null;
+            finishClose();
+          }, 310);
+        }
+
+        function handlePointerMove(e) {
+          if (!isOpen || isAnimating || isClosing || !canTilt()) return;
+          if (!baseRect) measureBaseRect();
+
+          var cx = baseRect.left + baseRect.width / 2;
+          var cy = baseRect.top + baseRect.height / 2;
+          var halfW = Math.max(baseRect.width / 2, 1);
+          var halfH = Math.max(baseRect.height / 2, 1);
+
+          var nx = (e.clientX - cx) / halfW;
+          var ny = (e.clientY - cy) / halfH;
+
+          var inside = Math.abs(nx) <= 1.08 && Math.abs(ny) <= 1.08;
+          if (!inside) {
+            target.rx = 0;
+            target.ry = 0;
+            target.mx = 50;
+            target.my = 38;
+            target.sheen = 0.22;
+            target.hover = 0;
+            target.nx = 0;
+            target.ny = -0.3;
+            kickRaf();
+            return;
+          }
+
+          nx = Math.max(-1, Math.min(1, nx));
+          ny = Math.max(-1, Math.min(1, ny));
+
+          target.ry = nx * MAX_RY;
+          target.rx = -ny * MAX_RX;
+          target.mx = 50 + nx * 42;
+          target.my = 50 + ny * 42;
+          target.sheen = 0.92;
+          target.hover = 1;
+          target.nx = nx;
+          target.ny = ny;
+          kickRaf();
+        }
+
+        function handlePointerLeave() {
+          if (!isOpen || isAnimating || isClosing || !canTilt()) return;
+          target.rx = 0;
+          target.ry = 0;
+          target.mx = 50;
+          target.my = 38;
+          target.sheen = 0.22;
+          target.hover = 0;
+          target.nx = 0;
+          target.ny = -0.3;
+          kickRaf();
+        }
+
+        trigger.addEventListener("click", openModal);
+        closeBtn.addEventListener("click", closeModal);
+
+        modal.addEventListener("click", function (e) {
+          if (
+            !e.target.closest("#tablet-entity") &&
+            !e.target.closest("#tablet-close")
+          ) {
+            closeModal();
+          }
+        });
+
+        modal.addEventListener("pointermove", handlePointerMove);
+        modal.addEventListener("pointerleave", handlePointerLeave);
+
+        document.addEventListener("keydown", function (e) {
+          if (!isOpen) return;
+          if (e.key === "Escape") {
+            e.preventDefault();
+            closeModal();
+          } else if (e.key === "Tab") {
+            e.preventDefault();
+            closeBtn.focus();
+          }
+        });
+
+        window.addEventListener("resize", function () {
+          if (isOpen && !isAnimating) {
+            measureBaseRect();
           }
         });
       })();
