@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronRight,
+  ClipboardPaste,
   Container,
   Copy,
   Download,
@@ -185,11 +186,6 @@ function formatSize(bytes: number, partial?: boolean): string {
   return partial ? `≥ ${text}` : text;
 }
 
-function sharePct(size: number, total: number): number {
-  if (total <= 0 || size <= 0) return 0;
-  return Math.min(100, Math.max(0, (size / total) * 100));
-}
-
 function formatModified(ms: number): string {
   if (!ms) return '—';
   const d = new Date(ms);
@@ -207,6 +203,25 @@ function parentPath(path: string): string {
   if (path === '/' || !path) return '/';
   const idx = path.lastIndexOf('/');
   return idx <= 0 ? '/' : path.slice(0, idx);
+}
+
+function canDropInternalIntoDir(
+  payload: InternalDragPayload | null,
+  destAccount: string,
+  destPath: string,
+): boolean {
+  if (!payload || payload.paths.length === 0) return false;
+  if (payload.sourceAccount !== destAccount && (isContainerKey(payload.sourceAccount) || isContainerKey(destAccount))) {
+    return false;
+  }
+  const cleanDest = destPath === '/' ? '/' : destPath.replace(/\/+$/, '');
+  return payload.paths.some((p) => {
+    const cleanSrc = p === '/' ? '/' : p.replace(/\/+$/, '');
+    if (cleanSrc === cleanDest) return false;
+    if (cleanDest.startsWith(`${cleanSrc}/`)) return false;
+    if (payload.sourceAccount === destAccount && parentPath(cleanSrc) === cleanDest) return false;
+    return true;
+  });
 }
 
 function segmentsOf(path: string): Array<{ label: string; path: string }> {
@@ -256,6 +271,9 @@ export function FilesPage() {
     touchActivity,
     queueUploads,
     lastUploadCompletedAt,
+    clipboard,
+    copyToClipboard,
+    getActiveClipboard,
   } = useFileManager();
 
   const containerActive = isContainerKey(activeAccount);
@@ -378,11 +396,18 @@ export function FilesPage() {
   }, [activeAccount, tab?.id, currentPath, showHidden, sortKey, sortDir, debouncedFilter, refreshNonce, lastUploadCompletedAt, searchParams]);
 
   const entries = data?.entries ?? [];
-  const maxEntrySize = data?.max_entry_size ?? 0;
   const totalSizeBytes = data?.total_size_bytes ?? 0;
 
-  /* Selection & preview */
+  /* Selection & preview (single focus + Windows-style multi-select) */
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const selectedPathsRef = useRef<Set<string>>(selectedPaths);
+  selectedPathsRef.current = selectedPaths;
+  const lastAnchorPathRef = useRef<string | null>(null);
+  const scrollPaneRef = useRef<HTMLDivElement>(null);
+  const marqueeActiveRef = useRef(false);
+  const suppressClickRef = useRef(false);
+  const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewData, setPreviewData] = useState<FilePreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -393,6 +418,14 @@ export function FilesPage() {
     () => entries.find((e) => e.path === selectedPath) ?? null,
     [entries, selectedPath],
   );
+  const selectedEntries = useMemo(
+    () => entries.filter((e) => selectedPaths.has(e.path)),
+    [entries, selectedPaths],
+  );
+  const selectedTotalBytes = useMemo(
+    () => selectedEntries.reduce((acc, e) => acc + (e.size || 0), 0),
+    [selectedEntries],
+  );
   const imageEntries = useMemo(
     () => entries.filter((e) => e.is_image && e.kind === 'file'),
     [entries],
@@ -400,7 +433,10 @@ export function FilesPage() {
 
   useEffect(() => {
     setSelectedPath(null);
+    setSelectedPaths(new Set());
+    lastAnchorPathRef.current = null;
     setPreviewOpen(false);
+    setMarquee(null);
   }, [activeAccount, activeTab?.id, currentPath]);
 
   useEffect(() => {
@@ -428,14 +464,165 @@ export function FilesPage() {
   }, [previewOpen, selectedEntry, activeAccount]);
 
   const selectEntry = useCallback(
-    (entry: FileEntry, openPreview?: boolean) => {
+    (entry: FileEntry, openPreview?: boolean, ev?: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }) => {
       touchActivity();
+      if (ev?.shiftKey && lastAnchorPathRef.current) {
+        const anchorIdx = entries.findIndex((x) => x.path === lastAnchorPathRef.current);
+        const curIdx = entries.findIndex((x) => x.path === entry.path);
+        if (anchorIdx !== -1 && curIdx !== -1) {
+          const [lo, hi] = anchorIdx < curIdx ? [anchorIdx, curIdx] : [curIdx, anchorIdx];
+          const next = new Set(ev.ctrlKey || ev.metaKey ? selectedPaths : []);
+          for (let i = lo; i <= hi; i += 1) next.add(entries[i].path);
+          setSelectedPaths(next);
+          setSelectedPath(entry.path);
+          setPreviewOpen(false);
+          return;
+        }
+      }
+      if (ev?.ctrlKey || ev?.metaKey) {
+        const next = new Set(selectedPaths);
+        if (next.has(entry.path)) {
+          next.delete(entry.path);
+          setSelectedPath(next.size > 0 ? Array.from(next)[next.size - 1] : null);
+        } else {
+          next.add(entry.path);
+          setSelectedPath(entry.path);
+          lastAnchorPathRef.current = entry.path;
+        }
+        setSelectedPaths(next);
+        setPreviewOpen(false);
+        return;
+      }
       setSelectedPath(entry.path);
+      setSelectedPaths(new Set([entry.path]));
+      lastAnchorPathRef.current = entry.path;
       if (openPreview === true) setPreviewOpen(true);
       else if (openPreview === false) setPreviewOpen(false);
       else if (entry.kind !== 'dir') setPreviewOpen(true);
     },
-    [touchActivity],
+    [entries, selectedPaths, touchActivity],
+  );
+
+  // Windows Explorer-style rubber-band / marquee multi-object selector.
+  // Works on empty canvas AND on any universal (non-handle) part of a file row/tile.
+  // Only the icon/name handle (`[data-drag-handle="true"]`) initiates file drag.
+  const handlePanePointerDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const pane = scrollPaneRef.current;
+      if (!pane) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      // Ignore clicks on buttons, inputs, links, headers, menu items, or the file's drag handle (icon/name).
+      if (target.closest('button, input, textarea, select, a, thead, [role="menuitem"], [data-drag-handle="true"]')) return;
+      const onItem = Boolean(target.closest('[data-file-path]'));
+      // Ignore scrollbar clicks.
+      const paneRect = pane.getBoundingClientRect();
+      if (e.clientX >= paneRect.left + pane.clientWidth || e.clientY >= paneRect.top + pane.clientHeight) return;
+
+      const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      const baseSelection = additive ? new Set(selectedPaths) : new Set<string>();
+      const startContentX = e.clientX - paneRect.left + pane.scrollLeft;
+      const startContentY = e.clientY - paneRect.top + pane.scrollTop;
+      let latestClientX = e.clientX;
+      let latestClientY = e.clientY;
+      let started = false;
+      let autoScrollRaf: number | null = null;
+
+      e.preventDefault();
+
+      const updateSelection = () => {
+        const rect = pane.getBoundingClientRect();
+        const curContentX = Math.max(0, Math.min(pane.scrollWidth, latestClientX - rect.left + pane.scrollLeft));
+        const curContentY = Math.max(0, Math.min(pane.scrollHeight, latestClientY - rect.top + pane.scrollTop));
+        const left = Math.min(startContentX, curContentX);
+        const top = Math.min(startContentY, curContentY);
+        const width = Math.abs(curContentX - startContentX);
+        const height = Math.abs(curContentY - startContentY);
+
+        if (!started) {
+          if (width < 4 && height < 4) return;
+          started = true;
+          marqueeActiveRef.current = true;
+          setPreviewOpen(false);
+        }
+
+        setMarquee({ left, top, width, height });
+
+        // Compute marquee rect in viewport coordinates for accurate hit-testing across list & grid.
+        const viewLeft = rect.left + (left - pane.scrollLeft);
+        const viewTop = rect.top + (top - pane.scrollTop);
+        const viewRight = viewLeft + Math.max(1, width);
+        const viewBottom = viewTop + Math.max(1, height);
+
+        const next = new Set(baseSelection);
+        let lastHit: string | null = null;
+        const items = pane.querySelectorAll<HTMLElement>('[data-file-path]');
+        items.forEach((el) => {
+          const path = el.dataset.filePath;
+          if (!path) return;
+          const r = el.getBoundingClientRect();
+          const overlaps = r.left < viewRight && r.right > viewLeft && r.top < viewBottom && r.bottom > viewTop;
+          if (overlaps) {
+            if (additive && baseSelection.has(path) && (e.ctrlKey || e.metaKey)) next.delete(path);
+            else next.add(path);
+            lastHit = path;
+          }
+        });
+        setSelectedPaths(next);
+        if (lastHit) setSelectedPath(lastHit);
+        else if (!additive && next.size === 0) setSelectedPath(null);
+      };
+
+      const stepAutoScroll = () => {
+        if (!marqueeActiveRef.current) return;
+        const rect = pane.getBoundingClientRect();
+        const edge = 36;
+        let dy = 0;
+        if (latestClientY < rect.top + edge) dy = -Math.ceil(((rect.top + edge - latestClientY) / edge) * 14);
+        else if (latestClientY > rect.bottom - edge) dy = Math.ceil(((latestClientY - (rect.bottom - edge)) / edge) * 14);
+        if (dy !== 0) {
+          pane.scrollTop += dy;
+          updateSelection();
+        }
+        autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+      };
+
+      const onMove = (ev: MouseEvent) => {
+        latestClientX = ev.clientX;
+        latestClientY = ev.clientY;
+        const wasStarted = started;
+        updateSelection();
+        if (!wasStarted && started) {
+          autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        if (autoScrollRaf !== null) {
+          window.cancelAnimationFrame(autoScrollRaf);
+          autoScrollRaf = null;
+        }
+        if (started) {
+          marqueeActiveRef.current = false;
+          setMarquee(null);
+          suppressClickRef.current = true;
+          window.setTimeout(() => {
+            suppressClickRef.current = false;
+          }, 0);
+        } else if (!additive && !onItem) {
+          setSelectedPaths(new Set());
+          setSelectedPath(null);
+          setPreviewOpen(false);
+        }
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [selectedPaths],
   );
 
   const openEntry = useCallback(
@@ -494,11 +681,13 @@ export function FilesPage() {
 
   /* Context menus */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
+  const [paneContextMenu, setPaneContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabId: string; path: string } | null>(null);
   useEffect(() => {
-    if (!contextMenu && !tabContextMenu) return;
+    if (!contextMenu && !paneContextMenu && !tabContextMenu) return;
     const close = () => {
       setContextMenu(null);
+      setPaneContextMenu(null);
       setTabContextMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -510,7 +699,7 @@ export function FilesPage() {
       window.removeEventListener('click', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [contextMenu, tabContextMenu]);
+  }, [contextMenu, paneContextMenu, tabContextMenu]);
 
   /* Modals: new folder / rename / move-copy */
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -528,6 +717,7 @@ export function FilesPage() {
 
   useEffect(() => {
     setContextMenu(null);
+    setPaneContextMenu(null);
     setTabContextMenu(null);
     setNewFolderOpen(false);
     setRenameTarget(null);
@@ -664,6 +854,84 @@ export function FilesPage() {
     [activeAccount],
   );
 
+  const copyEntryToClipboard = useCallback(
+    (entry?: FileEntry) => {
+      setContextMenu(null);
+      const liveSel = selectedPathsRef.current;
+      const targets = entry
+        ? (liveSel.has(entry.path) && liveSel.size > 1 ? Array.from(liveSel) : [entry.path])
+        : Array.from(liveSel);
+      if (targets.length === 0) return;
+      if (containerActive) {
+        const bad = targets.some((p) => {
+          const found = entries.find((e) => e.path === p);
+          return found && !['dir', 'file'].includes(found.kind);
+        });
+        if (bad) {
+          toast.error('Copy unavailable', 'Cannot copy links or special files');
+          return;
+        }
+      }
+      copyToClipboard(activeAccount, targets);
+      toast.success(`Copied ${targets.length} item${targets.length > 1 ? 's' : ''}`);
+    },
+    [activeAccount, containerActive, copyToClipboard, entries, toast],
+  );
+
+  const pasteDisabledReason = useMemo(() => {
+    if (!clipboard) return 'Clipboard is empty';
+    if (!writable) return changeReason || 'Destination is read-only';
+    if (
+      clipboard.sourceAccount !== activeAccount &&
+      (isContainerKey(clipboard.sourceAccount) || isContainerKey(activeAccount))
+    ) {
+      return 'Cannot paste across containers';
+    }
+    return undefined;
+  }, [activeAccount, changeReason, clipboard, writable]);
+
+  const pasteFromClipboard = useCallback(
+    async (destinationDir: string) => {
+      setContextMenu(null);
+      setPaneContextMenu(null);
+      const active = getActiveClipboard();
+      if (!active) return;
+      if (
+        active.sourceAccount !== activeAccount &&
+        (isContainerKey(active.sourceAccount) || isContainerKey(activeAccount))
+      ) {
+        toast.error('Paste unavailable', 'Choose a destination in the same container.');
+        return;
+      }
+      if (!writable) {
+        toast.error('Paste unavailable', changeReason || 'Destination is read-only');
+        return;
+      }
+      const cleanDest = destinationDir === '/' ? '/' : destinationDir.replace(/\/+$/, '');
+      const validPaths = active.paths.filter((p) => {
+        const cleanSrc = p === '/' ? '/' : p.replace(/\/+$/, '');
+        if (cleanDest.startsWith(`${cleanSrc}/`)) return false;
+        return true;
+      });
+      if (validPaths.length === 0) {
+        toast.info('Nothing to paste', 'Choose a different folder');
+        return;
+      }
+      try {
+        await api(`${filesBase(activeAccount)}/copy`, {
+          method: 'POST',
+          body: { account: activeAccount, paths: validPaths, destination: cleanDest },
+        });
+        touchActivity();
+        toast.success(`Pasted ${validPaths.length} item${validPaths.length > 1 ? 's' : ''}`, cleanDest);
+        refreshListing();
+      } catch (err) {
+        toast.error('Paste failed', getErrorMessage(err));
+      }
+    },
+    [activeAccount, changeReason, getActiveClipboard, refreshListing, toast, touchActivity, writable],
+  );
+
   const copyEntryPath = useCallback(
     (entry: FileEntry) => {
       setContextMenu(null);
@@ -687,6 +955,7 @@ export function FilesPage() {
   const [acctDropIdx, setAcctDropIdx] = useState<number | null>(null);
 
   const dragCounterRef = useRef(0);
+  const dropTargetRef = useRef<string | null>(null);
   const internalDragRef = useRef<InternalDragPayload | null>(null);
   const tabDragIdxRef = useRef<number | null>(null);
   const acctDragIdxRef = useRef<number | null>(null);
@@ -737,8 +1006,14 @@ export function FilesPage() {
     setSpringFolder(null);
   }, []);
 
+  const setDropTargetSync = useCallback((next: string | null) => {
+    dropTargetRef.current = next;
+    setDropTarget(next);
+  }, []);
+
   const resetAllDragState = useCallback(() => {
     dragCounterRef.current = 0;
+    dropTargetRef.current = null;
     internalDragRef.current = null;
     tabDragIdxRef.current = null;
     acctDragIdxRef.current = null;
@@ -821,23 +1096,120 @@ export function FilesPage() {
             : `Moved ${validPaths.length} item${validPaths.length > 1 ? 's' : ''}`,
           `${destAccount}:${cleanDest}`,
         );
+        if (mode === 'move' && sourceAccount === activeAccount) {
+          const moved = new Set(validPaths);
+          setSelectedPaths((prev) => {
+            const next = new Set(prev);
+            moved.forEach((p) => next.delete(p));
+            return next;
+          });
+          setSelectedPath((prev) => (prev && moved.has(prev) ? null : prev));
+          setPreviewOpen((open) => (open && selectedPath && moved.has(selectedPath) ? false : open));
+        }
         refreshListing();
       } catch (err) {
         toast.error(mode === 'copy' ? 'Copy failed' : 'Move failed', getErrorMessage(err));
       }
     },
-    [toast, refreshListing, touchActivity],
+    [activeAccount, toast, refreshListing, selectedPath, touchActivity],
+  );
+
+  const deleteSelectedEntries = useCallback(async () => {
+    const targets = selectedEntries.filter((e) => !entryReason(e));
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      await deleteEntry(targets[0]);
+      return;
+    }
+    const ok = await confirm({
+      title: `Delete ${targets.length} selected items?`,
+      description: `This permanently deletes ${targets.length} items in ${currentPath}.`,
+      confirmLabel: `Delete ${targets.length}`,
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api(`${filesBase(activeAccount)}/delete`, {
+        method: 'POST',
+        body: { account: activeAccount, paths: targets.map((t) => t.path) },
+      });
+      touchActivity();
+      toast.success('Deleted', `${targets.length} items`);
+      setSelectedPaths(new Set());
+      setSelectedPath(null);
+      setPreviewOpen(false);
+      refreshListing();
+    } catch (err) {
+      toast.error('Delete failed', getErrorMessage(err));
+    }
+  }, [activeAccount, confirm, currentPath, deleteEntry, entryReason, refreshListing, selectedEntries, toast, touchActivity]);
+
+  const draggingPathSet = useMemo(
+    () => (draggingInternal && draggingInternal.sourceAccount === activeAccount ? new Set(draggingInternal.paths) : null),
+    [activeAccount, draggingInternal],
   );
 
   const startEntryDrag = useCallback(
     (entry: FileEntry, e: DragEvent) => {
-      const payload: InternalDragPayload = { sourceAccount: activeAccount, paths: [entry.path] };
+      const liveSel = selectedPathsRef.current;
+      const paths = liveSel.has(entry.path) && liveSel.size > 1
+        ? Array.from(liveSel)
+        : [entry.path];
+      const payload: InternalDragPayload = { sourceAccount: activeAccount, paths };
       internalDragRef.current = payload;
       setDraggingInternal(payload);
       setDragCopyMode(copyOnly || e.ctrlKey || e.altKey);
       e.dataTransfer.effectAllowed = 'copyMove';
       e.dataTransfer.setData(INTERNAL_DRAG_MIME, JSON.stringify(payload));
-      e.dataTransfer.setData('text/plain', entry.path);
+      e.dataTransfer.setData('text/plain', paths.join('\n'));
+
+      // Show a crisp stacked drag ghost reflecting the full group count.
+      if (typeof document !== 'undefined' && typeof e.dataTransfer.setDragImage === 'function') {
+        const ghost = document.createElement('div');
+        ghost.style.position = 'fixed';
+        ghost.style.top = '-9999px';
+        ghost.style.left = '-9999px';
+        ghost.style.pointerEvents = 'none';
+        ghost.style.zIndex = '9999';
+        ghost.style.display = 'inline-flex';
+        ghost.style.alignItems = 'center';
+        ghost.style.gap = '8px';
+        ghost.style.padding = '7px 10px';
+        ghost.style.background = '#111111';
+        ghost.style.border = '1px solid #2563eb';
+        ghost.style.color = '#ffffff';
+        ghost.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+        ghost.style.fontSize = '12px';
+        ghost.style.lineHeight = '1';
+        ghost.style.maxWidth = '280px';
+        ghost.style.whiteSpace = 'nowrap';
+        if (paths.length > 1) {
+          ghost.style.boxShadow = '4px 4px 0 0 #000000, 5px 5px 0 0 #2563eb';
+          const badge = document.createElement('span');
+          badge.textContent = String(paths.length);
+          badge.style.display = 'inline-flex';
+          badge.style.alignItems = 'center';
+          badge.style.justifyContent = 'center';
+          badge.style.minWidth = '20px';
+          badge.style.height = '18px';
+          badge.style.padding = '0 5px';
+          badge.style.background = '#2563eb';
+          badge.style.color = '#ffffff';
+          badge.style.fontSize = '11px';
+          badge.style.fontWeight = '600';
+          ghost.appendChild(badge);
+          const label = document.createElement('span');
+          label.textContent = `${entry.name} + ${paths.length - 1} more`;
+          label.style.overflow = 'hidden';
+          label.style.textOverflow = 'ellipsis';
+          ghost.appendChild(label);
+        } else {
+          ghost.textContent = entry.name;
+        }
+        document.body.appendChild(ghost);
+        e.dataTransfer.setDragImage(ghost, 14, 16);
+        window.requestAnimationFrame(() => ghost.remove());
+      }
     },
     [activeAccount, copyOnly],
   );
@@ -905,7 +1277,7 @@ export function FilesPage() {
   const feedSpringFolder = useCallback(
     (folderPath: string, clientX: number, clientY: number) => {
       const payload = internalDragRef.current;
-      if (payload && payload.paths.some((p) => p === folderPath || folderPath.startsWith(`${p}/`))) {
+      if (payload && !canDropInternalIntoDir(payload, activeAccount, folderPath)) {
         clearSpring();
         return;
       }
@@ -923,18 +1295,21 @@ export function FilesPage() {
         springKeyRef.current = null;
         springAnchorRef.current = null;
         setSpringFolder(null);
-        setDropTarget(null);
+        setDropTargetSync(null);
         navigate(activeAccount, folderPath);
       }, SPRING_DELAY_MS);
     },
-    [activeAccount, clearSpring, navigate],
+    [activeAccount, clearSpring, navigate, setDropTargetSync],
   );
 
   const onPaneDragEnter = (e: DragEvent) => {
     if (!isFileDrag(e)) return;
-    e.preventDefault();
+    const isExt = hasExternalFiles(e);
+    const targetDir = dropTargetRef.current ?? currentPath;
+    const canDrop = isExt || canDropInternalIntoDir(internalDragRef.current, activeAccount, targetDir);
+    if (canDrop) e.preventDefault();
     dragCounterRef.current += 1;
-    setDragOverPane(true);
+    setDragOverPane(canDrop);
     setDragCopyMode(copyOnly || e.ctrlKey || e.altKey);
   };
   const onPaneDragLeave = (e: DragEvent) => {
@@ -943,24 +1318,37 @@ export function FilesPage() {
     if (dragCounterRef.current <= 0) {
       dragCounterRef.current = 0;
       setDragOverPane(false);
-      setDropTarget(null);
+      setDropTargetSync(null);
       clearSpring();
     }
   };
   const onPaneDragOver = (e: DragEvent) => {
     if (!isFileDrag(e)) return;
+    const isExt = hasExternalFiles(e);
+    const targetDir = dropTargetRef.current ?? currentPath;
+    const canDrop = isExt || canDropInternalIntoDir(internalDragRef.current, activeAccount, targetDir);
+    if (!canDrop) {
+      setDragOverPane(false);
+      e.dataTransfer.dropEffect = 'none';
+      return;
+    }
     e.preventDefault();
+    setDragOverPane(true);
     const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
     setDragCopyMode(copy);
-    e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
+    e.dataTransfer.dropEffect = isExt ? 'copy' : copy ? 'copy' : 'move';
   };
   const onPaneDrop = (e: DragEvent) => {
     if (!isFileDrag(e)) return;
-    e.preventDefault();
-    const targetDir = dropTarget ?? currentPath;
+    const targetDir = dropTargetRef.current ?? currentPath;
     const copy = copyOnly || e.ctrlKey || e.altKey;
     const internal = readInternalPayload(e);
     const extFiles = Array.from(e.dataTransfer.files ?? []);
+    if (internal && !canDropInternalIntoDir(internal, activeAccount, targetDir)) {
+      resetAllDragState();
+      return;
+    }
+    e.preventDefault();
     resetAllDragState();
     if (internal) {
       void transferItems(internal, targetDir, activeAccount, copy ? 'copy' : 'move');
@@ -980,6 +1368,16 @@ export function FilesPage() {
       if (newFolderOpen || renameTarget || moveTarget) return;
 
       if (e.key === 'Escape') {
+        if (marqueeActiveRef.current) {
+          marqueeActiveRef.current = false;
+          setMarquee(null);
+          return;
+        }
+        if (selectedPaths.size > 1) {
+          setSelectedPaths(new Set());
+          setSelectedPath(null);
+          return;
+        }
         setPreviewOpen(false);
         setContextMenu(null);
         setTabContextMenu(null);
@@ -987,6 +1385,32 @@ export function FilesPage() {
         return;
       }
       if (!activeAccount) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        if (entries.length > 0) {
+          e.preventDefault();
+          setSelectedPaths(new Set(entries.map((x) => x.path)));
+          setSelectedPath(entries[0].path);
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        const textSel = window.getSelection()?.toString() ?? '';
+        if (!textSel && selectedPathsRef.current.size > 0) {
+          e.preventDefault();
+          copyEntryToClipboard();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (getActiveClipboard()) {
+          e.preventDefault();
+          void pasteFromClipboard(currentPath);
+        }
+        return;
+      }
 
       if (e.key === ' ' || e.code === 'Space') {
         if (selectedEntry) {
@@ -1027,9 +1451,9 @@ export function FilesPage() {
         openRename(selectedEntry);
         return;
       }
-      if (e.key === 'Delete' && selectedEntry && !selectedReason) {
+      if (e.key === 'Delete' && (selectedPaths.size > 1 || (selectedEntry && !selectedReason))) {
         e.preventDefault();
-        void deleteEntry(selectedEntry);
+        void deleteSelectedEntries();
         return;
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1041,14 +1465,21 @@ export function FilesPage() {
             ? Math.min(entries.length - 1, curIdx + 1)
             : Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
         setSelectedPath(entries[nextIdx].path);
+        setSelectedPaths(new Set([entries[nextIdx].path]));
+        lastAnchorPathRef.current = entries[nextIdx].path;
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [
     activeAccount,
+    copyEntryToClipboard,
+    currentPath,
+    getActiveClipboard,
+    pasteFromClipboard,
     selectedReason,
-    deleteEntry,
+    deleteSelectedEntries,
+    selectedPaths,
     entries,
     goUp,
     moveTarget,
@@ -1140,10 +1571,15 @@ export function FilesPage() {
                     return;
                   }
                   if (!isFileDrag(e)) return;
+                  const isExt = hasExternalFiles(e);
+                  if (!isExt && !canDropInternalIntoDir(internalDragRef.current, username, wsActivePath)) {
+                    e.dataTransfer.dropEffect = 'none';
+                    return;
+                  }
                   e.preventDefault();
                   const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
                   setDragCopyMode(copy);
-                  e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
+                  e.dataTransfer.dropEffect = isExt ? 'copy' : copy ? 'copy' : 'move';
                   armAccountDwell(username);
                 }}
                 onDragLeave={(e) => {
@@ -1161,10 +1597,14 @@ export function FilesPage() {
                     return;
                   }
                   if (!isFileDrag(e)) return;
-                  e.preventDefault();
                   const copy = copyOnly || e.ctrlKey || e.altKey;
                   const internal = readInternalPayload(e);
                   const extFiles = Array.from(e.dataTransfer.files ?? []);
+                  if (internal && !canDropInternalIntoDir(internal, username, wsActivePath)) {
+                    resetAllDragState();
+                    return;
+                  }
+                  e.preventDefault();
                   resetAllDragState();
                   if (internal) {
                     void transferItems(internal, wsActivePath, username, copy ? 'copy' : 'move');
@@ -1251,10 +1691,15 @@ export function FilesPage() {
                     return;
                   }
                   if (!isFileDrag(e)) return;
+                  const isExt = hasExternalFiles(e);
+                  if (!isExt && !canDropInternalIntoDir(internalDragRef.current, activeAccount, ft.currentPath)) {
+                    e.dataTransfer.dropEffect = 'none';
+                    return;
+                  }
                   e.preventDefault();
                   const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
                   setDragCopyMode(copy);
-                  e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
+                  e.dataTransfer.dropEffect = isExt ? 'copy' : copy ? 'copy' : 'move';
                   armTabDwell(ft.id);
                 }}
                 onDragLeave={(e) => {
@@ -1272,10 +1717,14 @@ export function FilesPage() {
                     return;
                   }
                   if (!isFileDrag(e)) return;
-                  e.preventDefault();
                   const copy = copyOnly || e.ctrlKey || e.altKey;
                   const internal = readInternalPayload(e);
                   const extFiles = Array.from(e.dataTransfer.files ?? []);
+                  if (internal && !canDropInternalIntoDir(internal, activeAccount, ft.currentPath)) {
+                    resetAllDragState();
+                    return;
+                  }
+                  e.preventDefault();
                   resetAllDragState();
                   if (internal) {
                     void transferItems(internal, ft.currentPath, activeAccount, copy ? 'copy' : 'move');
@@ -1539,6 +1988,22 @@ export function FilesPage() {
               </Button>
             </>
           )}
+          {clipboard && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={Boolean(pasteDisabledReason)}
+              title={pasteDisabledReason || `Paste ${clipboard.paths.length} item${clipboard.paths.length > 1 ? 's' : ''}`}
+              icon={ClipboardPaste}
+              aria-label="Paste"
+              className="max-sm:order-3 max-sm:px-2.5"
+              onClick={() => void pasteFromClipboard(currentPath)}
+            >
+              <span className="max-sm:hidden">
+                Paste{clipboard.paths.length > 1 ? ` (${clipboard.paths.length})` : ''}
+              </span>
+            </Button>
+          )}
           <Button
             size="sm"
             variant="secondary"
@@ -1581,15 +2046,22 @@ export function FilesPage() {
                   }}
                   onDragEnter={(e) => {
                     if (!isFileDrag(e)) return;
+                    const isExt = hasExternalFiles(e);
+                    if (!isExt && !canDropInternalIntoDir(internalDragRef.current, activeAccount, root.path)) return;
                     e.preventDefault();
                     armRootDwell(root.path);
                   }}
                   onDragOver={(e) => {
                     if (!isFileDrag(e)) return;
+                    const isExt = hasExternalFiles(e);
+                    if (!isExt && !canDropInternalIntoDir(internalDragRef.current, activeAccount, root.path)) {
+                      e.dataTransfer.dropEffect = 'none';
+                      return;
+                    }
                     e.preventDefault();
                     const copy = Boolean(internalDragRef.current) && (copyOnly || e.ctrlKey || e.altKey);
                     setDragCopyMode(copy);
-                    e.dataTransfer.dropEffect = hasExternalFiles(e) ? 'copy' : copy ? 'copy' : 'move';
+                    e.dataTransfer.dropEffect = isExt ? 'copy' : copy ? 'copy' : 'move';
                     armRootDwell(root.path);
                   }}
                   onDragLeave={(e) => {
@@ -1599,11 +2071,15 @@ export function FilesPage() {
                   }}
                   onDrop={(e) => {
                     if (!isFileDrag(e)) return;
-                    e.preventDefault();
-                    e.stopPropagation();
                     const copy = copyOnly || e.ctrlKey || e.altKey;
                     const internal = readInternalPayload(e);
                     const extFiles = Array.from(e.dataTransfer.files ?? []);
+                    if (internal && !canDropInternalIntoDir(internal, activeAccount, root.path)) {
+                      resetAllDragState();
+                      return;
+                    }
+                    e.preventDefault();
+                    e.stopPropagation();
                     resetAllDragState();
                     if (internal) {
                       void transferItems(internal, root.path, activeAccount, copy ? 'copy' : 'move');
@@ -1659,11 +2135,37 @@ export function FilesPage() {
           )}
 
           <div
+            ref={scrollPaneRef}
+            onMouseDown={handlePanePointerDown}
+            onContextMenu={(ev) => {
+              if (!clipboard) return;
+              const target = ev.target as HTMLElement | null;
+              if (target?.closest('[data-file-path], button, input, select, a, thead')) return;
+              ev.preventDefault();
+              setContextMenu(null);
+              setPaneContextMenu({
+                x: Math.max(8, Math.min(ev.clientX, window.innerWidth - 220)),
+                y: Math.max(8, Math.min(ev.clientY, window.innerHeight - 120)),
+              });
+            }}
             className={classNames(
-              'scroll-pane min-h-0 flex-1 overflow-auto transition-opacity duration-150 ease-out',
+              'scroll-pane relative min-h-0 flex-1 overflow-auto pb-16 transition-opacity duration-150 ease-out',
+              marquee && 'select-none',
               loading && data ? 'opacity-60' : 'opacity-100',
             )}
           >
+            {marquee && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute z-30 border border-[#2563eb]/90 bg-[#2563eb]/20"
+                style={{
+                  left: marquee.left,
+                  top: marquee.top,
+                  width: marquee.width,
+                  height: marquee.height,
+                }}
+              />
+            )}
             {loading && !data ? (
               <div className="space-y-2 p-4">
                 {containerActive && (
@@ -1722,17 +2224,24 @@ export function FilesPage() {
                       entry={entry}
                       account={activeAccount}
                       uiScale={uiScale}
-                      maxEntrySize={maxEntrySize}
-                      selected={selectedPath === entry.path}
+                      selected={selectedPaths.has(entry.path)}
+                      dragging={Boolean(draggingPathSet?.has(entry.path))}
                       dropTarget={dropTarget === entry.path}
                       springActive={springFolder === entry.path}
-                      onSelect={() => selectEntry(entry)}
+                      onSelect={(ev) => {
+                        if (suppressClickRef.current) return;
+                        selectEntry(entry, undefined, ev);
+                      }}
                       onOpen={() => openEntry(entry)}
                       onDragStartEntry={(ev) => startEntryDrag(entry, ev)}
                       onDragEndEntry={resetAllDragState}
                       onContextMenu={(ev) => {
                         ev.preventDefault();
-                        setSelectedPath(entry.path);
+                        if (!selectedPaths.has(entry.path)) {
+                          setSelectedPath(entry.path);
+                          setSelectedPaths(new Set([entry.path]));
+                          lastAnchorPathRef.current = entry.path;
+                        }
                         setContextMenu({
                           x: Math.max(8, Math.min(ev.clientX, window.innerWidth - 240)),
                           y: Math.max(8, Math.min(ev.clientY, window.innerHeight - 280)),
@@ -1744,16 +2253,23 @@ export function FilesPage() {
                       onRename={() => openRename(entry)}
                       onDelete={() => void deleteEntry(entry)}
                       onDragEnterFolder={() => {
-                        if (entry.kind === 'dir') setDropTarget(entry.path);
+                        if (entry.kind === 'dir' && (!internalDragRef.current || canDropInternalIntoDir(internalDragRef.current, activeAccount, entry.path))) {
+                          setDropTargetSync(entry.path);
+                        }
                       }}
                       onDragOverFolder={(ev) => {
                         if (entry.kind === 'dir') {
-                          setDropTarget(entry.path);
+                          if (internalDragRef.current && !canDropInternalIntoDir(internalDragRef.current, activeAccount, entry.path)) {
+                            ev.dataTransfer.dropEffect = 'none';
+                            if (dropTargetRef.current === entry.path) setDropTargetSync(null);
+                            return;
+                          }
+                          setDropTargetSync(entry.path);
                           feedSpringFolder(entry.path, ev.clientX, ev.clientY);
                         }
                       }}
                       onDragLeaveFolder={() => {
-                        if (dropTarget === entry.path) setDropTarget(null);
+                        if (dropTargetRef.current === entry.path) setDropTargetSync(null);
                         if (springKeyRef.current === entry.path) clearSpring();
                       }}
                     />
@@ -1768,17 +2284,24 @@ export function FilesPage() {
                     entry={entry}
                     account={activeAccount}
                     uiScale={uiScale}
-                    maxEntrySize={maxEntrySize}
-                    selected={selectedPath === entry.path}
+                    selected={selectedPaths.has(entry.path)}
+                    dragging={Boolean(draggingPathSet?.has(entry.path))}
                     dropTarget={dropTarget === entry.path}
                     springActive={springFolder === entry.path}
-                    onSelect={() => selectEntry(entry)}
+                    onSelect={(ev) => {
+                      if (suppressClickRef.current) return;
+                      selectEntry(entry, undefined, ev);
+                    }}
                     onOpen={() => openEntry(entry)}
                     onDragStartEntry={(ev) => startEntryDrag(entry, ev)}
                     onDragEndEntry={resetAllDragState}
                     onContextMenu={(ev) => {
                       ev.preventDefault();
-                      setSelectedPath(entry.path);
+                      if (!selectedPaths.has(entry.path)) {
+                        setSelectedPath(entry.path);
+                        setSelectedPaths(new Set([entry.path]));
+                        lastAnchorPathRef.current = entry.path;
+                      }
                       setContextMenu({
                         x: Math.max(8, Math.min(ev.clientX, window.innerWidth - 240)),
                         y: Math.max(8, Math.min(ev.clientY, window.innerHeight - 280)),
@@ -1786,16 +2309,23 @@ export function FilesPage() {
                       });
                     }}
                     onDragEnterFolder={() => {
-                      if (entry.kind === 'dir') setDropTarget(entry.path);
+                      if (entry.kind === 'dir' && (!internalDragRef.current || canDropInternalIntoDir(internalDragRef.current, activeAccount, entry.path))) {
+                        setDropTargetSync(entry.path);
+                      }
                     }}
                     onDragOverFolder={(ev) => {
                       if (entry.kind === 'dir') {
-                        setDropTarget(entry.path);
+                        if (internalDragRef.current && !canDropInternalIntoDir(internalDragRef.current, activeAccount, entry.path)) {
+                          ev.dataTransfer.dropEffect = 'none';
+                          if (dropTargetRef.current === entry.path) setDropTargetSync(null);
+                          return;
+                        }
+                        setDropTargetSync(entry.path);
                         feedSpringFolder(entry.path, ev.clientX, ev.clientY);
                       }
                     }}
                     onDragLeaveFolder={() => {
-                      if (dropTarget === entry.path) setDropTarget(null);
+                      if (dropTargetRef.current === entry.path) setDropTargetSync(null);
                       if (springKeyRef.current === entry.path) clearSpring();
                     }}
                   />
@@ -1811,9 +2341,56 @@ export function FilesPage() {
                 ? `${data.filtered_count} / ${data.total_count} items`
                 : `${data ? data.total_count : entries.length} items`}
             </span>
-            <span className="tnum text-[#b3b3b3]">{formatBytes(totalSizeBytes)}</span>
-            {selectedEntry && <span className="hidden min-w-0 truncate text-[#8c8c8c] sm:block">{selectedEntry.path}</span>}
+            <span className="tnum text-[#b3b3b3]">
+              {selectedPaths.size > 1
+                ? `${selectedPaths.size} selected · ${formatBytes(selectedTotalBytes)}`
+                : formatBytes(totalSizeBytes)}
+            </span>
+            {selectedPaths.size <= 1 && selectedEntry && (
+              <span className="hidden min-w-0 truncate text-[#8c8c8c] sm:block">{selectedEntry.path}</span>
+            )}
             <span className="flex-1" />
+            {selectedPaths.size > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyEntryToClipboard()}
+                  className="text-[#b3b3b3] hover:text-white"
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const txt = selectedEntries.map((x) => x.path).join('\n');
+                    void copyText(txt).then((ok) => {
+                      if (ok) toast.success(`Copied ${selectedEntries.length} paths`);
+                    });
+                  }}
+                  className="text-[#b3b3b3] hover:text-white"
+                >
+                  Copy paths
+                </button>
+                <button
+                  type="button"
+                  disabled={!writable}
+                  onClick={() => void deleteSelectedEntries()}
+                  className="text-[#e57376] hover:text-[#f59ea0] disabled:opacity-40"
+                >
+                  Delete ({selectedPaths.size})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPaths(new Set());
+                    setSelectedPath(null);
+                  }}
+                  className="text-[#8c8c8c] hover:text-white"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
             {draggingInternal && (
               <span className="text-[#60a5fa]">
                 {dragCopyMode ? 'Copy' : 'Move'} {draggingInternal.paths.length} item
@@ -1822,14 +2399,14 @@ export function FilesPage() {
             )}
           </div>
 
-          {/* Drop overlay */}
-          {dragOverPane && !dropTarget && (
+          {/* Drop overlay (only shown for external uploads or internal drags from a different folder) */}
+          {dragOverPane && !dropTarget && (!draggingInternal || canDropInternalIntoDir(draggingInternal, activeAccount, currentPath)) && (
             <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center border border-dashed border-[#2563eb] bg-[#2563eb]/10">
               <div className="flex items-center gap-2 bg-[#000000]/90 px-4 py-2 text-xs font-medium text-white">
                 {draggingInternal ? (
                   <>
                     <Move className="size-4 text-[#60a5fa]" />
-                    {dragCopyMode ? 'Copy' : 'Move'} to <span className="mono text-[#93c5fd]">{activeAccount}:{currentPath}</span>
+                    {dragCopyMode ? 'Copy' : 'Move'} {draggingInternal.paths.length > 1 ? `${draggingInternal.paths.length} items ` : ''}to <span className="mono text-[#93c5fd]">{activeAccount}:{currentPath}</span>
                   </>
                 ) : (
                   <>
@@ -1845,7 +2422,7 @@ export function FilesPage() {
               {draggingInternal ? (
                 <>
                   <Move className="size-4 text-[#60a5fa]" />
-                  {dragCopyMode ? 'Copy' : 'Move'} to <span className="mono text-[#93c5fd]">{dropTarget}</span>
+                  {dragCopyMode ? 'Copy' : 'Move'} {draggingInternal.paths.length > 1 ? `${draggingInternal.paths.length} items ` : ''}to <span className="mono text-[#93c5fd]">{dropTarget}</span>
                 </>
               ) : (
                 <>
@@ -1929,10 +2506,43 @@ export function FilesPage() {
           <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Move} label="Move to…" onClick={() => openMove(contextMenu.entry, 'move')} />
           <MenuItem
             disabledReason={containerActive && !['dir', 'file'].includes(contextMenu.entry.kind) ? 'Cannot copy links or special files' : undefined}
-            icon={Copy} label="Copy" onClick={() => openMove(contextMenu.entry, 'copy')} />
+            icon={Copy}
+            label={selectedPaths.has(contextMenu.entry.path) && selectedPaths.size > 1 ? `Copy (${selectedPaths.size})` : 'Copy'}
+            onClick={() => copyEntryToClipboard(contextMenu.entry)}
+          />
+          {clipboard && (
+            <MenuItem
+              disabledReason={pasteDisabledReason}
+              icon={ClipboardPaste}
+              label={
+                contextMenu.entry.kind === 'dir'
+                  ? `Paste into ${contextMenu.entry.name}${clipboard.paths.length > 1 ? ` (${clipboard.paths.length})` : ''}`
+                  : `Paste${clipboard.paths.length > 1 ? ` (${clipboard.paths.length})` : ''}`
+              }
+              onClick={() => void pasteFromClipboard(contextMenu.entry.kind === 'dir' ? contextMenu.entry.path : currentPath)}
+            />
+          )}
           <MenuItem icon={Copy} label="Copy path" onClick={() => copyEntryPath(contextMenu.entry)} />
           <div className="my-1 border-t border-white/[0.08]" />
           <MenuItem disabledReason={entryReason(contextMenu.entry)} icon={Trash2} label="Delete" danger onClick={() => void deleteEntry(contextMenu.entry)} />
+        </div>
+      )}
+
+      {/* ---------- Empty pane context menu ---------- */}
+      {paneContextMenu && clipboard && (
+        <div
+          role="menu"
+          aria-label="Folder actions"
+          className="fixed z-50 w-[200px] border border-white/[0.12] bg-[#111111] py-1"
+          style={{ left: paneContextMenu.x, top: paneContextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <MenuItem
+            disabledReason={pasteDisabledReason}
+            icon={ClipboardPaste}
+            label={`Paste${clipboard.paths.length > 1 ? ` (${clipboard.paths.length})` : ''}`}
+            onClick={() => void pasteFromClipboard(currentPath)}
+          />
         </div>
       )}
 
@@ -2140,7 +2750,7 @@ function EntryIcon({ entry, className }: { entry: FileEntry; className?: string 
 }
 
 interface EntryHandlers {
-  onSelect: () => void;
+  onSelect: (e: React.MouseEvent) => void;
   onOpen: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onDragStartEntry: (e: DragEvent) => void;
@@ -2154,8 +2764,8 @@ function ListRow({
   entry,
   account,
   uiScale,
-  maxEntrySize,
   selected,
+  dragging,
   dropTarget,
   springActive,
   onSelect,
@@ -2174,8 +2784,8 @@ function ListRow({
   entry: FileEntry;
   account: string;
   uiScale: FileUiScale;
-  maxEntrySize: number;
   selected: boolean;
+  dragging: boolean;
   dropTarget: boolean;
   springActive: boolean;
   onDownload: () => void;
@@ -2184,16 +2794,13 @@ function ListRow({
   onDelete: () => void;
 }) {
   const sc = UI_SCALE_STYLES[uiScale];
-  const barPct = sharePct(entry.size, maxEntrySize);
   return (
     <tr
-      draggable
+      data-file-path={entry.path}
       aria-selected={selected}
       onClick={onSelect}
       onDoubleClick={onOpen}
       onContextMenu={onContextMenu}
-      onDragStart={onDragStartEntry}
-      onDragEnd={onDragEndEntry}
       onDragEnter={(e) => {
         if (entry.kind === 'dir') {
           e.preventDefault();
@@ -2212,23 +2819,31 @@ function ListRow({
         }
       }}
       className={classNames(
-        'group relative cursor-pointer border-b border-white/[0.06] transition-colors duration-120',
+        'group relative cursor-default border-b border-white/[0.06] transition-colors duration-120',
         sc.rowHeight,
         sc.rowText,
         entry.is_hidden && 'opacity-75',
+        dragging && 'opacity-45',
         selected ? 'bg-[#1a1a1a]' : 'hover:bg-[#161616]',
         dropTarget && 'bg-[#2563eb]/15 outline outline-1 outline-[#2563eb]',
         springActive && 'shadow-[inset_0_-2px_0_#2563eb]',
       )}
     >
       <td className="px-3 py-1.5 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div
+          data-drag-handle="true"
+          draggable
+          onDragStart={onDragStartEntry}
+          onDragEnd={onDragEndEntry}
+          className="flex w-[60%] min-w-0 cursor-pointer items-center gap-2.5"
+        >
           {entry.is_image && entry.kind === 'file' ? (
             <img
               src={rawUrl(account, entry.path, false)}
               alt=""
               loading="lazy"
               decoding="async"
+              draggable={false}
               className={classNames('shrink-0 border border-white/[0.1] bg-[#000000] object-cover', sc.rowThumb)}
             />
           ) : (
@@ -2247,15 +2862,7 @@ function ListRow({
         </div>
       </td>
       <td className="tnum whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
-        <div className="flex flex-col items-end gap-1">
-          <span className="whitespace-nowrap text-[#b3b3b3]">{formatSize(entry.size, entry.size_partial)}</span>
-          <div className="hidden h-[2px] w-full max-w-[96px] bg-white/[0.07] sm:block">
-            <div
-              className={classNames('h-full', selected ? 'bg-[#2563eb]' : 'bg-white/[0.28]')}
-              style={{ width: `${entry.size > 0 ? Math.max(3, barPct) : 0}%` }}
-            />
-          </div>
-        </div>
+        <span className="whitespace-nowrap text-[#b3b3b3]">{formatSize(entry.size, entry.size_partial)}</span>
       </td>
       <td className="tnum hidden whitespace-nowrap px-3 py-1.5 text-[#8c8c8c] md:table-cell">
         {formatModified(entry.modified_ms)}
@@ -2279,8 +2886,8 @@ function GridTile({
   entry,
   account,
   uiScale,
-  maxEntrySize,
   selected,
+  dragging,
   dropTarget,
   springActive,
   onSelect,
@@ -2295,25 +2902,22 @@ function GridTile({
   entry: FileEntry;
   account: string;
   uiScale: FileUiScale;
-  maxEntrySize: number;
   selected: boolean;
+  dragging: boolean;
   dropTarget: boolean;
   springActive: boolean;
 }) {
   const sc = UI_SCALE_STYLES[uiScale];
-  const barPct = sharePct(entry.size, maxEntrySize);
   return (
     <div
+      data-file-path={entry.path}
       role="button"
       tabIndex={0}
-      draggable
       aria-selected={selected}
       aria-label={entry.name}
       onClick={onSelect}
       onDoubleClick={onOpen}
       onContextMenu={onContextMenu}
-      onDragStart={onDragStartEntry}
-      onDragEnd={onDragEndEntry}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onOpen();
       }}
@@ -2335,8 +2939,9 @@ function GridTile({
         }
       }}
       className={classNames(
-        'cv-auto relative cursor-pointer border bg-[#0a0a0a] transition-[background-color,border-color] duration-150 ease-out',
+        'cv-auto relative cursor-default border bg-[#0a0a0a] transition-[background-color,border-color] duration-150 ease-out',
         entry.is_hidden && 'opacity-75',
+        dragging && 'opacity-45',
         selected ? 'border-[#2563eb] bg-[#161616]' : 'border-white/[0.09] hover:border-white/[0.2] hover:bg-[#111111]',
         dropTarget && 'border-dashed border-[#2563eb] bg-[#2563eb]/15',
       )}
@@ -2349,24 +2954,41 @@ function GridTile({
       )}
       <div className={classNames('flex items-center justify-center overflow-hidden bg-[#000000]', sc.gridThumbH)}>
         {entry.is_image && entry.kind === 'file' ? (
-          <img src={rawUrl(account, entry.path, false)} alt={entry.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+          <div
+            data-drag-handle="true"
+            draggable
+            onDragStart={onDragStartEntry}
+            onDragEnd={onDragEndEntry}
+            className="h-full w-full cursor-pointer"
+          >
+            <img src={rawUrl(account, entry.path, false)} alt={entry.name} loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
+          </div>
         ) : (
-          <EntryIcon entry={entry} className={classNames(entry.kind === 'dir' ? sc.gridFolder : sc.gridIcon, 'text-[#8c8c8c]')} />
+          <div
+            data-drag-handle="true"
+            draggable
+            onDragStart={onDragStartEntry}
+            onDragEnd={onDragEndEntry}
+            className="inline-flex cursor-pointer items-center justify-center p-1"
+          >
+            <EntryIcon entry={entry} className={classNames(entry.kind === 'dir' ? sc.gridFolder : sc.gridIcon, 'text-[#8c8c8c]')} />
+          </div>
         )}
       </div>
-      <div className="px-2 py-2">
-        <p className={classNames('truncate text-center font-medium text-white', sc.gridText)} title={entry.name}>
+      <div className="px-2 py-2 text-center">
+        <span
+          data-drag-handle="true"
+          draggable
+          onDragStart={onDragStartEntry}
+          onDragEnd={onDragEndEntry}
+          className={classNames('inline-block max-w-full cursor-pointer truncate align-top font-medium text-white', sc.gridText)}
+          title={entry.name}
+        >
           {entry.name}
-        </p>
+        </span>
         <p className={classNames('tnum mt-0.5 text-center text-[#8c8c8c]', sc.gridMeta)}>
           {formatSize(entry.size, entry.size_partial)}
         </p>
-        <div className="mt-1.5 h-[2px] w-full bg-white/[0.07]">
-          <div
-            className={classNames('h-full', selected ? 'bg-[#2563eb]' : 'bg-white/[0.25]')}
-            style={{ width: `${entry.size > 0 ? Math.max(3, barPct) : 0}%` }}
-          />
-        </div>
       </div>
     </div>
   );

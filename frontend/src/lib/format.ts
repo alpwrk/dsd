@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.1.12';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.40';
 
 export function formatBytes(bytes: number | null | undefined, decimals = 1): string {
   if (bytes === null || bytes === undefined || Number.isNaN(bytes)) return '—';

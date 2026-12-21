@@ -595,15 +595,56 @@ pub async fn check_host_packages(state: &AppState) -> HostPackages {
 pub async fn build_updates(state: &AppState, check_remote: bool) -> Vec<UpdateInfo> {
     let containers = containers::list_containers(state).await;
     let cached_all = state.db.list_updates();
-    let mut out = Vec::new();
-    for c in &containers {
-        let cached = cached_all
+    if !check_remote {
+        return containers
             .iter()
-            .find(|u| u.runtime_id == c.runtime_id && u.container_id == c.id);
-        if check_remote {
-            let remote_info = remote_manifest_info(state, &c.image).await;
+            .map(|c| {
+                let cached = cached_all
+                    .iter()
+                    .find(|u| u.runtime_id == c.runtime_id && u.container_id == c.id);
+                UpdateInfo {
+                    runtime_id: c.runtime_id.clone(),
+                    container_id: c.id.clone(),
+                    name: c.name.clone(),
+                    image: c.image.clone(),
+                    engine: c.engine.clone(),
+                    local_digest: cached.and_then(|u| u.local_digest.clone()),
+                    remote_digest: cached.and_then(|u| u.remote_digest.clone()),
+                    update_available: cached.map(|u| u.update_available).unwrap_or(false),
+                    checked_at: cached.and_then(|u| u.checked_at.clone()),
+                }
+            })
+            .collect();
+    }
+
+    // Deduplicate remote registry manifest lookups by unique image reference and run concurrently.
+    let mut unique_images: Vec<String> = containers.iter().map(|c| c.image.clone()).collect();
+    unique_images.sort();
+    unique_images.dedup();
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let remote_futs = unique_images.into_iter().map(|img| {
+        let st = state.clone();
+        let sem = sem.clone();
+        async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let info = remote_manifest_info(&st, &img).await;
+            (img, info)
+        }
+    });
+    let remote_map: std::collections::HashMap<String, Option<RemoteManifestInfo>> =
+        futures_util::future::join_all(remote_futs).await.into_iter().collect();
+
+    let inspect_sem = Arc::new(tokio::sync::Semaphore::new(8));
+    let container_futs = containers.into_iter().map(|c| {
+        let st = state.clone();
+        let remote_info = remote_map.get(&c.image).cloned().flatten();
+        let sem = inspect_sem.clone();
+        async move {
+            let _permit = sem.acquire_owned().await.ok();
             let remote = remote_info.as_ref().map(|r| r.top_digest.clone());
-            let local_digests = inspect_image_digests(state, &c.runtime_id, &c.id, &c.image).await.unwrap_or_default();
+            let local_digests = inspect_image_digests(&st, &c.runtime_id, &c.id, &c.image)
+                .await
+                .unwrap_or_default();
             let local = local_digests.first().cloned();
             let avail = match (&remote_info, local_digests.is_empty()) {
                 (Some(r), false) => {
@@ -615,37 +656,23 @@ pub async fn build_updates(state: &AppState, check_remote: bool) -> Vec<UpdateIn
                 }
                 _ => false,
             };
-            let checked = Some(now_rfc3339());
             let ui = UpdateInfo {
-                runtime_id: c.runtime_id.clone(),
-                container_id: c.id.clone(),
-                name: c.name.clone(),
-                image: c.image.clone(),
-                engine: c.engine.clone(),
+                runtime_id: c.runtime_id,
+                container_id: c.id,
+                name: c.name,
+                image: c.image,
+                engine: c.engine,
                 local_digest: local,
                 remote_digest: remote,
                 update_available: avail,
-                checked_at: checked,
+                checked_at: Some(now_rfc3339()),
             };
-            state.db.put_update(&ui);
-            out.push(ui);
-        } else {
-            out.push(UpdateInfo {
-                runtime_id: c.runtime_id.clone(),
-                container_id: c.id.clone(),
-                name: c.name.clone(),
-                image: c.image.clone(),
-                engine: c.engine.clone(),
-                local_digest: cached.and_then(|u| u.local_digest.clone()),
-                remote_digest: cached.and_then(|u| u.remote_digest.clone()),
-                update_available: cached.map(|u| u.update_available).unwrap_or(false),
-                checked_at: cached.and_then(|u| u.checked_at.clone()),
-            });
+            st.db.put_update(&ui);
+            ui
         }
-    }
-    if check_remote {
-        state.db.setting_set("updates_last_checked_at", &now_rfc3339());
-    }
+    });
+    let out = futures_util::future::join_all(container_futs).await;
+    state.db.setting_set("updates_last_checked_at", &now_rfc3339());
     out
 }
 
@@ -836,32 +863,47 @@ pub async fn apply_update(state: &AppState, runtime_id: &str, container_id: &str
         .find(|c| c.runtime_id == runtime_id && (c.id == container_id || c.id.starts_with(container_id) || container_id.starts_with(&c.id)))
         .ok_or_else(|| ApiErr::not_found("container not found"))?
         .clone();
-    let rt = containers::resolve_runtime(state, runtime_id).await?;
-    let (repo, tag) = split_pull_ref(&c.image);
-    let pull_path = format!("/images/create?fromImage={}&tag={}", urlencoding(&repo), urlencoding(&tag));
-    let (status, body) = containers::unix_request(&rt.socket, "POST", &pull_path, None)
-        .await
-        .map_err(ApiErr::internal)?;
-    if !(200..300).contains(&status) {
-        return Err(ApiErr::internal(format!("pull HTTP {status}: {}", String::from_utf8_lossy(&body))));
-    }
-    // If the container is part of a compose stack managed by DSD, redeploy it.
-    if let Some(stack) = &c.stack {
+
+    let updated_id = if let Some(stack) = &c.stack {
         let dir = state.config.stacks_dir.join(stack);
         if dir.exists() {
+            containers::pull_image(state, runtime_id, &c.image).await?;
             let meta = crate::compose::read_meta(&dir);
             let (out, ok) = crate::compose::compose_cmd_status(state, &dir, &meta.engine, &meta.owner, &["up", "-d"]).await;
             if !ok {
                 return Err(ApiErr::internal(format!("redeploy failed: {out}")));
             }
+            c.id.clone()
         } else {
-            containers::container_action(state, runtime_id, &c.id, "restart").await?;
+            // Rollback-safe recreate so the newly pulled image is actually used.
+            containers::recreate_container(state, runtime_id, &c.id, true).await?
         }
     } else {
-        containers::container_action(state, runtime_id, &c.id, "restart").await?;
-    }
-    // Refresh cached digest for this container
-    let _ = build_updates(state, true).await;
+        // Standalone container: pull + rollback-safe recreate (restart alone keeps the old image!).
+        containers::recreate_container(state, runtime_id, &c.id, true).await?
+    };
+
+    // Refresh only this single container's cached digest row instead of all containers.
+    let local_digests = inspect_image_digests(state, runtime_id, &updated_id, &c.image)
+        .await
+        .unwrap_or_default();
+    let local = local_digests.first().cloned();
+    let remote = remote_manifest_info(state, &c.image).await;
+    let avail = match (&remote, local_digests.is_empty()) {
+        (Some(r), false) => !local_digests.iter().map(|d| normalize_digest(d)).any(|ld| r.all_digests.contains(&ld)),
+        _ => false,
+    };
+    state.db.put_update(&UpdateInfo {
+        runtime_id: runtime_id.to_string(),
+        container_id: updated_id,
+        name: c.name.clone(),
+        image: c.image.clone(),
+        engine: c.engine.clone(),
+        local_digest: local,
+        remote_digest: remote.map(|r| r.top_digest),
+        update_available: avail,
+        checked_at: Some(now_rfc3339()),
+    });
     state.db.audit("operator", "update-apply", &format!("{runtime_id}/{container_id}"));
     Ok(Message { ok: true, message: Some(format!("updated {}", c.name)) })
 }

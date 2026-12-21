@@ -55,6 +55,14 @@ export interface FileUploadItem {
   error?: string;
 }
 
+export const CLIPBOARD_TTL_MS = 5 * 60 * 1000;
+
+export interface FileClipboard {
+  sourceAccount: string;
+  paths: string[];
+  copiedAt: number;
+}
+
 interface UploadController {
   aborted: boolean;
   sessionId?: string;
@@ -112,6 +120,10 @@ interface FileManagerContextValue {
   cancelUpload: (id: number) => void;
   dismissUpload: (id: number) => void;
   clearFinishedUploads: () => void;
+  // Ephemeral copy-paste clipboard (5-minute TTL, auto-expiring, not editable)
+  clipboard: FileClipboard | null;
+  copyToClipboard: (sourceAccount: string, paths: string[]) => void;
+  getActiveClipboard: () => FileClipboard | null;
 }
 
 const FileManagerContext = createContext<FileManagerContextValue | null>(null);
@@ -306,6 +318,10 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
   const [idleTimeoutHours, setIdleTimeoutHoursState] = useState<number>(loadCachedIdleHours);
   const [uploads, setUploads] = useState<FileUploadItem[]>([]);
   const [lastUploadCompletedAt, setLastUploadCompletedAt] = useState(0);
+  const [clipboard, setClipboard] = useState<FileClipboard | null>(null);
+  const clipboardRef = useRef<FileClipboard | null>(null);
+  clipboardRef.current = clipboard;
+  const clipboardTimerRef = useRef<number | null>(null);
   const uploadIdRef = useRef(1);
   const uploadControllersRef = useRef<Map<number, UploadController>>(new Map());
   const uploadQueueRef = useRef<Array<{ id: number; file: File; dir: string; account: string }>>([]);
@@ -688,6 +704,50 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
 
   const clearFinishedUploads = useCallback(() => {
     setUploads((prev) => prev.filter((u) => u.status === 'uploading'));
+  }, []);
+
+  const copyToClipboard = useCallback((sourceAccount: string, paths: string[]) => {
+    const clean = Array.from(new Set(paths.filter(Boolean)));
+    if (clean.length === 0) return;
+    if (clipboardTimerRef.current !== null) {
+      window.clearTimeout(clipboardTimerRef.current);
+      clipboardTimerRef.current = null;
+    }
+    const next: FileClipboard = {
+      sourceAccount,
+      paths: clean,
+      copiedAt: Date.now(),
+    };
+    clipboardRef.current = next;
+    setClipboard(next);
+    clipboardTimerRef.current = window.setTimeout(() => {
+      clipboardTimerRef.current = null;
+      clipboardRef.current = null;
+      setClipboard(null);
+    }, CLIPBOARD_TTL_MS);
+  }, []);
+
+  const getActiveClipboard = useCallback((): FileClipboard | null => {
+    const cur = clipboardRef.current;
+    if (!cur) return null;
+    if (Date.now() - cur.copiedAt >= CLIPBOARD_TTL_MS) {
+      if (clipboardTimerRef.current !== null) {
+        window.clearTimeout(clipboardTimerRef.current);
+        clipboardTimerRef.current = null;
+      }
+      clipboardRef.current = null;
+      setClipboard(null);
+      return null;
+    }
+    return cur;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (clipboardTimerRef.current !== null) {
+        window.clearTimeout(clipboardTimerRef.current);
+      }
+    };
   }, []);
 
   const resetAllToHome = useCallback(() => {
@@ -1106,6 +1166,9 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       cancelUpload,
       dismissUpload,
       clearFinishedUploads,
+      clipboard,
+      copyToClipboard,
+      getActiveClipboard,
     }),
     [
       accounts,
@@ -1143,6 +1206,9 @@ export function FileManagerProvider({ children }: { children: ReactNode }) {
       cancelUpload,
       dismissUpload,
       clearFinishedUploads,
+      clipboard,
+      copyToClipboard,
+      getActiveClipboard,
     ],
   );
 

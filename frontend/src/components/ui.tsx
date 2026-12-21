@@ -25,17 +25,17 @@ const buttonVariants: Record<ButtonVariant, string> = {
   ghost:
     'border border-transparent text-[#b3b3b3] hover:bg-white/[0.06] hover:text-[#ffffff] active:scale-[0.98] font-medium',
   danger:
-    'border border-[#e5484d]/35 bg-[#e5484d]/14 text-[#f59ea0] hover:border-[#e5484d]/50 hover:bg-[#e5484d]/22 active:scale-[0.98] font-semibold',
+    'border border-white/[0.12] bg-[#e5484d]/14 text-[#f59ea0] hover:border-white/[0.22] hover:bg-[#e5484d]/22 active:scale-[0.98] font-semibold',
   outline:
     'border border-white/[0.14] bg-transparent text-[#ffffff] hover:bg-white/[0.06] active:scale-[0.98] font-semibold',
   cyan:
-    'border border-[#2563eb]/40 bg-[#2563eb]/16 text-[#60a5fa] hover:bg-[#2563eb]/24 active:scale-[0.98] font-semibold',
+    'border border-white/[0.12] bg-[#2563eb]/16 text-[#60a5fa] hover:bg-[#2563eb]/24 active:scale-[0.98] font-semibold',
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  xs: 'h-7 gap-1.5 rounded-md px-2 text-xs',
-  sm: 'h-8 gap-1.5 rounded-lg px-3 text-xs',
-  md: 'h-8 gap-1.5 rounded-lg px-3 text-sm',
+  xs: 'h-7 gap-1.5 px-2 text-xs',
+  sm: 'h-8 gap-1.5 px-3 text-xs',
+  md: 'h-8 gap-1.5 px-3 text-sm',
 };
 
 export function buttonClasses(variant: ButtonVariant = 'secondary', size: ButtonSize = 'md', extra?: string): string {
@@ -114,7 +114,7 @@ export function IconButton({
       aria-label={label}
       disabled={disabled || loading}
       className={classNames(
-        'inline-flex shrink-0 items-center justify-center rounded-lg transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:pointer-events-none disabled:opacity-40',
+        'inline-flex shrink-0 items-center justify-center transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:pointer-events-none disabled:opacity-40',
         size === 'sm' ? 'size-8' : 'size-9',
         tones[tone],
         className,
@@ -138,18 +138,18 @@ export type BadgeTone = 'zinc' | 'emerald' | 'cyan' | 'amber' | 'rose' | 'violet
 
 const badgeTones: Record<BadgeTone, string> = {
   zinc: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
-  emerald: 'border-transparent bg-transparent px-0 text-[#b3b3b3]',
-  cyan: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
+  emerald: 'border-transparent bg-transparent px-0 text-[#7de0b0]',
+  cyan: 'border-transparent bg-transparent px-0 text-[#b3b3b3]',
   amber: 'border-transparent bg-transparent px-0 text-[#e0a542]',
   rose: 'border-transparent bg-transparent px-0 text-[#e57376]',
-  violet: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
-  brand: 'border-transparent bg-[#2563eb]/20 text-[#60a5fa]',
-  sky: 'border-white/[0.1] bg-[#0a0a0a] text-[#b3b3b3]',
+  violet: 'border-transparent bg-transparent px-0 text-[#b3b3b3]',
+  brand: 'border-transparent bg-[#2563eb]/18 text-[#93c5fd]',
+  sky: 'border-transparent bg-transparent px-0 text-[#b3b3b3]',
 };
 
 const dotTones: Record<BadgeTone, string> = {
   zinc: 'bg-[#8c8c8c]',
-  emerald: 'bg-[#3ea376]',
+  emerald: 'bg-[#4cc38a]',
   cyan: 'bg-[#b3b3b3]',
   amber: 'bg-[#e0a542]',
   rose: 'bg-[#e5484d]',
@@ -350,10 +350,10 @@ export function Notice({
   action?: ReactNode;
 }) {
   const tones = {
-    amber: 'border-[#e0a542]/30 bg-[#e0a542]/12 text-[#f1cc83]',
-    rose: 'border-[#e5484d]/30 bg-[#e5484d]/12 text-[#f5b0b2]',
-    emerald: 'border-[#4cc38a]/30 bg-[#4cc38a]/12 text-[#91e3bc]',
-    cyan: 'border-[#2563eb]/35 bg-[#2563eb]/14 text-[#93c5fd]',
+    amber: 'border-white/[0.1] bg-[#e0a542]/[0.08] text-[#f1cc83]',
+    rose: 'border-white/[0.1] bg-[#e5484d]/[0.08] text-[#f5b0b2]',
+    emerald: 'border-white/[0.1] bg-[#4cc38a]/[0.08] text-[#91e3bc]',
+    cyan: 'border-white/[0.1] bg-[#2563eb]/[0.08] text-[#93c5fd]',
     zinc: 'border-white/[0.1] bg-[#1a1a1a] text-[#ffffff]',
   };
   const iconTones = {
@@ -470,6 +470,7 @@ export function Tabs<T extends string>({
 }) {
   return (
     <div
+      role="tablist"
       className={classNames(
         'inline-flex max-w-full gap-1 overflow-x-auto border border-white/[0.09] bg-[#000000] p-1',
         className,
@@ -482,6 +483,8 @@ export function Tabs<T extends string>({
           <button
             key={tab.id}
             type="button"
+            role="tab"
+            aria-selected={isActive}
             onClick={() => onChange(tab.id)}
             className={classNames(
               'inline-flex shrink-0 items-center gap-2 border px-3 py-1 text-xs transition-[background-color,border-color,color] duration-120 ease-out',
@@ -647,7 +650,7 @@ export function Drawer({
             {Icon && <Icon className="size-4 shrink-0 text-[#8c8c8c]" />}
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold text-[#ffffff]">{title}</h2>
-              {subtitle && <p className="truncate text-xs text-[#8c8c8c]">{subtitle}</p>}
+              {subtitle && <p className="truncate text-xs text-[#8c8c8c]" title={subtitle}>{subtitle}</p>}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">

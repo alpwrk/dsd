@@ -209,30 +209,284 @@ pub async fn metrics_history(State(state): State<AppState>, headers: HeaderMap, 
 
 // ---------------- Runtimes & Containers ----------------
 
-pub async fn runtimes(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+#[derive(Deserialize)]
+pub struct RefreshQuery { pub refresh: Option<bool> }
+
+pub async fn runtimes(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<RefreshQuery>) -> ApiResult<Response> {
     #[derive(serde::Serialize)]
     struct RuntimesResp { runtimes: Vec<RuntimeInfo> }
     state.require(&headers, "viewer")?;
-    let rt = cont::discover_runtimes(&state).await;
+    let rt = cont::discover_runtimes_opts(&state, q.refresh.unwrap_or(false)).await;
     Ok(Json(RuntimesResp { runtimes: rt }).into_response())
 }
 
-pub async fn containers(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+pub async fn containers(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<RefreshQuery>) -> ApiResult<Response> {
     #[derive(serde::Serialize)]
-    struct ContainersResp { containers: Vec<ContainerInfo> }
+    struct ContainersResp {
+        containers: Vec<ContainerInfo>,
+        runtimes: Vec<RuntimeInfo>,
+        errors: Vec<String>,
+    }
     state.require(&headers, "viewer")?;
-    let list = cont::list_containers(&state).await;
-    Ok(Json(ContainersResp { containers: list }).into_response())
+    let (runtimes, list, errors) = cont::list_containers_with_runtimes(&state, q.refresh.unwrap_or(false)).await;
+    Ok(Json(ContainersResp { containers: list, runtimes, errors }).into_response())
+}
+
+pub async fn containers_stats(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let stats = cont::all_container_stats(&state).await;
+    Ok(ok_json(json!({ "stats": stats })))
+}
+
+#[derive(Deserialize)]
+pub struct ActionQuery {
+    pub force: Option<bool>,
+    pub volumes: Option<bool>,
 }
 
 pub async fn container_action(
     State(state): State<AppState>, headers: HeaderMap,
     Path((runtime_id, id, action)): Path<(String, String, String)>,
+    Query(q): Query<ActionQuery>,
 ) -> ApiResult<Response> {
     let user = state.require(&headers, "operator")?;
-    cont::container_action(&state, &runtime_id, &id, &action).await?;
+    let force = q.force.unwrap_or(true);
+    let volumes = q.volumes.unwrap_or(false);
+    cont::container_action_opts(&state, &runtime_id, &id, &action, force, volumes).await?;
     if let Some(u) = &user { state.db.audit(&u.username, &format!("container-{action}"), &format!("{runtime_id}/{id}")); }
     Ok(ok_json(json!({ "ok": true })))
+}
+
+pub async fn container_inspect(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "viewer")?;
+    // Redact environment variable values for viewers (only operators/admins see raw secrets).
+    let redact_env = user.as_ref().map(|u| u.rank() < 2).unwrap_or(true);
+    let info = cont::inspect_container(&state, &runtime_id, &id, redact_env).await?;
+    Ok(Json(info).into_response())
+}
+
+pub async fn container_stats(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let s = cont::container_stats(&state, &runtime_id, &id).await?;
+    Ok(Json(s).into_response())
+}
+
+pub async fn container_top(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let top = cont::container_top(&state, &runtime_id, &id).await?;
+    Ok(Json(top).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct RenameBody { pub name: String }
+
+pub async fn container_rename(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+    Json(b): Json<RenameBody>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    cont::rename_container(&state, &runtime_id, &id, &b.name).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "container-rename", &format!("{runtime_id}/{id}->{}", b.name)); }
+    Ok(ok_json(json!({ "ok": true, "name": b.name.trim() })))
+}
+
+#[derive(Deserialize)]
+pub struct RecreateBody { pub pull: Option<bool> }
+
+pub async fn container_recreate(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+    body: Option<Json<RecreateBody>>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let pull = body.and_then(|b| b.pull).unwrap_or(true);
+    let new_id = cont::recreate_container(&state, &runtime_id, &id, pull).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "container-recreate", &format!("{runtime_id}/{id}")); }
+    Ok(ok_json(json!({ "ok": true, "id": new_id })))
+}
+
+pub async fn container_pull(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let info = cont::inspect_container(&state, &runtime_id, &id, true).await?;
+    let out = cont::pull_image(&state, &runtime_id, &info.image).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "container-pull", &format!("{runtime_id}/{}", info.image)); }
+    Ok(ok_json(json!({ "ok": true, "image": info.image, "output": out })))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateResourcesBody {
+    pub memory_limit_bytes: Option<i64>,
+    pub nano_cpus: Option<i64>,
+    pub restart_policy: Option<String>,
+}
+
+pub async fn container_update_resources(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+    Json(b): Json<UpdateResourcesBody>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    cont::update_container_resources(&state, &runtime_id, &id, b.memory_limit_bytes, b.nano_cpus, b.restart_policy).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "container-update-resources", &format!("{runtime_id}/{id}")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct BulkTarget { pub runtime_id: String, pub id: String }
+
+#[derive(Deserialize)]
+pub struct BulkActionBody {
+    pub action: String,
+    pub targets: Vec<BulkTarget>,
+    pub force: Option<bool>,
+    pub volumes: Option<bool>,
+}
+
+pub async fn containers_bulk(
+    State(state): State<AppState>, headers: HeaderMap,
+    Json(b): Json<BulkActionBody>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    if !matches!(b.action.as_str(), "start" | "stop" | "restart" | "pause" | "unpause" | "kill" | "remove" | "recreate") {
+        return Err(ApiErr::bad("unsupported bulk action"));
+    }
+    let targets: Vec<(String, String)> = b.targets.into_iter().map(|t| (t.runtime_id, t.id)).collect();
+    let results = cont::bulk_container_action(&state, &b.action, targets, b.force.unwrap_or(true), b.volumes.unwrap_or(false)).await;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, &format!("container-bulk-{}", b.action), &format!("{} targets", results.len()));
+    }
+    let ok_count = results.iter().filter(|r| r.ok).count();
+    let fail_count = results.len() - ok_count;
+    Ok(ok_json(json!({ "ok": fail_count == 0, "ok_count": ok_count, "fail_count": fail_count, "results": results })))
+}
+
+// ---------------- Images, Volumes, Networks, System DF ----------------
+
+pub async fn images_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "images": cont::list_images(&state).await })))
+}
+
+#[derive(Deserialize)]
+pub struct PullImageBody { pub runtime_id: String, pub image: String }
+
+pub async fn images_pull(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<PullImageBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let out = cont::pull_image(&state, &b.runtime_id, &b.image).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "image-pull", &format!("{}/{}", b.runtime_id, b.image)); }
+    Ok(ok_json(json!({ "ok": true, "image": b.image, "output": out })))
+}
+
+pub async fn image_delete(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+    Query(q): Query<ActionQuery>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    cont::delete_image(&state, &runtime_id, &id, q.force.unwrap_or(false)).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "image-delete", &format!("{runtime_id}/{id}")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct PruneBody { pub runtime_id: String, pub all: Option<bool>, pub target: Option<String> }
+
+pub async fn images_prune(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<PruneBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let res = cont::prune_images(&state, &b.runtime_id, b.all.unwrap_or(false)).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "image-prune", &b.runtime_id); }
+    Ok(ok_json(json!({ "ok": true, "result": res })))
+}
+
+pub async fn volumes_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "volumes": cont::list_volumes(&state).await })))
+}
+
+#[derive(Deserialize)]
+pub struct VolumeCreateBody { pub runtime_id: String, pub name: String, pub driver: Option<String> }
+
+pub async fn volume_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<VolumeCreateBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let res = cont::create_volume(&state, &b.runtime_id, &b.name, b.driver.as_deref()).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "volume-create", &format!("{}/{}", b.runtime_id, b.name)); }
+    Ok(ok_json(json!({ "ok": true, "volume": res })))
+}
+
+pub async fn volume_delete(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, name)): Path<(String, String)>,
+    Query(q): Query<ActionQuery>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    cont::delete_volume(&state, &runtime_id, &name, q.force.unwrap_or(false)).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "volume-delete", &format!("{runtime_id}/{name}")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+pub async fn volumes_prune(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<PruneBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let res = cont::prune_volumes(&state, &b.runtime_id).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "volume-prune", &b.runtime_id); }
+    Ok(ok_json(json!({ "ok": true, "result": res })))
+}
+
+pub async fn networks_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "networks": cont::list_networks(&state).await })))
+}
+
+#[derive(Deserialize)]
+pub struct NetworkCreateBody { pub runtime_id: String, pub name: String, pub driver: Option<String>, pub internal: Option<bool> }
+
+pub async fn network_create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<NetworkCreateBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let res = cont::create_network(&state, &b.runtime_id, &b.name, b.driver.as_deref(), b.internal.unwrap_or(false)).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "network-create", &format!("{}/{}", b.runtime_id, b.name)); }
+    Ok(ok_json(json!({ "ok": true, "network": res })))
+}
+
+pub async fn network_delete(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((runtime_id, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    cont::delete_network(&state, &runtime_id, &id).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "network-delete", &format!("{runtime_id}/{id}")); }
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+pub async fn networks_prune(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<PruneBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let res = cont::prune_networks(&state, &b.runtime_id).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, "network-prune", &b.runtime_id); }
+    Ok(ok_json(json!({ "ok": true, "result": res })))
+}
+
+pub async fn system_df(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    Ok(ok_json(json!({ "runtimes": cont::system_df(&state).await })))
+}
+
+pub async fn system_prune(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<PruneBody>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let target = b.target.as_deref().unwrap_or("images");
+    let res = cont::system_prune(&state, &b.runtime_id, target, b.all.unwrap_or(false)).await?;
+    if let Some(u) = &user { state.db.audit(&u.username, &format!("system-prune-{target}"), &b.runtime_id); }
+    Ok(ok_json(json!({ "ok": true, "result": res })))
 }
 
 #[derive(Deserialize)]
@@ -332,6 +586,48 @@ pub async fn delete_stack(
     let mut body = json!({ "ok": true });
     if let Some(warning) = warning { body["warning"] = json!(warning); }
     Ok(ok_json(body))
+}
+
+#[derive(Deserialize)]
+pub struct StackActionQuery { pub service: Option<String> }
+
+pub async fn stack_action(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path((name, action)): Path<(String, String)>,
+    Query(q): Query<StackActionQuery>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let (output, ok) = compose::stack_action(&state, &name, &action, q.service.as_deref()).await?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, &format!("stack-{action}"), &name);
+    }
+    Ok(ok_json(json!({ "ok": ok, "output": output })))
+}
+
+pub async fn stack_env_get(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "viewer")?;
+    let redact = user.as_ref().map(|u| u.rank() < 2).unwrap_or(true);
+    let content = compose::read_env(&state, &name, redact)?;
+    Ok(ok_json(json!({ "content": content, "redacted": redact })))
+}
+
+#[derive(Deserialize)]
+pub struct StackEnvBody { pub content: String }
+
+pub async fn stack_env_put(
+    State(state): State<AppState>, headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(b): Json<StackEnvBody>,
+) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    compose::write_env(&state, &name, &b.content)?;
+    if let Some(u) = &user {
+        state.db.audit(&u.username, "stack-env-update", &name);
+    }
+    Ok(ok_json(json!({ "ok": true })))
 }
 
 // ---------------- App Store ----------------

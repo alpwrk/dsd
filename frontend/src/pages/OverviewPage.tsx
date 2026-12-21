@@ -630,7 +630,16 @@ export function OverviewPage() {
           to="/containers"
           label="Running containers"
           value={containers ? String(running.length) : '—'}
-          hint={containers ? `Docker ${dockerRunning} · Podman ${podmanRunning}` : 'Loading'}
+          hint={
+            containers
+              ? (() => {
+                  const unhealthy = containers.filter((c) => c.health === 'unhealthy').length;
+                  return unhealthy > 0
+                    ? `Docker ${dockerRunning} · Podman ${podmanRunning} · ${unhealthy} unhealthy`
+                    : `Docker ${dockerRunning} · Podman ${podmanRunning}`;
+                })()
+              : 'Loading'
+          }
         />
         <QuickStat
           to="/updates"

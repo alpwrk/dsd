@@ -101,12 +101,187 @@ export interface ContainerInfo {
   runtime_id: string;
   owner: string;
   stack: string | null;
+  compose_service?: string | null;
+  health?: 'healthy' | 'unhealthy' | 'starting' | string | null;
+  exit_code?: number | null;
+  command?: string | null;
+  mounts_count?: number;
+  networks?: string[];
   ports: string[];
   created: number;
   update_available: boolean;
 }
 
-export type ContainerAction = 'start' | 'stop' | 'restart' | 'pause' | 'unpause' | 'remove';
+export type ContainerAction = 'start' | 'stop' | 'restart' | 'pause' | 'unpause' | 'kill' | 'remove';
+
+export interface ContainerHealthLog {
+  start: string;
+  end: string;
+  exit_code: number;
+  output: string;
+}
+
+export interface ContainerMount {
+  mount_type: string;
+  source: string;
+  destination: string;
+  mode: string;
+  rw: boolean;
+  name: string | null;
+}
+
+export interface ContainerNetworkAttachment {
+  name: string;
+  network_id: string;
+  ip_address: string;
+  gateway: string;
+  mac_address: string;
+  aliases: string[];
+}
+
+export interface ContainerPortBinding {
+  container_port: string;
+  host_ip: string;
+  host_port: string;
+}
+
+export interface ContainerInspect {
+  id: string;
+  name: string;
+  runtime_id: string;
+  engine: Engine;
+  owner: string;
+  image: string;
+  image_id: string;
+  state: string;
+  running: boolean;
+  paused: boolean;
+  restarting: boolean;
+  oom_killed: boolean;
+  pid: number;
+  exit_code: number;
+  error: string;
+  created: string;
+  started_at: string;
+  finished_at: string;
+  restart_policy: string;
+  restart_max_retries: number;
+  restart_count: number;
+  command: string[];
+  entrypoint: string[];
+  working_dir: string;
+  user: string;
+  hostname: string;
+  network_mode: string;
+  privileged: boolean;
+  memory_limit_bytes: number;
+  nano_cpus: number;
+  pids_limit: number | null;
+  health_status: string | null;
+  health_failing_streak: number;
+  health_test: string[];
+  health_interval_ns: number;
+  health_timeout_ns: number;
+  health_retries: number;
+  health_logs: ContainerHealthLog[];
+  env: [string, string][];
+  env_redacted: boolean;
+  labels: Record<string, string>;
+  mounts: ContainerMount[];
+  networks: ContainerNetworkAttachment[];
+  ports: ContainerPortBinding[];
+  raw: Record<string, unknown>;
+}
+
+export interface ContainerStats {
+  runtime_id: string;
+  id: string;
+  cpu_pct: number;
+  mem_used_bytes: number;
+  mem_limit_bytes: number;
+  mem_pct: number;
+  net_rx_bytes: number;
+  net_tx_bytes: number;
+  blk_read_bytes: number;
+  blk_write_bytes: number;
+  pids: number;
+  read_at: string;
+}
+
+export interface ContainerTop {
+  titles: string[];
+  processes: string[][];
+}
+
+export interface ImageInfo {
+  id: string;
+  runtime_id: string;
+  engine: Engine;
+  owner: string;
+  repo_tags: string[];
+  repo_digests: string[];
+  created: number;
+  size_bytes: number;
+  containers_count: number;
+  used_by: string[];
+  dangling: boolean;
+}
+
+export interface VolumeInfo {
+  name: string;
+  runtime_id: string;
+  engine: Engine;
+  owner: string;
+  driver: string;
+  mountpoint: string;
+  scope: string;
+  created_at: string;
+  labels: Record<string, string>;
+  size_bytes: number | null;
+  ref_count: number | null;
+  used_by: string[];
+}
+
+export interface ContainerNetworkInfo {
+  id: string;
+  name: string;
+  runtime_id: string;
+  engine: Engine;
+  owner: string;
+  driver: string;
+  scope: string;
+  internal: boolean;
+  created: string;
+  subnets: string[];
+  gateways: string[];
+  containers_count: number;
+  container_names: string[];
+  is_default: boolean;
+}
+
+export interface RuntimeDf {
+  runtime_id: string;
+  engine: Engine;
+  owner: string;
+  images_count: number;
+  images_size_bytes: number;
+  images_reclaimable_bytes: number;
+  containers_count: number;
+  containers_size_bytes: number;
+  containers_reclaimable_bytes: number;
+  volumes_count: number;
+  volumes_size_bytes: number;
+  volumes_reclaimable_bytes: number;
+  build_cache_bytes: number;
+  total_reclaimable_bytes: number;
+}
+
+export interface BulkActionItem {
+  runtime_id: string;
+  id: string;
+  ok: boolean;
+  error: string | null;
+}
 
 export type StackStatus = 'running' | 'partial' | 'stopped';
 
@@ -118,6 +293,12 @@ export interface StackInfo {
   status: StackStatus;
   compose_yaml: string;
   services_count: number;
+  running_count?: number;
+  container_count?: number;
+  unhealthy_count?: number;
+  update_available?: boolean;
+  has_env_file?: boolean;
+  services?: string[];
 }
 
 export interface PortMapping {

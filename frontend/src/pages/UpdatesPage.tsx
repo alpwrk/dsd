@@ -571,7 +571,7 @@ function DigestChip({ digest, highlight = false }: { digest: string | null; high
       className={classNames(
         'inline-flex cursor-help items-center rounded-md border px-2 py-0.5 font-mono text-[11px]',
         highlight
-          ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+          ? 'border-white/[0.12] bg-[#e0a542]/[0.08] text-[#f0be67]'
           : 'border-white/10 bg-[#000000] text-[#d4d4d4]',
       )}
     >

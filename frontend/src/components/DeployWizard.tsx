@@ -102,6 +102,7 @@ export function DeployWizard({
   const [owner, setOwner] = useState(seed.owner ?? 'root');
   const [tag, setTag] = useState(initial.tag);
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]);
+  const [boundPorts, setBoundPorts] = useState<Array<{ port: number; proto: string; name: string; engine: string }>>([]);
   const [portRows, setPortRows] = useState<PortRow[]>(() =>
     (seed.ports ?? []).map((p) => ({
       id: rowId.current++,
@@ -127,17 +128,47 @@ export function DeployWizard({
 
   useEffect(() => {
     let cancelled = false;
-    api<{ runtimes: RuntimeInfo[] }>('/api/runtimes')
+    api<{ containers: Array<{ name: string; engine: string; ports: string[] }>; runtimes?: RuntimeInfo[] }>('/api/containers')
       .then((res) => {
-        if (!cancelled) setRuntimes(res.runtimes ?? []);
+        if (cancelled) return;
+        if (res.runtimes) setRuntimes(res.runtimes);
+        const used: Array<{ port: number; proto: string; name: string; engine: string }> = [];
+        for (const c of res.containers ?? []) {
+          for (const p of c.ports ?? []) {
+            const arrow = p.indexOf('->');
+            if (arrow === -1) continue;
+            const left = p.slice(0, arrow);
+            const right = p.slice(arrow + 2);
+            const hostPort = Number(left.includes(':') ? left.slice(left.lastIndexOf(':') + 1) : left);
+            const proto = (right.split('/')[1] || 'tcp').toLowerCase();
+            if (Number.isInteger(hostPort) && hostPort > 0) {
+              used.push({ port: hostPort, proto, name: c.name, engine: c.engine });
+            }
+          }
+        }
+        setBoundPorts(used);
       })
       .catch(() => {
-        /* owner suggestions are optional */
+        /* owner suggestions & conflict hints are optional */
       });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const portConflicts = useMemo(() => {
+    const warnings: string[] = [];
+    for (const row of portRows) {
+      const hp = Number(row.host);
+      if (!Number.isInteger(hp) || hp <= 0) continue;
+      const hit = boundPorts.find((b) => b.port === hp && b.proto === row.proto && b.engine === engine);
+      if (hit) warnings.push(`Port ${hp}/${row.proto} is already bound by "${hit.name}".`);
+      else if (hp < 1024 && engine === 'podman' && owner !== 'root') {
+        warnings.push(`Port ${hp}/${row.proto} is privileged (<1024) and may fail for rootless Podman.`);
+      }
+    }
+    return warnings;
+  }, [portRows, boundPorts, engine, owner]);
 
   const ownerOptions = useMemo(() => {
     const set = new Set<string>(['root']);
@@ -277,8 +308,8 @@ export function DeployWizard({
     >
       <div className="space-y-5">
         {seed.description && (
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5 font-mono text-xs text-[#b3b3b3]">
-            {composeImage}
+          <div className="border border-white/[0.08] bg-white/[0.025] px-3.5 py-2.5 text-xs text-[#b3b3b3]">
+            {seed.description}
           </div>
         )}
 
@@ -314,8 +345,8 @@ export function DeployWizard({
                   className={classNames(
                     'flex items-start gap-3 rounded-xl border p-3 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     active
-                      ? 'border-[#2563eb]/45 bg-[#2563eb]/10 ring-1 ring-[#2563eb]/20'
-                      : 'border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.04]',
+                      ? 'border-white/[0.24] bg-[#1a1a1a]'
+                      : 'border-white/[0.09] bg-white/[0.02] hover:border-white/[0.18] hover:bg-white/[0.04]',
                   )}
                 >
                   {eng === 'podman' ? (
@@ -385,11 +416,17 @@ export function DeployWizard({
             </Button>
           </div>
           {portRows.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-white/[0.07] px-3 py-2.5 text-xs text-[#8c8c8c]">
-              No published ports.
+            <p className="border border-dashed border-white/[0.08] px-3 py-2.5 text-xs text-[#8c8c8c]">
+              No published ports
             </p>
           ) : (
             <div className="space-y-1.5">
+              <div className="grid grid-cols-[1fr_1fr_72px_32px] gap-1.5 px-0.5 text-[11px] text-[#8c8c8c]">
+                <span>Host</span>
+                <span>Container</span>
+                <span>Proto</span>
+                <span />
+              </div>
               {portRows.map((row, i) => (
                 <div key={row.id} className="flex items-center gap-1.5">
                   <input
@@ -404,7 +441,7 @@ export function DeployWizard({
                     }
                     aria-label="Host port"
                   />
-                  <span className="shrink-0 text-[#8c8c8c]">→</span>
+                  <span aria-hidden="true" className="shrink-0 text-[#8c8c8c]">→</span>
                   <input
                     className="input mono h-8 min-w-0 flex-1 px-2 text-xs"
                     placeholder="Container port"
@@ -420,7 +457,7 @@ export function DeployWizard({
                     aria-label="Container port"
                   />
                   <select
-                    className="input mono h-8 w-19 px-2 text-xs"
+                    className="input mono h-8 w-[72px] shrink-0 px-2 text-xs"
                     value={row.proto}
                     onChange={(e) =>
                       setPortRows((rows) =>
@@ -444,6 +481,13 @@ export function DeployWizard({
                 </div>
               ))}
             </div>
+          )}
+          {portConflicts.length > 0 && (
+            <Notice tone="amber" className="mt-2">
+              {portConflicts.map((w, i) => (
+                <div key={i}>{w}</div>
+              ))}
+            </Notice>
           )}
         </div>
 

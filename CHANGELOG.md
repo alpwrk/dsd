@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.40] - 2026-12-22
+### Added
+- **Container management & inspect drawer** (`backend/src/collectors/containers.rs`, `backend/src/ws.rs`, `backend/src/compose.rs`, `frontend/src/components/ContainerInspectDrawer.tsx`, `frontend/src/components/ContainerResourcesTabs.tsx`): enriched container inspect, stats, top processes, kill/rename/resource-update endpoints, rollback-safe recreate, bulk container actions, Images/Volumes/Networks CRUD with `system/df` breakdown & safe pruning, live WebSocket container events stream, batched container stats polling, and Compose stack lifecycle actions with `.env` editor.
+- **File Manager marquee multi-select & copy-paste** (`frontend/src/pages/FilesPage.tsx`, `frontend/src/contexts/FileManagerContext.tsx`): Windows Explorer-style rubber-band multi-object selector in both List and Grid views (including crowded folders), dedicated grab handle on the left 60% of the Name column with stacked drag ghost and full-group dimming, blocked internal drops into the current folder, and an ephemeral 5-minute hidden copy-paste clipboard (`Copy` overrides prior clipboard; `Paste` only shows when copied).
+
+### Changed
+- **UI polish & version sync** (`frontend/src/pages/ContainersPage.tsx`, `frontend/src/pages/TailscalePage.tsx`, `frontend/src/components/Layout.tsx`, `frontend/src/components/ContainerInspectDrawer.tsx`, `frontend/src/components/ui.tsx`, `frontend/vite.config.ts`, `site/index.html`): removed redundant status glyphs alongside text labels, removed the header Docker Hub button and live-events dot in Containers & Stacks, removed the Tailscale header and sidebar status dots, replaced CPU/MEM progress bars with threshold-colored numbers (grey `<70%`, orange `70–80%`, red `81–100%`), aligned container health/exit text flush with the `State` column, removed file size bars in the File Manager, and wired `APP_VERSION` in the footer directly from `Cargo.toml`.
+
 ## [0.1.35] - 2026-12-21
 ### Performance & Stability
 - **50+ GB file transfers** (`backend/src/files.rs`, `frontend/src/contexts/FileManagerContext.tsx`): raised default max upload size from `2 GiB` to `1 TiB` (override via `DSD_MAX_UPLOAD_BYTES`), switched upload session expiry to a 2-hour idle TTL with an active-part refcount, added session owner checks and merged byte-range integrity verification before commit (`409` on incomplete/in-flight commits), mapped `ENOSPC` to HTTP `507`, moved `set_len`/`sync_all`/`rename`/`chown` to `spawn_blocking`, added adaptive slice sizing (`64 MiB` for `>= 10 GiB`), automatic per-slice retry with exponential backoff, O(1) throttled progress updates, and `HEAD`/`ETag`/`Last-Modified`/`If-Range`/`no-transform` support on downloads.

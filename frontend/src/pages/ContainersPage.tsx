@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Activity,
   Boxes,
   Container,
+  Download,
   FileCode2,
   FolderOpen,
+  HardDrive,
+  Image as ImageIcon,
+  Info,
   Layers,
+  Network,
   Pencil,
   Play,
   Plus,
@@ -24,13 +30,18 @@ import {
   X,
 } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
-import { classNames, shortId } from '../lib/format';
+import { useWebSocket } from '../lib/ws';
+import { classNames, formatBytes, shortId } from '../lib/format';
 import {
   containerStateLabel,
   containerStateTone,
+  exitCodeLabel,
+  formatCpuPct,
+  healthTone,
   isContainerPaused,
   isContainerRunning,
   stackStatusTone,
+  usageTextTone,
 } from '../lib/container';
 import {
   DEFAULT_COMPOSE_TEMPLATE,
@@ -45,6 +56,7 @@ import {
 import type {
   ContainerAction,
   ContainerInfo,
+  ContainerStats,
   Engine,
   PodAction,
   PodInfo,
@@ -70,30 +82,40 @@ import {
   type BadgeTone,
 } from '../components/ui';
 import { LogsDrawer } from '../components/LogsDrawer';
+import { ContainerInspectDrawer } from '../components/ContainerInspectDrawer';
+import { ImagesTab, NetworksTab, VolumesTab } from '../components/ContainerResourcesTabs';
 import { useConfirm } from '../components/Confirm';
 import { useToast } from '../components/Toast';
 
-type MainTab = 'containers' | 'stacks' | 'pods';
+type MainTab = 'containers' | 'stacks' | 'pods' | 'images' | 'volumes' | 'networks';
 
 export function ContainersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const tab: MainTab = tabParam === 'stacks' ? 'stacks' : tabParam === 'pods' ? 'pods' : 'containers';
+  const tab: MainTab =
+    tabParam === 'stacks' ? 'stacks' :
+    tabParam === 'pods' ? 'pods' :
+    tabParam === 'images' ? 'images' :
+    tabParam === 'volumes' ? 'volumes' :
+    tabParam === 'networks' ? 'networks' :
+    'containers';
 
   const [runtimes, setRuntimes] = useState<RuntimeInfo[] | null>(null);
   const [containers, setContainers] = useState<ContainerInfo[] | null>(null);
+  const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
+  const [statsMap, setStatsMap] = useState<Record<string, ContainerStats>>({});
+  const [liveStats, setLiveStats] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async (silent = false, forceRefresh = false) => {
     if (!silent) setLoading(true);
     try {
-      const [cRes, rRes] = await Promise.all([
-        api<{ containers: ContainerInfo[] }>('/api/containers'),
-        api<{ runtimes: RuntimeInfo[] }>('/api/runtimes'),
-      ]);
+      const url = forceRefresh ? '/api/containers?refresh=true' : '/api/containers';
+      const cRes = await api<{ containers: ContainerInfo[]; runtimes?: RuntimeInfo[]; errors?: string[] }>(url);
       setContainers(cRes.containers ?? []);
-      setRuntimes(rRes.runtimes ?? []);
+      if (cRes.runtimes) setRuntimes(cRes.runtimes);
+      setRuntimeErrors(cRes.errors ?? []);
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -106,35 +128,66 @@ export function ContainersPage() {
     void load();
   }, [load]);
 
+  // Real-time event-driven auto-refresh (debounced) over Docker/Podman /events stream.
+  const eventTimer = useMemo(() => ({ id: null as number | null }), []);
+  useWebSocket('/api/ws/containers/events', {
+    onMessage: () => {
+      if (eventTimer.id !== null) window.clearTimeout(eventTimer.id);
+      eventTimer.id = window.setTimeout(() => {
+        eventTimer.id = null;
+        void load(true);
+      }, 350);
+    },
+  });
+  useEffect(() => () => { if (eventTimer.id !== null) window.clearTimeout(eventTimer.id); }, [eventTimer]);
+
+  // Batched live container stats (single request for all running containers).
+  useEffect(() => {
+    if (tab !== 'containers' || !liveStats) return;
+    let cancelled = false;
+    const poll = () => {
+      if (document.visibilityState === 'hidden') return;
+      api<{ stats: ContainerStats[] }>('/api/containers/stats')
+        .then((res) => {
+          if (cancelled) return;
+          const next: Record<string, ContainerStats> = {};
+          for (const s of res.stats ?? []) next[`${s.runtime_id}:${s.id}`] = s;
+          setStatsMap(next);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const id = window.setInterval(poll, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [tab, liveStats]);
+
   const setTab = (next: MainTab) => {
     const params = new URLSearchParams(searchParams);
-    if (next === 'stacks' || next === 'pods') params.set('tab', next);
-    else params.delete('tab');
+    if (next === 'containers') params.delete('tab');
+    else params.set('tab', next);
     setSearchParams(params, { replace: true });
     if (next === 'containers') void load(true);
   };
 
   const refresh = () => {
-    void load(true);
+    void load(true, true);
   };
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Containers & Stacks"
-        actions={
-          <Link to="/appstore" className={buttonClasses('secondary', 'md')}>
-            <Store className="size-4" />
-            Docker Hub
-          </Link>
-        }
-      />
+      <PageHeader title="Containers & Stacks" />
 
       <Tabs<MainTab>
         tabs={[
           { id: 'containers', label: 'Containers', icon: Boxes, count: containers?.length },
           { id: 'stacks', label: 'Compose Stacks', icon: Layers },
           { id: 'pods', label: 'Podman Pods', icon: Container },
+          { id: 'images', label: 'Images', icon: ImageIcon },
+          { id: 'volumes', label: 'Volumes', icon: HardDrive },
+          { id: 'networks', label: 'Networks', icon: Network },
         ]}
         active={tab}
         onChange={setTab}
@@ -145,6 +198,10 @@ export function ContainersPage() {
         <ContainersTab
           runtimes={runtimes}
           containers={containers}
+          runtimeErrors={runtimeErrors}
+          statsMap={statsMap}
+          liveStats={liveStats}
+          onToggleLiveStats={() => setLiveStats((v) => !v)}
           loading={loading}
           error={error}
           onRefresh={refresh}
@@ -152,6 +209,12 @@ export function ContainersPage() {
         />
       ) : tab === 'pods' ? (
         <PodsTab runtimes={runtimes} />
+      ) : tab === 'images' ? (
+        <ImagesTab runtimes={runtimes} />
+      ) : tab === 'volumes' ? (
+        <VolumesTab runtimes={runtimes} />
+      ) : tab === 'networks' ? (
+        <NetworksTab runtimes={runtimes} />
       ) : (
         <StacksTab runtimes={runtimes} />
       )}
@@ -167,6 +230,10 @@ export function ContainersPage() {
 function ContainersTab({
   runtimes,
   containers,
+  runtimeErrors,
+  statsMap,
+  liveStats,
+  onToggleLiveStats,
   loading,
   error,
   onRefresh,
@@ -174,10 +241,14 @@ function ContainersTab({
 }: {
   runtimes: RuntimeInfo[] | null;
   containers: ContainerInfo[] | null;
+  runtimeErrors: string[];
+  statsMap: Record<string, ContainerStats>;
+  liveStats: boolean;
+  onToggleLiveStats: () => void;
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
-  onReload: (silent?: boolean) => Promise<void>;
+  onReload: (silent?: boolean, forceRefresh?: boolean) => Promise<void>;
 }) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -185,10 +256,33 @@ function ContainersTab({
 
   const [engineFilter, setEngineFilter] = useState<'all' | 'docker' | 'podman'>('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
-  const [stateFilter, setStateFilter] = useState<'all' | 'running' | 'stopped'>('all');
+  const [stateFilter, setStateFilter] = useState<'all' | 'running' | 'stopped' | 'unhealthy'>('all');
+  const [sortKey, setSortKey] = useState<'name' | 'state' | 'cpu' | 'mem' | 'created'>('name');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [logsTarget, setLogsTarget] = useState<ContainerInfo | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<ContainerInfo | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  // Keyboard shortcuts: '/' focuses search, 'Escape' clears selection or search.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if (e.key === '/' && !inField && !logsTarget && !inspectTarget) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && !logsTarget && !inspectTarget && !inField) {
+        if (selected.size > 0) setSelected(new Set());
+        else if (query) setQuery('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [logsTarget, inspectTarget, selected.size, query]);
 
   const keyOf = (c: ContainerInfo) => `${c.runtime_id}:${c.id}`;
 
@@ -205,26 +299,38 @@ function ContainersTab({
       all: list.length,
       docker: list.filter((c) => c.engine === 'docker').length,
       podman: list.filter((c) => c.engine === 'podman').length,
+      unhealthy: list.filter((c) => c.health === 'unhealthy').length,
     };
   }, [containers]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (containers ?? []).filter((c) => {
+    const list = (containers ?? []).filter((c) => {
       if (engineFilter !== 'all' && c.engine !== engineFilter) return false;
       if (ownerFilter !== 'all' && c.owner !== ownerFilter) return false;
       const running = isContainerRunning(c.state);
       if (stateFilter === 'running' && !running) return false;
       if (stateFilter === 'stopped' && running) return false;
+      if (stateFilter === 'unhealthy' && c.health !== 'unhealthy') return false;
       if (q) {
-        const haystack = [c.name, c.image, c.stack ?? '', c.owner, c.id, c.runtime_id, ...(c.ports ?? [])]
+        const haystack = [c.name, c.image, c.stack ?? '', c.owner, c.id, c.runtime_id, c.health ?? '', ...(c.ports ?? [])]
           .join(' ')
           .toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [containers, engineFilter, ownerFilter, stateFilter, query]);
+    return [...list].sort((a, b) => {
+      if (sortKey === 'cpu') return (statsMap[keyOf(b)]?.cpu_pct ?? -1) - (statsMap[keyOf(a)]?.cpu_pct ?? -1);
+      if (sortKey === 'mem') return (statsMap[keyOf(b)]?.mem_used_bytes ?? -1) - (statsMap[keyOf(a)]?.mem_used_bytes ?? -1);
+      if (sortKey === 'created') return (b.created || 0) - (a.created || 0);
+      if (sortKey === 'state') {
+        const rank = (s: string) => (s === 'running' ? 0 : s === 'paused' ? 1 : 2);
+        return rank(a.state) - rank(b.state) || a.name.localeCompare(b.name);
+      }
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
+  }, [containers, engineFilter, ownerFilter, stateFilter, query, sortKey, statsMap]);
 
   const clearFilters = () => {
     setEngineFilter('all');
@@ -233,6 +339,76 @@ function ContainersTab({
     setQuery('');
   };
   const hasFilters = engineFilter !== 'all' || ownerFilter !== 'all' || stateFilter !== 'all' || query.trim() !== '';
+
+  const allVisibleSelected = filtered.length > 0 && filtered.every((c) => selected.has(keyOf(c)));
+  const someVisibleSelected = filtered.some((c) => selected.has(keyOf(c)));
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected && !allVisibleSelected;
+    }
+  }, [someVisibleSelected, allVisibleSelected]);
+
+  const selectedContainers = useMemo(
+    () => (containers ?? []).filter((c) => selected.has(keyOf(c))),
+    [containers, selected],
+  );
+  const selectedHasRunning = selectedContainers.some((c) => isContainerRunning(c.state));
+  const selectedHasStopped = selectedContainers.some((c) => !isContainerRunning(c.state));
+  const toggleAllVisible = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const c of filtered) next.delete(keyOf(c));
+      } else {
+        for (const c of filtered) next.add(keyOf(c));
+      }
+      return next;
+    });
+  };
+  const toggleOne = (c: ContainerInfo) => {
+    const k = keyOf(c);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  };
+
+  const doBulk = async (action: 'start' | 'stop' | 'restart' | 'remove') => {
+    const chosen = (containers ?? []).filter((c) => selected.has(keyOf(c)));
+    if (chosen.length === 0) return;
+    if (action === 'remove') {
+      const ok = await confirm({
+        title: `Remove ${chosen.length} selected container${chosen.length === 1 ? '' : 's'}?`,
+        description: 'Force-removes the selected containers. Images, volumes and compose files are left untouched.',
+        confirmLabel: `Remove ${chosen.length}`,
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await api<{ ok_count: number; fail_count: number }>('/api/containers/bulk', {
+        method: 'POST',
+        body: {
+          action,
+          targets: chosen.map((c) => ({ runtime_id: c.runtime_id, id: c.id })),
+        },
+      });
+      if (res.fail_count > 0) {
+        toast.error(`Bulk ${action}: ${res.ok_count} succeeded, ${res.fail_count} failed`);
+      } else {
+        toast.success(`Bulk ${action} completed (${res.ok_count} container${res.ok_count === 1 ? '' : 's'})`);
+      }
+      setSelected(new Set());
+      await onReload(true, true);
+    } catch (err) {
+      toast.error(`Bulk ${action} failed`, getErrorMessage(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const doAction = async (c: ContainerInfo, action: ContainerAction) => {
     if (action === 'remove') {
@@ -257,10 +433,14 @@ function ContainersTab({
         restart: 'restarted',
         pause: 'paused',
         unpause: 'resumed',
+        kill: 'killed',
         remove: 'removed',
       };
       toast.success(`${c.name} ${past[action]}`, `${c.engine} · ${c.runtime_id}`);
-      if (action === 'remove' && logsTarget && keyOf(logsTarget) === key) setLogsTarget(null);
+      if (action === 'remove') {
+        if (logsTarget && keyOf(logsTarget) === key) setLogsTarget(null);
+        if (inspectTarget && keyOf(inspectTarget) === key) setInspectTarget(null);
+      }
       await onReload(true);
     } catch (err) {
       toast.error(`Could not ${action} ${c.name}`, getErrorMessage(err));
@@ -283,6 +463,12 @@ function ContainersTab({
   return (
     <div className="space-y-5">
       <RuntimesBar runtimes={runtimes} loading={loading} />
+
+      {runtimeErrors.length > 0 && (
+        <Notice tone="amber">
+          Some runtimes reported errors: {runtimeErrors.join(' · ')}
+        </Notice>
+      )}
 
       {error && !containers && (
         <Notice
@@ -313,7 +499,7 @@ function ContainersTab({
 
           <div className="flex flex-1 flex-wrap items-center gap-2">
             <select
-              className="input h-8 w-auto min-w-[136px] text-xs"
+              className="input h-8 w-auto min-w-[126px] text-xs"
               value={ownerFilter}
               onChange={(e) => setOwnerFilter(e.target.value)}
               aria-label="Filter by Linux owner"
@@ -328,22 +514,46 @@ function ContainersTab({
             <select
               className="input h-8 w-auto min-w-32 text-xs"
               value={stateFilter}
-              onChange={(e) => setStateFilter(e.target.value as 'all' | 'running' | 'stopped')}
+              onChange={(e) => setStateFilter(e.target.value as 'all' | 'running' | 'stopped' | 'unhealthy')}
               aria-label="Filter by state"
             >
               <option value="all">All states</option>
               <option value="running">Running</option>
               <option value="stopped">Stopped</option>
+              <option value="unhealthy">Unhealthy{counts.unhealthy > 0 ? ` (${counts.unhealthy})` : ''}</option>
             </select>
-            <div className="relative min-w-[200px] flex-1">
+            <select
+              className="input h-8 w-auto min-w-[122px] text-xs"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as 'name' | 'state' | 'cpu' | 'mem' | 'created')}
+              aria-label="Sort containers"
+            >
+              <option value="name">Sort: Name</option>
+              <option value="state">Sort: State</option>
+              <option value="cpu">Sort: CPU %</option>
+              <option value="mem">Sort: Memory</option>
+              <option value="created">Sort: Newest</option>
+            </select>
+            <div className="relative min-w-[180px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#8c8c8c]" />
               <input
-                className="input h-8 pl-8 text-xs"
-                placeholder="Search"
+                ref={searchInputRef}
+                className="input h-8 pl-8 pr-8 text-xs"
+                placeholder="Search (/)"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search containers"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[#8c8c8c] hover:text-white"
+                  aria-label="Clear search"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
             {hasFilters && (
               <Button variant="ghost" size="sm" icon={X} onClick={clearFilters}>
@@ -353,13 +563,51 @@ function ContainersTab({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#8c8c8c]">
+            <Button
+              size="xs"
+              variant={liveStats ? 'secondary' : 'ghost'}
+              icon={Activity}
+              aria-pressed={liveStats}
+              onClick={onToggleLiveStats}
+              title="Toggle live CPU/RAM stats polling"
+            >
+              Stats
+            </Button>
             <span className="font-mono tnum">
-              {filtered.length} of {containers?.length ?? 0} containers
+              {filtered.length}/{containers?.length ?? 0}
             </span>
             <IconButton label="Reload containers" icon={RefreshCw} loading={loading && !containers} onClick={onRefresh} />
           </div>
         </div>
       </Card>
+
+      {/* Sticky state-aware bulk action bar */}
+      {selected.size > 0 && (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border border-white/[0.14] bg-[#161616] px-4 py-2.5">
+          <div className="flex items-center gap-2 text-xs text-white">
+            <Badge tone="brand">{selected.size} selected</Badge>
+            <button type="button" onClick={() => setSelected(new Set())} className="text-[#93c5fd] hover:underline">
+              Clear
+            </button>
+            <span className="hidden text-[11px] text-[#8c8c8c] sm:inline">Esc to clear</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="xs" variant="secondary" icon={Play} disabled={bulkBusy || !selectedHasStopped} onClick={() => void doBulk('start')}>
+              Start
+            </Button>
+            <Button size="xs" variant="secondary" icon={RotateCw} disabled={bulkBusy || !selectedHasRunning} onClick={() => void doBulk('restart')}>
+              Restart
+            </Button>
+            <Button size="xs" variant="secondary" icon={Square} disabled={bulkBusy || !selectedHasRunning} onClick={() => void doBulk('stop')}>
+              Stop
+            </Button>
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/[0.12]" />
+            <Button size="xs" variant="danger" icon={Trash2} loading={bulkBusy} onClick={() => void doBulk('remove')}>
+              Remove
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* List */}
       {loading && !containers ? (
@@ -393,67 +641,158 @@ function ContainersTab({
         />
       ) : (
         <>
-          {/* Desktop table */}
-          <Card className="hidden overflow-hidden md:block">
+          {/* Desktop table (lg+ to avoid horizontal scroll on 1024-1280px laptops) */}
+          <Card className="hidden overflow-hidden lg:block">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-left text-sm">
+              <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b border-white/[0.07] bg-white/[0.02] text-xs text-[#8c8c8c]">
-                    <th className="px-4 py-2.5 font-semibold">Container</th>
+                  <tr className="border-b border-white/[0.08] bg-white/[0.02] text-xs text-[#8c8c8c]">
+                    <th className="w-9 px-3 py-2.5">
+                      <input
+                        ref={selectAllRef}
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleAllVisible}
+                        aria-label="Select all visible containers"
+                      />
+                    </th>
+                    <th className="px-3 py-2.5 font-semibold" aria-sort={sortKey === 'name' ? 'ascending' : 'none'}>
+                      <button type="button" onClick={() => setSortKey('name')} className={classNames('hover:text-white', sortKey === 'name' && 'text-white')}>
+                        Container {sortKey === 'name' ? '↑' : ''}
+                      </button>
+                    </th>
                     <th className="px-3 py-2.5 font-semibold">Engine</th>
-                    <th className="px-3 py-2.5 font-semibold">Owner</th>
-                    <th className="px-3 py-2.5 font-semibold">State</th>
+                    <th className="px-3 py-2.5 font-semibold" aria-sort={sortKey === 'state' ? 'ascending' : 'none'}>
+                      <button type="button" onClick={() => setSortKey('state')} className={classNames('hover:text-white', sortKey === 'state' && 'text-white')}>
+                        State {sortKey === 'state' ? '↑' : ''}
+                      </button>
+                    </th>
+                    <th className="w-[152px] px-3 py-2.5 font-semibold" aria-sort={sortKey === 'cpu' || sortKey === 'mem' ? 'descending' : 'none'}>
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => setSortKey('cpu')} className={classNames('hover:text-white', sortKey === 'cpu' && 'text-white')}>
+                          CPU{sortKey === 'cpu' ? ' ↓' : ''}
+                        </button>
+                        <span>/</span>
+                        <button type="button" onClick={() => setSortKey('mem')} className={classNames('hover:text-white', sortKey === 'mem' && 'text-white')}>
+                          Mem{sortKey === 'mem' ? ' ↓' : ''}
+                        </button>
+                      </div>
+                    </th>
                     <th className="px-3 py-2.5 font-semibold">Ports</th>
                     <th className="px-3 py-2.5 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/[0.05]">
+                <tbody className="divide-y divide-white/[0.06]">
                   {filtered.map((c) => {
-                    const busyRow = Boolean(busy[keyOf(c)]);
+                    const rowKey = keyOf(c);
+                    const busyRow = Boolean(busy[rowKey]);
+                    const st = statsMap[rowKey];
+                    const isChecked = selected.has(rowKey);
+                    const cpuPct = Math.min(100, Math.max(0, st?.cpu_pct ?? 0));
+                    const memPct = st && st.mem_limit_bytes > 0 ? Math.min(100, Math.max(0, st.mem_pct ?? 0)) : 0;
                     return (
-                      <tr key={keyOf(c)} className="group transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.025]">
-                        <td className="max-w-[300px] px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate font-semibold text-[#ffffff]">{c.name}</span>
+                      <tr
+                        key={rowKey}
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                          setInspectTarget(c);
+                        }}
+                        className={classNames(
+                          'group cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.03]',
+                          isChecked && 'bg-[#2563eb]/[0.06]',
+                        )}
+                      >
+                        <td className="px-3 pt-[15px] align-top">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleOne(c)}
+                            aria-label={`Select ${c.name}`}
+                          />
+                        </td>
+                        <td className="max-w-[270px] px-3 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setInspectTarget(c)}
+                              className="truncate text-left text-[13px] font-semibold text-[#ffffff] hover:text-[#93c5fd] hover:underline"
+                            >
+                              {c.name}
+                            </button>
                             {c.stack && (
-                              <Badge tone="zinc" className="shrink-0">
-                                <Layers className="size-2.5" />
-                                {c.stack}
-                              </Badge>
-                            )}
-                            {c.update_available && (
-                              <Link to="/updates" className="shrink-0">
-                                <Badge tone="amber">
-                                  Update
+                              <Link to={`/containers?tab=stacks&stack=${encodeURIComponent(c.stack)}`} className="shrink-0">
+                                <Badge tone="zinc" className="hover:border-white/25 hover:text-white">
+                                  <Layers className="size-2.5" />
+                                  {c.stack}
                                 </Badge>
                               </Link>
                             )}
+                            {c.update_available && (
+                              <Link to="/updates" className="shrink-0">
+                                <Badge tone="amber">Update</Badge>
+                              </Link>
+                            )}
                           </div>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#8c8c8c]" title={c.image}>
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#b3b3b3]" title={c.image}>
                             {c.image}
                           </p>
-                          <p className="mt-0.5 font-mono text-[11px] text-[#8c8c8c]" title={c.id}>
-                            {shortId(c.id, 12)}
+                          <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[#8c8c8c]" title={c.id}>
+                            <span>{shortId(c.id, 12)}</span>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <User className="size-2.5" />
+                              {c.owner || 'root'}
+                            </span>
                           </p>
                         </td>
-                        <td className="px-3 py-3 align-top">
+                        <td className="px-3 pt-3.5 align-top">
                           <EngineBadge engine={c.engine} />
                         </td>
-                        <td className="px-3 py-3 align-top">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#d4d4d4]">
-                            <User className="size-3 text-[#8c8c8c]" />
-                            {c.owner || 'root'}
-                          </span>
-                        </td>
-                        <td className="max-w-[190px] px-3 py-3 align-top">
-                          <Badge tone={containerStateTone(c.state)} dot>
-                            <span className="capitalize">{containerStateLabel(c.state)}</span>
-                          </Badge>
+                        <td className="max-w-[180px] px-3 py-3 align-top">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {c.health ? (
+                              <Badge tone={healthTone(c.health)} className="border-0 bg-transparent px-0">
+                                <span className="capitalize">{c.health}</span>
+                              </Badge>
+                            ) : (
+                              <Badge tone={containerStateTone(c.state)} dot>
+                                <span className="capitalize">{containerStateLabel(c.state)}</span>
+                              </Badge>
+                            )}
+                            {c.state === 'exited' && c.exit_code !== null && c.exit_code !== undefined && c.exit_code !== 0 && (
+                              <Badge tone="rose" className="border-0 bg-transparent px-0">
+                                {exitCodeLabel(c.exit_code)}
+                              </Badge>
+                            )}
+                          </div>
                           <p className="mt-1 truncate text-[11px] text-[#8c8c8c]" title={c.status}>
                             {c.status || '—'}
                           </p>
                         </td>
-                        <td className="max-w-[220px] px-3 py-3 align-top">
+                        <td className="w-[140px] whitespace-nowrap px-3 py-3 align-top font-mono text-[11px] tnum">
+                          {isContainerRunning(c.state) && st ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[#8c8c8c]">CPU</span>
+                                <span className={usageTextTone(cpuPct)}>
+                                  {formatCpuPct(st.cpu_pct)}
+                                </span>
+                              </div>
+                              <div
+                                className="flex items-center justify-between gap-2"
+                                title={st.mem_limit_bytes > 0 ? `${Math.round(memPct)}% of ${formatBytes(st.mem_limit_bytes)}` : undefined}
+                              >
+                                <span className="text-[#8c8c8c]">MEM</span>
+                                <span className={usageTextTone(st.mem_limit_bytes > 0 ? memPct : null)}>
+                                  {formatBytes(st.mem_used_bytes)}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[#8c8c8c]">—</span>
+                          )}
+                        </td>
+                        <td className="max-w-[190px] px-3 py-3 align-top">
                           <PortChips ports={c.ports ?? []} />
                         </td>
                         <td className="px-3 py-3 align-top">
@@ -467,6 +806,7 @@ function ContainersTab({
                                 c={c}
                                 onAction={(cc, a) => void doAction(cc, a)}
                                 onLogs={setLogsTarget}
+                                onInspect={setInspectTarget}
                                 onShell={openShell}
                               />
                             )}
@@ -480,30 +820,49 @@ function ContainersTab({
             </div>
           </Card>
 
-          {/* Mobile cards */}
-          <div className="space-y-3 md:hidden">
+          {/* Mobile & tablet cards (<lg) */}
+          <div className="space-y-3 lg:hidden">
             {filtered.map((c) => {
-              const busyRow = Boolean(busy[keyOf(c)]);
+              const rowKey = keyOf(c);
+              const busyRow = Boolean(busy[rowKey]);
+              const st = statsMap[rowKey];
+              const isChecked = selected.has(rowKey);
               return (
-                <Card key={keyOf(c)} className="p-4">
+                <Card key={rowKey} className={classNames('min-w-0 p-4', isChecked && 'border-white/[0.24] bg-[#161616]')}>
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold text-[#ffffff]">{c.name}</span>
-                        {c.stack && <Badge tone="zinc">{c.stack}</Badge>}
-                        {c.update_available && (
-                          <Link to="/updates">
-                            <Badge tone="amber">
-                              Update
-                            </Badge>
-                          </Link>
-                        )}
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-1 shrink-0"
+                        checked={isChecked}
+                        onChange={() => toggleOne(c)}
+                        aria-label={`Select ${c.name}`}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setInspectTarget(c)}
+                            className="truncate text-left text-sm font-semibold text-[#ffffff] hover:text-[#93c5fd]"
+                          >
+                            {c.name}
+                          </button>
+                          {c.stack && <Badge tone="zinc">{c.stack}</Badge>}
+                          {c.health && <Badge tone={healthTone(c.health)}>{c.health}</Badge>}
+                          {c.update_available && (
+                            <Link to="/updates">
+                              <Badge tone="amber">Update</Badge>
+                            </Link>
+                          )}
+                        </div>
+                        <p className="mt-1 truncate font-mono text-[11px] text-[#b3b3b3]">{c.image}</p>
                       </div>
-                      <p className="mt-1 break-all font-mono text-[11px] text-[#8c8c8c]">{c.image}</p>
                     </div>
-                    <Badge tone={containerStateTone(c.state)} dot>
-                      <span className="capitalize">{containerStateLabel(c.state)}</span>
-                    </Badge>
+                    {!c.health && (
+                      <Badge tone={containerStateTone(c.state)} dot>
+                        <span className="capitalize">{containerStateLabel(c.state)}</span>
+                      </Badge>
+                    )}
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[#b3b3b3]">
@@ -512,8 +871,16 @@ function ContainersTab({
                       <User className="size-3 text-[#8c8c8c]" />
                       {c.owner || 'root'}
                     </span>
-                    <span className="text-[#8c8c8c]">·</span>
-                    <span className="truncate text-[#8c8c8c]">{c.status || '—'}</span>
+                    {st && isContainerRunning(c.state) && (
+                      <>
+                        <span className="text-[#8c8c8c]">·</span>
+                        <span className="font-mono tnum">
+                          <span className={usageTextTone(st.cpu_pct)}>{formatCpuPct(st.cpu_pct)}</span>
+                          <span className="text-[#8c8c8c]"> · </span>
+                          <span className={usageTextTone(st.mem_limit_bytes > 0 ? st.mem_pct : null)}>{formatBytes(st.mem_used_bytes)}</span>
+                        </span>
+                      </>
+                    )}
                   </div>
 
                   {(c.ports ?? []).length > 0 && (
@@ -530,6 +897,7 @@ function ContainersTab({
                         c={c}
                         onAction={(cc, a) => void doAction(cc, a)}
                         onLogs={setLogsTarget}
+                        onInspect={setInspectTarget}
                         onShell={openShell}
                       />
                     )}
@@ -548,26 +916,59 @@ function ContainersTab({
           onClose={() => setLogsTarget(null)}
         />
       )}
+
+      {inspectTarget && (
+        <ContainerInspectDrawer
+          key={keyOf(inspectTarget)}
+          container={inspectTarget}
+          initialStats={statsMap[keyOf(inspectTarget)]}
+          onClose={() => setInspectTarget(null)}
+          onAction={(cc, a) => void doAction(cc, a)}
+          onLogs={(cc) => {
+            setInspectTarget(null);
+            setLogsTarget(cc);
+          }}
+          onChanged={() => void onReload(true, true)}
+        />
+      )}
     </div>
   );
 }
 
+function middleTruncate(str: string, max = 38): string {
+  if (!str || str.length <= max) return str;
+  const keep = Math.max(8, Math.floor((max - 1) / 2));
+  return `${str.slice(0, keep)}…${str.slice(-keep)}`;
+}
+
 function PortChips({ ports }: { ports: string[] }) {
+  const toast = useToast();
   if (!ports || ports.length === 0) return <span className="text-xs text-[#8c8c8c]">—</span>;
   const shown = ports.slice(0, 2);
   const rest = ports.length - shown.length;
+  const copyPort = (p: string) => {
+    const arrow = p.indexOf('->');
+    const target = arrow > 0 ? p.slice(0, arrow).replace(/^0\.0\.0\.0:/, '') : p;
+    navigator.clipboard?.writeText(target).then(
+      () => toast.success(`Copied ${target}`),
+      () => {},
+    );
+  };
   return (
     <div className="flex flex-wrap gap-1" title={ports.join('\n')}>
       {shown.map((p) => (
-        <span
+        <button
           key={p}
-          className="max-w-full truncate rounded border border-white/10 bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]"
+          type="button"
+          onClick={() => copyPort(p)}
+          title={`Click to copy ${p}`}
+          className="max-w-full truncate border border-white/[0.1] bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3] transition-colors hover:border-[#2563eb]/50 hover:text-[#93c5fd]"
         >
           {p}
-        </span>
+        </button>
       ))}
       {rest > 0 && (
-        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
+        <span className="border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
           +{rest}
         </span>
       )}
@@ -579,11 +980,13 @@ function ContainerActionButtons({
   c,
   onAction,
   onLogs,
+  onInspect,
   onShell,
 }: {
   c: ContainerInfo;
   onAction: (c: ContainerInfo, action: ContainerAction) => void;
   onLogs: (c: ContainerInfo) => void;
+  onInspect: (c: ContainerInfo) => void;
   onShell: (c: ContainerInfo) => void;
 }) {
   const navigate = useNavigate();
@@ -606,6 +1009,8 @@ function ContainerActionButtons({
       {!running && !paused && (
         <IconButton label="Start" icon={Play} tone="success" onClick={() => onAction(c, 'start')} />
       )}
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/[0.09]" />
+      <IconButton label="Inspect container" icon={Info} onClick={() => onInspect(c)} />
       <IconButton
         label="Browse container files"
         icon={FolderOpen}
@@ -613,7 +1018,8 @@ function ContainerActionButtons({
       />
       <IconButton label="View live logs" icon={ScrollText} onClick={() => onLogs(c)} />
       {running && <IconButton label="Open shell in Terminal" icon={Terminal} onClick={() => onShell(c)} />}
-      <IconButton label="Remove container" icon={Trash2} tone="danger" onClick={() => onAction(c, 'remove')} />
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/[0.09]" />
+      <IconButton label="Remove container" icon={Trash2} tone="danger" className="text-[#e57376]/75" onClick={() => onAction(c, 'remove')} />
     </div>
   );
 }
@@ -635,7 +1041,7 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
       {loading && !runtimes ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-[92px] rounded-xl" />
+            <Skeleton key={i} className="h-[92px]" />
           ))}
         </div>
       ) : !runtimes || runtimes.length === 0 ? (
@@ -656,28 +1062,21 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
             return (
               <div
                 key={r.id}
-                className={classNames('card flex flex-col p-3.5', !r.available && 'opacity-75')}
+                className={classNames('card flex min-w-0 flex-col p-3.5', !r.available && 'border-white/[0.12]')}
                 title={r.error ?? r.socket}
               >
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={classNames(
-                      'flex size-8 shrink-0 items-center justify-center rounded-lg border',
-                      isPodman
-                        ? 'border-white/[0.08] bg-white/[0.03] text-[#d4d4d4]'
-                        : 'border-white/[0.08] bg-white/[0.03] text-[#d4d4d4]',
-                    )}
-                  >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex size-8 shrink-0 items-center justify-center border border-white/[0.09] bg-white/[0.03] text-[#d4d4d4]">
                     {isPodman ? <Container className="size-4" /> : <Server className="size-4" />}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-medium text-[#ffffff]">{label}</p>
                     <p className="truncate font-mono text-[11px] text-[#8c8c8c]" title={r.socket}>
-                      {r.socket}
+                      {middleTruncate(r.socket, 34)}
                     </p>
                   </div>
-                  <Badge tone={r.available ? 'emerald' : 'rose'} dot>
-                    {r.available ? 'Ready' : 'Unavailable'}
+                  <Badge tone={r.available ? 'emerald' : 'rose'} dot className="shrink-0">
+                    {r.available ? 'Ready' : 'Offline'}
                   </Badge>
                 </div>
                 <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
@@ -685,7 +1084,7 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
                     {r.version ? `v${r.version.replace(/^v/, '')}` : r.id}
                   </span>
                   {r.error ? (
-                    <span className="truncate text-rose-300/80" title={r.error}>
+                    <span className="truncate text-[#f59ea0]" title={r.error}>
                       {r.error}
                     </span>
                   ) : (
@@ -708,6 +1107,8 @@ function RuntimesBar({ runtimes, loading }: { runtimes: RuntimeInfo[] | null; lo
 function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
   const toast = useToast();
   const confirm = useConfirm();
+  const [searchParams] = useSearchParams();
+  const requestedStack = searchParams.get('stack');
 
   const [stacks, setStacks] = useState<StackInfo[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -722,7 +1123,12 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
   const [draftEngine, setDraftEngine] = useState<Engine>('podman');
   const [draftOwner, setDraftOwner] = useState('root');
   const [composeText, setComposeText] = useState(DEFAULT_COMPOSE_TEMPLATE);
-  const [editorMode, setEditorMode] = useState<'visual' | 'yaml'>('visual');
+  const [editorMode, setEditorMode] = useState<'visual' | 'yaml' | 'env'>('visual');
+  const [envText, setEnvText] = useState('');
+  const [envRedacted, setEnvRedacted] = useState(false);
+  const [envSaving, setEnvSaving] = useState(false);
+  const [stackActionBusy, setStackActionBusy] = useState<string | null>(null);
+  const [actionOutput, setActionOutput] = useState<{ title: string; output: string; ok: boolean } | null>(null);
   const [visualModel, setVisualModel] = useState<ComposeModel | null>(null);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -762,6 +1168,14 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     setComposeText(stack.compose_yaml || '');
     setComposeError(null);
     setSaveError(null);
+    setEnvText('');
+    setEnvRedacted(false);
+    api<{ content: string; redacted: boolean }>(`/api/stacks/${encodeURIComponent(stack.name)}/env`)
+      .then((res) => {
+        setEnvText(res.content ?? '');
+        setEnvRedacted(Boolean(res.redacted));
+      })
+      .catch(() => {});
     try {
       const model = parseCompose(stack.compose_yaml || '', makeServiceId);
       setVisualModel(model);
@@ -772,13 +1186,20 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     }
   }, [makeServiceId]);
 
-  // Auto-select the first stack when nothing valid is selected
+  // Auto-select requested ?stack= or the first stack when nothing valid is selected
   useEffect(() => {
     if (!stacks || creating) return;
+    if (requestedStack && selectedName !== requestedStack) {
+      const target = stacks.find((s) => s.name === requestedStack);
+      if (target) {
+        openStack(target);
+        return;
+      }
+    }
     if (selectedName && stacks.some((s) => s.name === selectedName)) return;
     if (stacks.length > 0) openStack(stacks[0]);
     else if (!selectedName) setVisualModel(null);
-  }, [stacks, creating, selectedName, openStack]);
+  }, [stacks, creating, selectedName, requestedStack, openStack]);
 
   const startCreate = () => {
     const available = (runtimes ?? []).filter((r) => r.available);
@@ -792,6 +1213,8 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     setComposeText(DEFAULT_COMPOSE_TEMPLATE);
     setComposeError(null);
     setSaveError(null);
+    setEnvText('');
+    setEnvRedacted(false);
     try {
       const model = parseCompose(DEFAULT_COMPOSE_TEMPLATE, makeServiceId);
       setVisualModel(model);
@@ -807,10 +1230,10 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
     void loadStacks(true);
   };
 
-  const switchMode = (next: 'visual' | 'yaml') => {
+  const switchMode = (next: 'visual' | 'yaml' | 'env') => {
     if (next === editorMode) return;
-    if (next === 'yaml') {
-      setEditorMode('yaml');
+    if (next === 'yaml' || next === 'env') {
+      setEditorMode(next);
       return;
     }
     try {
@@ -820,6 +1243,53 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
       setEditorMode('visual');
     } catch (err) {
       setComposeError(getErrorMessage(err));
+    }
+  };
+
+  const runStackAction = async (stack: StackInfo, action: 'start' | 'stop' | 'restart' | 'pull') => {
+    setStackActionBusy(action);
+    setSaveError(null);
+    try {
+      const res = await api<{ ok: boolean; output: string }>(`/api/stacks/${encodeURIComponent(stack.name)}/${action}`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        const detail = (res.output || '').trim();
+        setSaveError(detail || `Stack ${action} failed`);
+        setActionOutput({ title: `${stack.name} · ${action}`, output: detail || 'Command failed with no output.', ok: false });
+        toast.error(`Stack ${action} failed`, detail || undefined);
+      } else {
+        const detail = (res.output || '').trim();
+        if (detail) setActionOutput({ title: `${stack.name} · ${action}`, output: detail, ok: true });
+        toast.success(`Stack "${stack.name}" ${action === 'pull' ? 'pulled' : `${action}ed`}`);
+      }
+      await loadStacks(true);
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setSaveError(msg);
+      toast.error(`Stack ${action} failed`, msg);
+    } finally {
+      setStackActionBusy(null);
+    }
+  };
+
+  const saveEnvFile = async () => {
+    if (!selectedStack || envRedacted) return;
+    setEnvSaving(true);
+    setSaveError(null);
+    try {
+      await api(`/api/stacks/${encodeURIComponent(selectedStack.name)}/env`, {
+        method: 'PUT',
+        body: { content: envText },
+      });
+      toast.success(`Saved .env for "${selectedStack.name}"`, 'Mode 0600');
+      await loadStacks(true);
+    } catch (err) {
+      const msg = getErrorMessage(err);
+      setSaveError(msg);
+      toast.error('Could not save .env', msg);
+    } finally {
+      setEnvSaving(false);
     }
   };
 
@@ -1019,8 +1489,8 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                   className={classNames(
                     'w-full rounded-xl border p-3 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     active
-                      ? 'border-[#2563eb]/40 bg-[#2563eb]/[0.08] ring-1 ring-[#2563eb]/15'
-                      : 'border-white/[0.06] bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.045]',
+                      ? 'border-white/[0.2] bg-[#1a1a1a]'
+                      : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.04]',
                   )}
                 >
                   <div className="flex items-center gap-2">
@@ -1032,29 +1502,38 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                       <EngineBadge engine={s.engine} />
                     </span>
                   </div>
-                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#8c8c8c]">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#8c8c8c]">
                     <span
                       className={classNames(
-                        'capitalize',
+                        'whitespace-nowrap capitalize',
                         s.status === 'running'
-                          ? 'text-emerald-300/90'
+                          ? 'text-[#7de0b0]'
                           : s.status === 'partial'
-                            ? 'text-amber-300/90'
+                            ? 'text-[#f0be67]'
                             : '',
                       )}
                     >
                       {s.status}
                     </span>
-                    <span>·</span>
-                    <span>
-                      {s.services_count} service{s.services_count === 1 ? '' : 's'}
+                    <span aria-hidden="true">·</span>
+                    <span className="whitespace-nowrap font-mono tnum">
+                      {s.container_count && s.container_count > 0
+                        ? `${s.running_count ?? 0}/${s.container_count} up`
+                        : `${s.services_count} svc`}
                     </span>
-                    <span>·</span>
-                    <span className="truncate font-mono">{s.owner || 'root'}</span>
+                    {s.unhealthy_count ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="whitespace-nowrap text-[#f59ea0]">{s.unhealthy_count} unhealthy</span>
+                      </>
+                    ) : null}
+                    {s.update_available ? (
+                      <Badge tone="amber" className="ml-auto">Update</Badge>
+                    ) : null}
                   </div>
                   {s.path && (
                     <p className="mt-1 truncate font-mono text-[11px] text-[#8c8c8c]" title={s.path}>
-                      {s.path}
+                      {middleTruncate(s.path, 34)}
                     </p>
                   )}
                 </button>
@@ -1081,8 +1560,8 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
       ) : (
         <Card className="min-w-0 p-5">
           {/* Editor header */}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3">
+            <div className="min-w-0">
               {creating ? (
                 <div className="max-w-sm">
                   <label className="label" htmlFor="stack-new-name">
@@ -1111,45 +1590,93 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                     )}
                     {selectedStack && <EngineBadge engine={draftEngine} />}
                   </div>
-                  <p className="mt-1 break-all font-mono text-[11px] text-[#8c8c8c]">
+                  <p className="mt-1 truncate font-mono text-[11px] text-[#8c8c8c]" title={selectedStack?.path}>
                     {selectedStack?.path}
                   </p>
                 </>
               )}
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {!creating && selectedStack && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!creating && selectedStack && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={Play}
+                      loading={stackActionBusy === 'start'}
+                      disabled={busy || deleting || Boolean(stackActionBusy)}
+                      onClick={() => void runStackAction(selectedStack, 'start')}
+                    >
+                      Start
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={RotateCw}
+                      loading={stackActionBusy === 'restart'}
+                      disabled={busy || deleting || Boolean(stackActionBusy)}
+                      onClick={() => void runStackAction(selectedStack, 'restart')}
+                    >
+                      Restart
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={Square}
+                      loading={stackActionBusy === 'stop'}
+                      disabled={busy || deleting || Boolean(stackActionBusy)}
+                      onClick={() => void runStackAction(selectedStack, 'stop')}
+                    >
+                      Stop
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={Download}
+                      loading={stackActionBusy === 'pull'}
+                      disabled={busy || deleting || Boolean(stackActionBusy)}
+                      onClick={() => void runStackAction(selectedStack, 'pull')}
+                    >
+                      Pull
+                    </Button>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!creating && selectedStack && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    icon={Trash2}
+                    loading={deleting}
+                    disabled={busy || Boolean(stackActionBusy)}
+                    onClick={() => void deleteStack(selectedStack)}
+                  >
+                    Delete
+                  </Button>
+                )}
                 <Button
-                  variant="danger"
+                  variant="secondary"
                   size="sm"
-                  icon={Trash2}
-                  loading={deleting}
-                  disabled={busy}
-                  onClick={() => void deleteStack(selectedStack)}
+                  icon={Save}
+                  loading={savingMode === 'save'}
+                  disabled={busy || deleting}
+                  onClick={() => void saveStack(false)}
                 >
-                  Delete
+                  Save
                 </Button>
-              )}
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={Save}
-                loading={savingMode === 'save'}
-                disabled={busy || deleting}
-                onClick={() => void saveStack(false)}
-              >
-                Save
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                icon={Rocket}
-                loading={savingMode === 'deploy'}
-                disabled={busy || deleting}
-                onClick={() => void saveStack(true)}
-              >
-                {creating ? 'Save & Deploy' : 'Save & Redeploy'}
-              </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={Rocket}
+                  loading={savingMode === 'deploy'}
+                  disabled={busy || deleting}
+                  onClick={() => void saveStack(true)}
+                >
+                  {creating ? 'Save & Deploy' : 'Save & Redeploy'}
+                </Button>
+              </div>
             </div>
           </div>
 
@@ -1189,50 +1716,50 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
                 </datalist>
               </Field>
             ) : (
-              <Field label="Owner">
-                <div className="flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-[#000000] px-3 font-mono text-xs text-[#d4d4d4]">
-                  <User className="size-3.5 text-[#8c8c8c]" />
-                  {selectedStack?.owner || 'root'}
-                  <span className="ml-auto text-[11px] text-[#8c8c8c]">fixed at creation</span>
-                </div>
+              <Field label="Owner" hint="Fixed at creation">
+                <input
+                  className="input mono h-9 text-xs text-[#b3b3b3]"
+                  value={selectedStack?.owner || 'root'}
+                  disabled
+                  aria-readonly="true"
+                />
               </Field>
             )}
           </div>
 
+          {actionOutput && (
+            <div className={classNames('mt-3 border p-3', actionOutput.ok ? 'border-white/[0.1] bg-[#000000]' : 'border-white/[0.14] bg-[#e5484d]/[0.06]')}>
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-mono text-white">
+                  <Terminal className="size-3 text-[#8c8c8c]" /> {actionOutput.title}
+                </span>
+                <button type="button" onClick={() => setActionOutput(null)} className="text-[#8c8c8c] hover:text-white" aria-label="Close output">
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#d4d4d4]">
+                {actionOutput.output}
+              </pre>
+            </div>
+          )}
+
           {/* Mode switch */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl border border-white/[0.07] bg-white/[0.025] p-1">
-              <button
-                type="button"
-                onClick={() => switchMode('visual')}
-                className={classNames(
-                  'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  editorMode === 'visual'
-                    ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
-                    : 'text-[#b3b3b3] hover:text-[#ffffff]',
-                )}
-              >
-                <Layers className={classNames('size-3.5', editorMode === 'visual' ? 'text-emerald-300' : '')} />
-                Visual Form
-              </button>
-              <button
-                type="button"
-                onClick={() => switchMode('yaml')}
-                className={classNames(
-                  'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  editorMode === 'yaml'
-                    ? 'bg-white/[0.09] text-white shadow-sm ring-1 ring-white/10'
-                    : 'text-[#b3b3b3] hover:text-[#ffffff]',
-                )}
-              >
-                <FileCode2 className={classNames('size-3.5', editorMode === 'yaml' ? 'text-emerald-300' : '')} />
-                compose.yaml
-              </button>
-            </div>
+            <Tabs<'visual' | 'yaml' | 'env'>
+              tabs={[
+                { id: 'visual', label: 'Visual Form', icon: Layers },
+                { id: 'yaml', label: 'compose.yaml', icon: FileCode2 },
+                ...(!creating && selectedStack ? [{ id: 'env' as const, label: '.env' }] : []),
+              ]}
+              active={editorMode}
+              onChange={switchMode}
+            />
             <span className="text-[11px] text-[#8c8c8c]">
               {editorMode === 'visual'
                 ? 'Edits regenerate compose.yaml live'
-                : 'Switching back to Visual Form parses your YAML'}
+                : editorMode === 'env'
+                  ? 'Passed automatically via --env-file (mode 0600)'
+                  : 'Switching back to Visual Form parses your YAML'}
             </span>
           </div>
 
@@ -1244,7 +1771,34 @@ function StacksTab({ runtimes }: { runtimes: RuntimeInfo[] | null }) {
 
           {/* Editor body */}
           <div className="mt-3">
-            {editorMode === 'yaml' ? (
+            {editorMode === 'env' ? (
+              <div className="space-y-2.5">
+                {envRedacted && (
+                  <Notice tone="amber">
+                    .env values are redacted for viewer accounts.
+                  </Notice>
+                )}
+                <textarea
+                  className="input code-panel min-h-[260px] w-full resize-y p-4 text-xs leading-5"
+                  spellCheck={false}
+                  value={envText}
+                  placeholder={'# KEY=VALUE\nTZ=UTC\n'}
+                  onChange={(e) => setEnvText(e.target.value)}
+                  disabled={envRedacted || envSaving}
+                  aria-label=".env editor"
+                />
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-[#8c8c8c]">
+                    {selectedStack?.has_env_file ? '.env exists on disk' : 'No .env file yet — save to create'}
+                  </span>
+                  {!envRedacted && (
+                    <Button size="sm" variant="primary" icon={Save} loading={envSaving} onClick={() => void saveEnvFile()}>
+                      Save .env
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : editorMode === 'yaml' ? (
               <div>
                 <textarea
                   className="input code-panel min-h-[460px] w-full resize-y p-4 text-xs leading-5"

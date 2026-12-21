@@ -359,31 +359,9 @@ export function TailscalePage() {
       <PageHeader
         title="Tailscale Tunnel"
         actions={
-          <>
-            {tailscale && (
-              <Badge
-                tone={
-                  connected
-                    ? 'emerald'
-                    : !installed
-                      ? 'amber'
-                      : 'amber'
-                }
-                dot
-              >
-                {connected
-                  ? 'Connected'
-                  : !installed
-                    ? 'Not installed'
-                    : state === 'NeedsLogin'
-                      ? 'Needs login'
-                      : state || 'Stopped'}
-              </Badge>
-            )}
-            <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={() => void manualRefresh()}>
-              Refresh
-            </Button>
-          </>
+          <Button variant="secondary" icon={RefreshCw} loading={refreshing} onClick={() => void manualRefresh()}>
+            Refresh
+          </Button>
         }
       />
 
@@ -667,9 +645,6 @@ export function TailscalePage() {
 
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#8c8c8c]">
                           <Badge tone="zinc">OS · {tailscale.self_node.os || 'linux'}</Badge>
-                          <Badge tone={tailscale.self_node.online ? 'emerald' : 'zinc'} dot>
-                            {tailscale.self_node.online ? 'Online' : 'Offline'}
-                          </Badge>
                           <Badge tone="zinc">Backend · {state}</Badge>
                         </div>
                       </div>
@@ -881,7 +856,7 @@ function StepChip({ n, label, done, active }: { n: number; label: string; done: 
         done
           ? 'border-white/15 bg-white/[0.06] text-[#ffffff]'
           : active
-            ? 'border-[#2563eb]/35 bg-[#2563eb]/10 text-[#93c5fd]'
+            ? 'border-white/[0.16] bg-[#1a1a1a] text-[#93c5fd]'
             : 'border-white/10 bg-white/[0.02] text-[#8c8c8c]',
       )}
     >

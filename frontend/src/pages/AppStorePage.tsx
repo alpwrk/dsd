@@ -330,7 +330,7 @@ export function AppStorePage() {
               className={classNames(
                 'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 officialOnly
-                  ? 'border-[#2563eb]/40 bg-[#2563eb]/12 text-[#60a5fa]'
+                  ? 'border-white/[0.18] bg-[#1a1a1a] text-[#93c5fd]'
                   : 'border-white/[0.08] bg-[#0a0a0a] text-[#b3b3b3] hover:bg-white/[0.05] hover:text-[#ffffff]',
               )}
             >
@@ -346,7 +346,7 @@ export function AppStorePage() {
               className={classNames(
                 'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 verifiedOnly
-                  ? 'border-[#2563eb]/40 bg-[#2563eb]/12 text-[#60a5fa]'
+                  ? 'border-white/[0.18] bg-[#1a1a1a] text-[#93c5fd]'
                   : 'border-white/[0.08] bg-[#0a0a0a] text-[#b3b3b3] hover:bg-white/[0.05] hover:text-[#ffffff]',
               )}
             >

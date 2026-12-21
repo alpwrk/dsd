@@ -25,6 +25,8 @@ pub struct AppState {
     pub sampler: Arc<std::sync::Mutex<Sampler>>,
     pub jobs: Arc<Mutex<HashMap<String, InstallJob>>>,
     pub runtimes_cache: Arc<Mutex<Vec<crate::models::RuntimeInfo>>>,
+    pub runtimes_cache_at: Arc<Mutex<Option<std::time::Instant>>>,
+    pub container_events: broadcast::Sender<String>,
     pub terminals: Arc<crate::terminal::TerminalManager>,
     pub settings_changed: Arc<tokio::sync::Notify>,
     /// True while a DSD self-update download/replace is in flight.
@@ -62,12 +64,15 @@ impl AppState {
             .build()
             .unwrap_or_default();
         let (tx, _) = broadcast::channel(256);
+        let (ev_tx, _) = broadcast::channel(256);
         Self {
             db, config, http, telemetry: tx,
             current: Arc::new(std::sync::Mutex::new(None)),
             sampler: Arc::new(std::sync::Mutex::new(Sampler::new())),
             jobs: Arc::new(Mutex::new(HashMap::new())),
             runtimes_cache: Arc::new(Mutex::new(Vec::new())),
+            runtimes_cache_at: Arc::new(Mutex::new(None)),
+            container_events: ev_tx,
             terminals: Arc::new(crate::terminal::TerminalManager::new()),
             settings_changed: Arc::new(tokio::sync::Notify::new()),
             updating: Arc::new(std::sync::atomic::AtomicBool::new(false)),

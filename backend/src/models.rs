@@ -96,9 +96,202 @@ pub struct ContainerInfo {
     pub runtime_id: String,
     pub owner: String,
     pub stack: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub mounts_count: usize,
+    #[serde(default)]
+    pub networks: Vec<String>,
     pub ports: Vec<String>,
     pub created: i64,
     pub update_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerHealthLog {
+    pub start: String,
+    pub end: String,
+    pub exit_code: i64,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerMount {
+    pub mount_type: String,
+    pub source: String,
+    pub destination: String,
+    pub mode: String,
+    pub rw: bool,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerNetworkAttachment {
+    pub name: String,
+    pub network_id: String,
+    pub ip_address: String,
+    pub gateway: String,
+    pub mac_address: String,
+    pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerPortBinding {
+    pub container_port: String,
+    pub host_ip: String,
+    pub host_port: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerInspect {
+    pub id: String,
+    pub name: String,
+    pub runtime_id: String,
+    pub engine: String,
+    pub owner: String,
+    pub image: String,
+    pub image_id: String,
+    pub state: String,
+    pub running: bool,
+    pub paused: bool,
+    pub restarting: bool,
+    pub oom_killed: bool,
+    pub pid: i64,
+    pub exit_code: i64,
+    pub error: String,
+    pub created: String,
+    pub started_at: String,
+    pub finished_at: String,
+    pub restart_policy: String,
+    pub restart_max_retries: i64,
+    pub restart_count: i64,
+    pub command: Vec<String>,
+    pub entrypoint: Vec<String>,
+    pub working_dir: String,
+    pub user: String,
+    pub hostname: String,
+    pub network_mode: String,
+    pub privileged: bool,
+    pub memory_limit_bytes: i64,
+    pub nano_cpus: i64,
+    pub pids_limit: Option<i64>,
+    pub health_status: Option<String>,
+    pub health_failing_streak: i64,
+    pub health_test: Vec<String>,
+    pub health_interval_ns: i64,
+    pub health_timeout_ns: i64,
+    pub health_retries: i64,
+    pub health_logs: Vec<ContainerHealthLog>,
+    pub env: Vec<(String, String)>,
+    pub env_redacted: bool,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub mounts: Vec<ContainerMount>,
+    pub networks: Vec<ContainerNetworkAttachment>,
+    pub ports: Vec<ContainerPortBinding>,
+    pub raw: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerStats {
+    pub runtime_id: String,
+    pub id: String,
+    pub cpu_pct: f64,
+    pub mem_used_bytes: u64,
+    pub mem_limit_bytes: u64,
+    pub mem_pct: f64,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+    pub blk_read_bytes: u64,
+    pub blk_write_bytes: u64,
+    pub pids: u64,
+    pub read_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerTop {
+    pub titles: Vec<String>,
+    pub processes: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImageInfo {
+    pub id: String,
+    pub runtime_id: String,
+    pub engine: String,
+    pub owner: String,
+    pub repo_tags: Vec<String>,
+    pub repo_digests: Vec<String>,
+    pub created: i64,
+    pub size_bytes: u64,
+    pub containers_count: i64,
+    pub used_by: Vec<String>,
+    pub dangling: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VolumeInfo {
+    pub name: String,
+    pub runtime_id: String,
+    pub engine: String,
+    pub owner: String,
+    pub driver: String,
+    pub mountpoint: String,
+    pub scope: String,
+    pub created_at: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub size_bytes: Option<i64>,
+    pub ref_count: Option<i64>,
+    pub used_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerNetworkInfo {
+    pub id: String,
+    pub name: String,
+    pub runtime_id: String,
+    pub engine: String,
+    pub owner: String,
+    pub driver: String,
+    pub scope: String,
+    pub internal: bool,
+    pub created: String,
+    pub subnets: Vec<String>,
+    pub gateways: Vec<String>,
+    pub containers_count: usize,
+    pub container_names: Vec<String>,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeDf {
+    pub runtime_id: String,
+    pub engine: String,
+    pub owner: String,
+    pub images_count: usize,
+    pub images_size_bytes: u64,
+    pub images_reclaimable_bytes: u64,
+    pub containers_count: usize,
+    pub containers_size_bytes: u64,
+    pub containers_reclaimable_bytes: u64,
+    pub volumes_count: usize,
+    pub volumes_size_bytes: u64,
+    pub volumes_reclaimable_bytes: u64,
+    pub build_cache_bytes: u64,
+    pub total_reclaimable_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BulkActionItem {
+    pub runtime_id: String,
+    pub id: String,
+    pub ok: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +303,18 @@ pub struct StackInfo {
     pub status: String, // running | partial | stopped
     pub compose_yaml: String,
     pub services_count: usize,
+    #[serde(default)]
+    pub running_count: usize,
+    #[serde(default)]
+    pub container_count: usize,
+    #[serde(default)]
+    pub unhealthy_count: usize,
+    #[serde(default)]
+    pub update_available: bool,
+    #[serde(default)]
+    pub has_env_file: bool,
+    #[serde(default)]
+    pub services: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

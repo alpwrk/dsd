@@ -131,10 +131,33 @@ fn build_router(state: AppState) -> Router {
         // Containers & runtimes
         .route("/api/runtimes", get(handlers::runtimes))
         .route("/api/containers", get(handlers::containers))
-        .route("/api/containers/{runtime_id}/{id}/{action}", post(handlers::container_action))
+        .route("/api/containers/stats", get(handlers::containers_stats))
+        .route("/api/containers/bulk", post(handlers::containers_bulk))
+        .route("/api/containers/{runtime_id}/{id}/inspect", get(handlers::container_inspect))
+        .route("/api/containers/{runtime_id}/{id}/stats", get(handlers::container_stats))
+        .route("/api/containers/{runtime_id}/{id}/top", get(handlers::container_top))
         .route("/api/containers/{runtime_id}/{id}/logs", get(handlers::container_logs))
+        .route("/api/containers/{runtime_id}/{id}/rename", post(handlers::container_rename))
+        .route("/api/containers/{runtime_id}/{id}/recreate", post(handlers::container_recreate))
+        .route("/api/containers/{runtime_id}/{id}/pull", post(handlers::container_pull))
+        .route("/api/containers/{runtime_id}/{id}/update", post(handlers::container_update_resources))
+        .route("/api/containers/{runtime_id}/{id}/{action}", post(handlers::container_action))
+        .route("/api/ws/containers/events", get(ws::ws_container_events))
         .route("/api/ws/containers/{runtime_id}/{id}/logs", get(ws::ws_container_logs))
         .nest("/api/containers/{runtime_id}/{id}/files", files::container::routes())
+        // Images, Volumes, Networks, System DF & Prune
+        .route("/api/images", get(handlers::images_list))
+        .route("/api/images/pull", post(handlers::images_pull))
+        .route("/api/images/prune", post(handlers::images_prune))
+        .route("/api/images/{runtime_id}/{id}", delete(handlers::image_delete))
+        .route("/api/volumes", get(handlers::volumes_list).post(handlers::volume_create))
+        .route("/api/volumes/prune", post(handlers::volumes_prune))
+        .route("/api/volumes/{runtime_id}/{name}", delete(handlers::volume_delete))
+        .route("/api/networks", get(handlers::networks_list).post(handlers::network_create))
+        .route("/api/networks/prune", post(handlers::networks_prune))
+        .route("/api/networks/{runtime_id}/{id}", delete(handlers::network_delete))
+        .route("/api/system/df", get(handlers::system_df))
+        .route("/api/system/prune", post(handlers::system_prune))
         // Podman pods
         .route("/api/pods", get(handlers::pods_list).post(handlers::pod_create))
         .route("/api/pods/{runtime_id}/{name}", put(handlers::pod_update))
@@ -151,6 +174,8 @@ fn build_router(state: AppState) -> Router {
         // Stacks
         .route("/api/stacks", get(handlers::stacks).post(handlers::create_stack))
         .route("/api/stacks/{name}", put(handlers::update_stack).delete(handlers::delete_stack))
+        .route("/api/stacks/{name}/env", get(handlers::stack_env_get).put(handlers::stack_env_put))
+        .route("/api/stacks/{name}/{action}", post(handlers::stack_action))
         // Docker Hub & updates
         .route("/api/appstore/catalog", get(handlers::appstore_catalog))
         .route("/api/appstore/search", get(handlers::appstore_search))
@@ -242,6 +267,7 @@ async fn main() {
         });
     }
     tokio::spawn(collectors::system::run_sampler(state.clone()));
+    tokio::spawn(collectors::containers::run_events_watcher(state.clone()));
     tokio::spawn(handlers::run_bookmark_prober(state.clone()));
     tokio::spawn(collectors::updates::run_update_scheduler(state.clone()));
     tokio::spawn(terminal::run_terminal_reaper(state.clone()));
@@ -256,6 +282,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     mod container_files;
+    mod containers_e2e;
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode as HttpStatus};

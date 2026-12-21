@@ -483,7 +483,7 @@ function EventCard({ event }: { event: AlertEvent }) {
     <Card
       className={classNames(
         'p-4',
-        active && level === 'critical' && 'border-rose-500/25 bg-rose-500/[0.03]',
+        active && level === 'critical' && 'border-white/[0.16] bg-rose-500/[0.04]',
       )}
     >
       <div className="flex items-start gap-3">

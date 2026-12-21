@@ -223,40 +223,45 @@ fn pod_create_args(name: &str, ports: Option<&[String]>, labels: Option<&HashMap
 
 // ---------------- list ----------------
 
-/// List pods from every available Podman runtime. `[]` when there are none.
+/// List pods from every available Podman runtime in parallel. `[]` when there are none.
 pub async fn list_pods(state: &AppState) -> Vec<PodInfo> {
     let runtimes = cont::discover_runtimes(state).await;
-    let mut out = Vec::new();
-    for rt in runtimes.iter().filter(|r| r.available && r.engine == "podman") {
-        let resp = cont::unix_request(&rt.socket, "GET", "/v4.0.0/libpod/pods/json", None).await;
-        let (status, body) = match resp {
-            Ok((s, b)) if (200..300).contains(&s) => (s, b),
-            Ok((s, _)) if s == 404 => match cont::unix_request(&rt.socket, "GET", "/libpod/pods/json", None).await {
-                Ok(x) => x,
-                Err(_) => continue,
-            },
-            Ok(_) => continue,
-            Err(_) => continue,
-        };
-        if !(200..300).contains(&status) {
-            continue;
-        }
-        let mut pods = parse_pods_json(&body, &rt.id, &rt.owner);
-        // Enrich published ports from per-pod libpod inspect when list payload omits them.
-        for pod in &mut pods {
-            if pod.ports.is_empty() && !pod.name.is_empty() {
-                let enc_name = cont::enc(&pod.name);
-                let path = format!("/v4.0.0/libpod/pods/{enc_name}/json");
-                if let Ok((200..=299, ibody)) = cont::unix_request(&rt.socket, "GET", &path, None).await {
-                    if let Ok(summary) = parse_pod_inspect(&String::from_utf8_lossy(&ibody)) {
-                        pod.ports = summary.ports;
-                    }
-                }
+    let rt_futs = runtimes
+        .into_iter()
+        .filter(|r| r.available && r.engine == "podman")
+        .map(|rt| async move {
+            let resp = cont::unix_request(&rt.socket, "GET", "/v4.0.0/libpod/pods/json", None).await;
+            let (status, body) = match resp {
+                Ok((s, b)) if (200..300).contains(&s) => (s, b),
+                Ok((s, _)) if s == 404 => match cont::unix_request(&rt.socket, "GET", "/libpod/pods/json", None).await {
+                    Ok(x) => x,
+                    Err(_) => return Vec::new(),
+                },
+                _ => return Vec::new(),
+            };
+            if !(200..300).contains(&status) {
+                return Vec::new();
             }
-        }
-        out.extend(pods);
-    }
-    out
+            let pods = parse_pods_json(&body, &rt.id, &rt.owner);
+            // Enrich published ports concurrently when list payload omits them.
+            let inspect_futs = pods.into_iter().map(|mut pod| {
+                let sock = rt.socket.clone();
+                async move {
+                    if pod.ports.is_empty() && !pod.name.is_empty() {
+                        let enc_name = cont::enc(&pod.name);
+                        let path = format!("/v4.0.0/libpod/pods/{enc_name}/json");
+                        if let Ok((200..=299, ibody)) = cont::unix_request(&sock, "GET", &path, None).await {
+                            if let Ok(summary) = parse_pod_inspect(&String::from_utf8_lossy(&ibody)) {
+                                pod.ports = summary.ports;
+                            }
+                        }
+                    }
+                    pod
+                }
+            });
+            futures_util::future::join_all(inspect_futs).await
+        });
+    futures_util::future::join_all(rt_futs).await.into_iter().flatten().collect()
 }
 
 // ---------------- create ----------------

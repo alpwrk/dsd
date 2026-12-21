@@ -66,28 +66,6 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   },
 ];
 
-function tailscaleSummary(tailscale: ReturnType<typeof useStatus>['tailscale'], loading: boolean) {
-  if (loading && !tailscale) {
-    return { label: 'Checking', dot: 'bg-[#8c8c8c]' };
-  }
-  if (!tailscale) {
-    return { label: 'Unavailable', dot: 'bg-[#8c8c8c]' };
-  }
-  if (!tailscale.installed || tailscale.backend_state === 'NotInstalled') {
-    return { label: 'Not installed', dot: 'bg-[#e0a542]' };
-  }
-  if (tailscale.backend_state === 'Running') {
-    return {
-      label: tailscale.serve_enabled ? 'Connected · HTTPS' : 'Connected',
-      dot: 'bg-[#3ea376]/85',
-    };
-  }
-  if (tailscale.backend_state === 'NeedsLogin') {
-    return { label: 'Needs login', dot: 'bg-[#e0a542]' };
-  }
-  return { label: 'Stopped', dot: 'bg-[#8c8c8c]' };
-}
-
 function HeaderHostStatus() {
   const { snapshot } = useTelemetry();
   useEffect(() => {
@@ -106,7 +84,7 @@ function HeaderHostStatus() {
 export function Layout() {
   const location = useLocation();
   const { user, authMode, logout } = useAuth();
-  const { showTailscale, tailscale, tailscaleLoading, activeAlerts } = useStatus();
+  const { showTailscale, activeAlerts } = useStatus();
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -131,7 +109,6 @@ export function Layout() {
   }, [collapsed]);
 
   const isFullHeight = location.pathname === '/terminal' || location.pathname === '/files';
-  const ts = tailscaleSummary(tailscale, tailscaleLoading);
 
   const sidebar = (
     <div className="flex h-full min-h-0 flex-col bg-[#000000]">
@@ -211,18 +188,6 @@ export function Layout() {
                             )}
                           />
                           <span className={classNames('truncate', collapsed && 'lg:hidden')}>{item.label}</span>
-                          {item.to === '/tailscale' && (
-                            <span
-                              role="img"
-                              className={classNames(
-                                'ml-auto size-2 shrink-0',
-                                ts.dot,
-                                collapsed && 'lg:hidden',
-                              )}
-                              title={`Tailscale: ${ts.label}`}
-                              aria-label={`Tailscale: ${ts.label}`}
-                            />
-                          )}
                           {item.to === '/alerts' && activeAlerts > 0 && (
                             <span
                               className={classNames(

@@ -37,7 +37,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     if (!options) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') settle(false);
-      if (e.key === 'Enter') settle(true);
+      // Never auto-confirm destructive actions on a stray Enter key.
+      if (e.key === 'Enter' && !options.danger) settle(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -53,7 +54,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <div
               role="alertdialog"
               aria-modal="true"
-              className="relative z-10 w-full max-w-md animate-slide-up rounded-xl border border-white/[0.12] bg-[#111111] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
+              aria-labelledby="dsd-confirm-title"
+              aria-describedby={options.description ? 'dsd-confirm-desc' : undefined}
+              className={
+                options.danger
+                  ? 'relative z-10 w-full max-w-md animate-slide-up border border-white/[0.12] border-t-[#e5484d] bg-[#111111] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.65)]'
+                  : 'relative z-10 w-full max-w-md animate-slide-up border border-white/[0.12] bg-[#111111] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.65)]'
+              }
             >
               <div className="flex items-start gap-3">
                 <TriangleAlert
@@ -64,22 +71,22 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   }
                 />
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-sm font-medium text-[#ffffff]">{options.title}</h2>
+                  <h2 id="dsd-confirm-title" className="text-sm font-medium text-[#ffffff]">{options.title}</h2>
                   {options.description && (
-                    <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[#b3b3b3]">
+                    <p id="dsd-confirm-desc" className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[#b3b3b3]">
                       {options.description}
                     </p>
                   )}
                 </div>
               </div>
               <div className="mt-5 flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => settle(false)}>
+                <Button variant="ghost" onClick={() => settle(false)} autoFocus={Boolean(options.danger)}>
                   {options.cancelLabel ?? 'Cancel'}
                 </Button>
                 <Button
                   variant={options.danger ? 'danger' : 'primary'}
                   onClick={() => settle(true)}
-                  autoFocus
+                  autoFocus={!options.danger}
                 >
                   {options.confirmLabel ?? 'Confirm'}
                 </Button>
