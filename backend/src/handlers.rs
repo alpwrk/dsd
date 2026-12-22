@@ -846,6 +846,9 @@ pub async fn appstore_search(State(state): State<AppState>, headers: HeaderMap, 
             });
         }
     }
+    // De-prioritize Docker Hardened Images (dhi/*), which require auth on dhi.io,
+    // so official/public images aren't buried below gated entries.
+    results.sort_by_key(|item| item.name.starts_with("dhi/"));
     let body = serde_json::to_string(&HubSearchResp { total, page, page_size, results })
         .map_err(|e| ApiErr::internal(e.to_string()))?;
     hub_cache_put(hub_search_cache(), url, body.clone());

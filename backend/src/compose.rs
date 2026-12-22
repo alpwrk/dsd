@@ -130,12 +130,38 @@ pub async fn delete_stack(state: &AppState, name: &str, files: RemoveFiles) -> A
 
 /// Fully qualify short image names (e.g. `caddy` -> `docker.io/library/caddy`)
 /// so Podman doesn't need to prompt for a registry (fails without a TTY).
+/// Docker Hardened Images (`dhi/*` or `docker.io/dhi/*`) live on `dhi.io`.
 pub fn qualify_image(image: &str) -> String {
     let image = image.trim();
+    if let Some(rest) = image.strip_prefix("docker.io/dhi/") {
+        return format!("dhi.io/{rest}");
+    }
     let first = image.split('/').next().unwrap_or("");
     let has_registry = image.contains('/') && (first.contains('.') || first.contains(':') || first == "localhost");
     if has_registry { return image.to_string(); }
+    if let Some(rest) = image.strip_prefix("dhi/") {
+        return format!("dhi.io/{rest}");
+    }
     if image.contains('/') { format!("docker.io/{image}") } else { format!("docker.io/library/{image}") }
+}
+
+fn is_auth_pull_error(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    lower.contains("requested access to the resource is denied")
+        || lower.contains("pull access denied")
+        || lower.contains("authentication required")
+        || lower.contains("unauthorized")
+}
+
+fn format_pull_error(bin: &str, qualified: &str, raw: &str) -> String {
+    let detail = raw.trim();
+    if is_auth_pull_error(detail) && qualified.starts_with("dhi.io/") {
+        format!(
+            "pull failed for {qualified}: {detail}\nHint: Docker Hardened Images (dhi.io) require authentication. Run `{bin} login dhi.io` with a Docker account that has DHI access, or switch to a public image."
+        )
+    } else {
+        format!("pull failed for {qualified}: {detail}")
+    }
 }
 
 pub fn generate_compose_yaml(
@@ -353,10 +379,16 @@ async fn direct_compose_fallback(
                     Some(i) if !i.is_empty() => i,
                     _ => return Some((format!("service '{svc_name}' is missing an image field"), false)),
                 };
+                let qualified = qualify_image(image);
                 // Pull image first (best-effort so local images still work).
-                let (po, pe, pok) = run_for_owner(bin, owner, &["pull".into(), qualify_image(image)]).await;
+                let (po, pe, pok) = run_for_owner(bin, owner, &["pull".into(), qualified.clone()]).await;
                 if !pok {
-                    log.push(format!("pull warning for {image}: {po}{pe}"));
+                    let pull_err = format!("{po}{pe}");
+                    let (_, _, has_local) = run_for_owner(bin, owner, &["image".into(), "inspect".into(), qualified.clone()]).await;
+                    if !has_local {
+                        return Some((format_pull_error(bin, &qualified, &pull_err), false));
+                    }
+                    log.push(format!("pull warning for {qualified}: {pull_err}"));
                 }
                 // Remove existing container of the same name so edits/redeploys replace cleanly.
                 let _ = run_for_owner(bin, owner, &["rm".into(), "-f".into(), svc_name.into()]).await;
@@ -414,7 +446,7 @@ async fn direct_compose_fallback(
                         }
                     }
                 }
-                run_args.push(qualify_image(image));
+                run_args.push(qualified);
                 let (ro, re, rok) = run_for_owner(bin, owner, &run_args).await;
                 if !rok {
                     return Some((format!("{}{}", log.join("\n"), format!("\n{ro}{re}")).trim().to_string(), false));
@@ -626,9 +658,23 @@ mod tests {
     fn qualifies_short_image_names() {
         assert_eq!(qualify_image("caddy:latest"), "docker.io/library/caddy:latest");
         assert_eq!(qualify_image("jellyfin/jellyfin:latest"), "docker.io/jellyfin/jellyfin:latest");
+        assert_eq!(qualify_image("dhi/nextcloud:latest"), "dhi.io/nextcloud:latest");
+        assert_eq!(qualify_image("docker.io/dhi/nextcloud:latest"), "dhi.io/nextcloud:latest");
+        assert_eq!(qualify_image("dhi.io/nextcloud:latest"), "dhi.io/nextcloud:latest");
         assert_eq!(qualify_image("ghcr.io/immich-app/immich-server:release"), "ghcr.io/immich-app/immich-server:release");
         assert_eq!(qualify_image("localhost/foo:1"), "localhost/foo:1");
         assert_eq!(qualify_image("registry:5000/foo"), "registry:5000/foo");
+    }
+    #[test]
+    fn pull_error_detection_and_hint() {
+        let denied = "Error: reading manifest latest in dhi.io/nextcloud: requested access to the resource is denied";
+        assert!(is_auth_pull_error(denied));
+        assert!(!is_auth_pull_error("Error: connection refused"));
+        let msg = format_pull_error("podman", "dhi.io/nextcloud:latest", denied);
+        assert!(msg.contains("podman login dhi.io"));
+        assert!(msg.contains("pull failed for dhi.io/nextcloud:latest"));
+        let plain = format_pull_error("podman", "docker.io/library/nextcloud:latest", "network timeout");
+        assert!(!plain.contains("dhi.io"));
     }
     #[test]
     fn generate_valid_yaml() {

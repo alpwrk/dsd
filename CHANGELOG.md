@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.41] - 2026-12-22
+### Fixed
+- **Docker Hardened Images (`dhi/*`) qualification & search ordering** (`backend/src/compose.rs`, `backend/src/handlers.rs`): `qualify_image` now maps `dhi/*` and `docker.io/dhi/*` references to `dhi.io/*` instead of `docker.io/dhi/*`, and Docker Hub search results de-prioritize `dhi/*` entries so official/public images aren't buried below gated images.
+- **Duplicate pull errors in direct Compose fallback** (`backend/src/compose.rs`): when `pull` fails and the image is not present locally, `direct_compose_fallback` now stops before `rm -f` and `run` instead of retrying the same pull twice, and adds an authentication hint for `dhi.io/*` denied errors.
+- **Website** (`site/index.html`): bumped displayed version to `v0.1.41`.
+
 ## [0.1.40] - 2026-12-22
 ### Added
 - **Container management & inspect drawer** (`backend/src/collectors/containers.rs`, `backend/src/ws.rs`, `backend/src/compose.rs`, `frontend/src/components/ContainerInspectDrawer.tsx`, `frontend/src/components/ContainerResourcesTabs.tsx`): enriched container inspect, stats, top processes, kill/rename/resource-update endpoints, rollback-safe recreate, bulk container actions, Images/Volumes/Networks CRUD with `system/df` breakdown & safe pruning, live WebSocket container events stream, batched container stats polling, and Compose stack lifecycle actions with `.env` editor.
