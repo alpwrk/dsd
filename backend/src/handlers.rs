@@ -222,14 +222,28 @@ pub async fn runtimes(State(state): State<AppState>, headers: HeaderMap, Query(q
 
 pub async fn containers(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<RefreshQuery>) -> ApiResult<Response> {
     #[derive(serde::Serialize)]
+    struct HostPort { port: u16, proto: String }
+    #[derive(serde::Serialize)]
     struct ContainersResp {
         containers: Vec<ContainerInfo>,
         runtimes: Vec<RuntimeInfo>,
         errors: Vec<String>,
+        selinux_enforcing: bool,
+        host_ports: Vec<HostPort>,
     }
     state.require(&headers, "viewer")?;
     let (runtimes, list, errors) = cont::list_containers_with_runtimes(&state, q.refresh.unwrap_or(false)).await;
-    Ok(Json(ContainersResp { containers: list, runtimes, errors }).into_response())
+    let host_ports = util::host_listening_ports()
+        .into_iter()
+        .map(|(port, proto)| HostPort { port, proto })
+        .collect();
+    Ok(Json(ContainersResp {
+        containers: list,
+        runtimes,
+        errors,
+        selinux_enforcing: util::selinux_enforcing(),
+        host_ports,
+    }).into_response())
 }
 
 pub async fn containers_stats(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
@@ -714,6 +728,12 @@ fn hub_tags_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntry>>
     CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+fn hub_inspect_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HubCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
 fn cached_json_response(body: String) -> Response {
     (
         [(axum::http::header::CONTENT_TYPE, "application/json")],
@@ -904,9 +924,15 @@ pub struct TagsQuery { pub repo: Option<String> }
 
 pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<TagsQuery>) -> ApiResult<Response> {
     state.require(&headers, "viewer")?;
-    let repo_raw = q.repo.unwrap_or_default();
+    let repo_raw = q.repo.unwrap_or_default().trim().to_string();
     if repo_raw.is_empty() { return Err(ApiErr::bad("repo parameter required")); }
-    let repo = if repo_raw.contains('/') { repo_raw.clone() } else { format!("library/{repo_raw}") };
+    let stripped = repo_raw.strip_prefix("docker.io/").unwrap_or(&repo_raw);
+    let first = stripped.split('/').next().unwrap_or("");
+    if stripped.contains('/') && (first.contains('.') || first.contains(':') || first == "localhost") {
+        // Non-Docker-Hub registries (e.g. ghcr.io, lscr.io, quay.io) are not indexed by hub.docker.com.
+        return Ok(ok_json(json!({ "tags": [] })));
+    }
+    let repo = if stripped.contains('/') { stripped.to_string() } else { format!("library/{stripped}") };
     if let Some(hit) = hub_cache_get(hub_tags_cache(), &repo, HUB_SEARCH_TTL_SECS) {
         return Ok(cached_json_response(hit));
     }
@@ -954,6 +980,29 @@ pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Qu
 }
 
 #[derive(Deserialize)]
+pub struct InspectImageQuery {
+    pub image: Option<String>,
+    pub tag: Option<String>,
+}
+
+pub async fn appstore_inspect(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<InspectImageQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let image = q.image.unwrap_or_default().trim().to_string();
+    if image.is_empty() {
+        return Err(ApiErr::bad("image parameter required"));
+    }
+    let tag = q.tag.unwrap_or_else(|| "latest".into()).trim().to_string();
+    let cache_key = format!("{image}:{tag}");
+    if let Some(hit) = hub_cache_get(hub_inspect_cache(), &cache_key, HUB_REPO_TTL_SECS) {
+        return Ok(cached_json_response(hit));
+    }
+    let result = collectors::appstore::inspect_image(&state.http, &image, &tag).await;
+    let body = serde_json::to_string(&result).map_err(|e| ApiErr::internal(e.to_string()))?;
+    hub_cache_put(hub_inspect_cache(), cache_key, body.clone());
+    Ok(cached_json_response(body))
+}
+
+#[derive(Deserialize, Clone)]
 pub struct AppDeploy {
     pub name: String,
     pub image: String,
@@ -964,27 +1013,249 @@ pub struct AppDeploy {
     pub volumes: Option<Vec<VolumeMapping>>,
     pub env: Option<Vec<EnvVar>>,
     pub restart_policy: Option<String>,
+    /// Optional multi-service compose.yaml (e.g. curated stack template like Immich).
+    pub compose_yaml: Option<String>,
+    /// Optional `.env` contents written beside `compose.yaml`.
+    pub env_file: Option<String>,
+}
+
+fn prepare_deploy_stack(state: &AppState, b: &AppDeploy) -> ApiResult<(std::path::PathBuf, String, String, String)> {
+    let engine = b.engine.clone().unwrap_or_else(|| "podman".into());
+    let owner = b.owner.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "root".into());
+    let selinux = util::selinux_enforcing();
+    let yaml = if let Some(custom_yaml) = b.compose_yaml.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        compose::apply_selinux_to_compose_yaml(custom_yaml, selinux)
+    } else {
+        let tag = b.tag.clone().unwrap_or_else(|| "latest".into());
+        let image = if b.image.contains(':') && !b.image.rsplit('/').next().map(|s| s.contains(':')).unwrap_or(false) {
+            format!("{}:{}", b.image.trim_end_matches(':'), tag)
+        } else if b.image.contains(':') {
+            b.image.clone()
+        } else {
+            format!("{}:{}", b.image, tag)
+        };
+        compose::generate_compose_yaml_with_opts(
+            &b.name,
+            &image,
+            b.ports.as_deref().unwrap_or(&[]),
+            b.volumes.as_deref().unwrap_or(&[]),
+            b.env.as_deref().unwrap_or(&[]),
+            b.restart_policy.as_deref().unwrap_or("unless-stopped"),
+            selinux,
+        )
+    };
+    let dir = compose::save_stack(state, &b.name, &engine, &owner, &yaml)?;
+    if let Some(env_raw) = b.env_file.as_deref().filter(|s| !s.trim().is_empty()) {
+        compose::write_env(state, &b.name, env_raw)?;
+    }
+    Ok((dir, engine, owner, yaml))
+}
+
+#[derive(serde::Serialize)]
+struct DeployedContainerCheck {
+    id: String,
+    runtime_id: String,
+    name: String,
+    state: String,
+    status: String,
+    exit_code: Option<i64>,
+    restart_count: i64,
+    ports: Vec<String>,
+    crashed: bool,
+}
+
+struct DeployVerifyOutcome {
+    crashed: bool,
+    containers: Vec<DeployedContainerCheck>,
+    logs: Vec<String>,
+    hints: Vec<String>,
+}
+
+async fn verify_deployed_stack(state: &AppState, stack_name: &str) -> DeployVerifyOutcome {
+    // Allow container entrypoints to initialize or fail fast before inspecting.
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    let all = cont::list_containers(state).await;
+    let mine: Vec<ContainerInfo> = all
+        .into_iter()
+        .filter(|c| compose::container_belongs_to_stack(c, stack_name))
+        .collect();
+    let mut checks = Vec::new();
+    let mut crashed_any = false;
+    let mut collected_logs = Vec::new();
+    for c in mine {
+        let insp = cont::inspect_container(state, &c.runtime_id, &c.id, true).await.ok();
+        let restart_count = insp.as_ref().map(|i| i.restart_count).unwrap_or(0);
+        let exit_code = c.exit_code.or_else(|| insp.as_ref().map(|i| i.exit_code));
+        let is_running = c.state.eq_ignore_ascii_case("running")
+            && insp.as_ref().map(|i| i.running && !i.restarting).unwrap_or(true);
+        let crashed = !is_running || restart_count > 0 || (exit_code.unwrap_or(0) != 0 && !is_running);
+        if crashed {
+            crashed_any = true;
+            if let Ok(lines) = cont::container_logs(state, &c.runtime_id, &c.id, 30).await {
+                if !lines.is_empty() {
+                    collected_logs.push(format!("--- {} ---", c.name));
+                    collected_logs.extend(lines);
+                }
+            }
+        }
+        checks.push(DeployedContainerCheck {
+            id: c.id,
+            runtime_id: c.runtime_id,
+            name: c.name,
+            state: c.state,
+            status: c.status,
+            exit_code,
+            restart_count,
+            ports: c.ports,
+            crashed,
+        });
+    }
+    let hints = if crashed_any {
+        collectors::appstore::diagnose_startup_logs(&collected_logs)
+    } else {
+        Vec::new()
+    };
+    DeployVerifyOutcome {
+        crashed: crashed_any,
+        containers: checks,
+        logs: collected_logs,
+        hints,
+    }
 }
 
 pub async fn appstore_deploy(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<AppDeploy>) -> ApiResult<Response> {
     let user = state.require(&headers, "operator")?;
-    let tag = b.tag.clone().unwrap_or_else(|| "latest".into());
-    let image = if b.image.contains(':') && !b.image.rsplit('/').next().map(|s| s.contains(':')).unwrap_or(false) {
-        format!("{}:{}", b.image.trim_end_matches(':'), tag)
-    } else if b.image.contains(':') { b.image.clone() } else { format!("{}:{}", b.image, tag) };
-    let engine = b.engine.clone().unwrap_or_else(|| "docker".into());
-    let owner = b.owner.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "root".into());
-    let yaml = compose::generate_compose_yaml(
-        &b.name, &image,
-        b.ports.as_deref().unwrap_or(&[]),
-        b.volumes.as_deref().unwrap_or(&[]),
-        b.env.as_deref().unwrap_or(&[]),
-        b.restart_policy.as_deref().unwrap_or("unless-stopped"),
-    );
-    let dir = compose::save_stack(&state, &b.name, &engine, &owner, &yaml)?;
+    let (dir, engine, owner, yaml) = prepare_deploy_stack(&state, &b)?;
     let (out, deployed) = compose::compose_cmd_status(&state, &dir, &engine, &owner, &["up", "-d"]).await;
     if let Some(u) = &user { state.db.audit(&u.username, "appstore-deploy", &b.name); }
-    Ok(ok_json(json!({ "ok": deployed, "deployed": deployed, "saved": true, "compose_yaml": yaml, "output": out })))
+    if !deployed {
+        let hints = collectors::appstore::diagnose_startup_logs(&[out.clone()]);
+        return Ok(ok_json(json!({
+            "ok": false,
+            "deployed": false,
+            "saved": true,
+            "crashed": false,
+            "compose_yaml": yaml,
+            "output": out,
+            "hints": hints,
+        })));
+    }
+    let verify = verify_deployed_stack(&state, &b.name).await;
+    Ok(ok_json(json!({
+        "ok": !verify.crashed,
+        "deployed": true,
+        "saved": true,
+        "crashed": verify.crashed,
+        "compose_yaml": yaml,
+        "output": out,
+        "containers": verify.containers,
+        "logs": verify.logs,
+        "hints": verify.hints,
+    })))
+}
+
+async fn push_deploy_event(state: &AppState, job_id: &str, event: Value, mark_done: bool) {
+    let mut jobs = state.deploy_jobs.lock().await;
+    if let Some(j) = jobs.get_mut(job_id) {
+        j.events.push(event);
+        if mark_done {
+            j.done = true;
+        }
+    }
+}
+
+pub async fn appstore_deploy_start(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<AppDeploy>) -> ApiResult<Response> {
+    let user = state.require(&headers, "operator")?;
+    let (dir, engine, owner, yaml) = prepare_deploy_stack(&state, &b)?;
+    if let Some(u) = &user { state.db.audit(&u.username, "appstore-deploy", &b.name); }
+
+    let job_id = uuid::Uuid::new_v4().to_string();
+    {
+        let mut jobs = state.deploy_jobs.lock().await;
+        // Cap stored deploy jobs to avoid unbounded growth.
+        if jobs.len() > 32 {
+            let done_keys: Vec<String> = jobs.iter().filter(|(_, v)| v.done).map(|(k, _)| k.clone()).collect();
+            for k in done_keys { jobs.remove(&k); }
+        }
+        jobs.insert(job_id.clone(), crate::state::DeployJob {
+            events: vec![json!({
+                "type": "phase",
+                "phase": "prepare",
+                "message": format!("Saved stack '{}' ({engine}, owner: {owner})", b.name),
+            })],
+            done: false,
+        });
+    }
+
+    let state_bg = state.clone();
+    let job_bg = job_id.clone();
+    let stack_name = b.name.clone();
+    let yaml_bg = yaml.clone();
+    tokio::spawn(async move {
+        push_deploy_event(&state_bg, &job_bg, json!({
+            "type": "phase",
+            "phase": "pull",
+            "message": format!("Pulling image(s) and starting stack '{stack_name}'…"),
+        }), false).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let state_log = state_bg.clone();
+        let job_log = job_bg.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Some(line) = rx.recv().await {
+                push_deploy_event(&state_log, &job_log, json!({
+                    "type": "log",
+                    "line": line,
+                }), false).await;
+            }
+        });
+
+        let (out, deployed) = compose::compose_cmd_with_progress(
+            &state_bg, &dir, &engine, &owner, &["up", "-d"], Some(tx),
+        ).await;
+        let _ = forwarder.await;
+
+        if !deployed {
+            let hints = collectors::appstore::diagnose_startup_logs(&[out.clone()]);
+            push_deploy_event(&state_bg, &job_bg, json!({
+                "type": "done",
+                "ok": false,
+                "deployed": false,
+                "saved": true,
+                "crashed": false,
+                "output": out,
+                "compose_yaml": yaml_bg,
+                "hints": hints,
+            }), true).await;
+            return;
+        }
+
+        push_deploy_event(&state_bg, &job_bg, json!({
+            "type": "phase",
+            "phase": "verify",
+            "message": "Verifying container startup health…",
+        }), false).await;
+
+        let verify = verify_deployed_stack(&state_bg, &stack_name).await;
+        push_deploy_event(&state_bg, &job_bg, json!({
+            "type": "done",
+            "ok": !verify.crashed,
+            "deployed": true,
+            "saved": true,
+            "crashed": verify.crashed,
+            "output": out,
+            "compose_yaml": yaml_bg,
+            "containers": verify.containers,
+            "logs": verify.logs,
+            "hints": verify.hints,
+        }), true).await;
+    });
+
+    Ok(ok_json(json!({
+        "job_id": job_id,
+        "name": b.name,
+        "compose_yaml": yaml,
+    })))
 }
 
 fn urlencode(s: &str) -> String {

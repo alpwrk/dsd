@@ -95,6 +95,52 @@ pub async fn ws_tailscale_install(
     })
 }
 
+pub async fn ws_deploy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if state.require(&headers, "viewer").is_err() {
+        return axum::response::IntoResponse::into_response(crate::auth::ApiErr::unauth());
+    }
+    ws.on_upgrade(move |socket| async move {
+        let (mut sender, _receiver) = socket.split();
+        let mut sent = 0usize;
+        loop {
+            let (new_events, done) = {
+                let jobs = state.deploy_jobs.lock().await;
+                match jobs.get(&job_id) {
+                    Some(j) => {
+                        let slice: Vec<serde_json::Value> = j.events.iter().skip(sent).cloned().collect();
+                        sent += slice.len();
+                        (slice, j.done)
+                    }
+                    None => (
+                        vec![serde_json::json!({
+                            "type": "done",
+                            "ok": false,
+                            "deployed": false,
+                            "error": format!("unknown deploy job {job_id}")
+                        })],
+                        true,
+                    ),
+                }
+            };
+            for ev in new_events {
+                if sender.send(Message::Text(ev.to_string().into())).await.is_err() {
+                    return;
+                }
+            }
+            if done {
+                let _ = sender.send(Message::Close(None)).await;
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    })
+}
+
 #[derive(Deserialize)]
 pub struct LogStreamQuery {
     pub tail: Option<usize>,

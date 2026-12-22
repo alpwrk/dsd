@@ -5,6 +5,7 @@ import {
   Boxes,
   Container,
   Download,
+  ExternalLink,
   FileCode2,
   FolderOpen,
   HardDrive,
@@ -719,7 +720,7 @@ function ContainersTab({
                             >
                               {c.name}
                             </button>
-                            {c.stack && (
+                            {c.stack && c.stack !== c.name && (
                               <Link to={`/containers?tab=stacks&stack=${encodeURIComponent(c.stack)}`} className="shrink-0">
                                 <Badge tone="zinc" className="hover:border-white/25 hover:text-white">
                                   <Layers className="size-2.5" />
@@ -847,7 +848,7 @@ function ContainersTab({
                           >
                             {c.name}
                           </button>
-                          {c.stack && <Badge tone="zinc">{c.stack}</Badge>}
+                          {c.stack && c.stack !== c.name && <Badge tone="zinc">{c.stack}</Badge>}
                           {c.health && <Badge tone={healthTone(c.health)}>{c.health}</Badge>}
                           {c.update_available && (
                             <Link to="/updates">
@@ -941,6 +942,21 @@ function middleTruncate(str: string, max = 38): string {
   return `${str.slice(0, keep)}…${str.slice(-keep)}`;
 }
 
+function parsePublishedTcpPort(p: string): { hostPort: number; containerPort: number } | null {
+  const arrow = p.indexOf('->');
+  if (arrow === -1) return null;
+  const left = p.slice(0, arrow);
+  const right = p.slice(arrow + 2);
+  const proto = (right.split('/')[1] || 'tcp').toLowerCase();
+  if (proto !== 'tcp') return null;
+  const hostPort = Number(left.includes(':') ? left.slice(left.lastIndexOf(':') + 1) : left);
+  const containerPort = Number(right.split('/')[0]);
+  if (!Number.isInteger(hostPort) || hostPort <= 0 || !Number.isInteger(containerPort) || containerPort <= 0) {
+    return null;
+  }
+  return { hostPort, containerPort };
+}
+
 function PortChips({ ports }: { ports: string[] }) {
   const toast = useToast();
   if (!ports || ports.length === 0) return <span className="text-xs text-[#8c8c8c]">—</span>;
@@ -956,17 +972,39 @@ function PortChips({ ports }: { ports: string[] }) {
   };
   return (
     <div className="flex flex-wrap gap-1" title={ports.join('\n')}>
-      {shown.map((p) => (
-        <button
-          key={p}
-          type="button"
-          onClick={() => copyPort(p)}
-          title={`Click to copy ${p}`}
-          className="max-w-full truncate border border-white/[0.1] bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3] transition-colors hover:border-[#2563eb]/50 hover:text-[#93c5fd]"
-        >
-          {p}
-        </button>
-      ))}
+      {shown.map((p) => {
+        const parsed = parsePublishedTcpPort(p);
+        if (parsed) {
+          const isHttps = parsed.containerPort === 443 || parsed.containerPort === 8443 || parsed.containerPort === 9443 || parsed.hostPort === 443;
+          const href = `${isHttps ? 'https' : 'http'}://${window.location.hostname}:${parsed.hostPort}`;
+          return (
+            <span key={p} className="inline-flex max-w-full items-center border border-white/[0.1] bg-[#000000]">
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                title={`Open ${href}`}
+                className="inline-flex max-w-full items-center gap-1 truncate px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3] transition-colors hover:text-[#93c5fd]"
+              >
+                <span className="truncate">{p}</span>
+                <ExternalLink className="size-2.5 shrink-0 opacity-70" />
+              </a>
+            </span>
+          );
+        }
+        return (
+          <button
+            key={p}
+            type="button"
+            onClick={() => copyPort(p)}
+            title={`Click to copy ${p}`}
+            className="max-w-full truncate border border-white/[0.1] bg-[#000000] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3] transition-colors hover:border-[#2563eb]/50 hover:text-[#93c5fd]"
+          >
+            {p}
+          </button>
+        );
+      })}
       {rest > 0 && (
         <span className="border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#b3b3b3]">
           +{rest}

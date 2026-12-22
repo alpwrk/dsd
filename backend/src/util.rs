@@ -161,9 +161,62 @@ pub fn primary_group_name(gid: u32) -> Option<String> {
 pub fn uid_for_user(username: &str) -> Option<u32> {
     parse_passwd().into_iter().find(|e| e.username == username).map(|e| e.uid)
 }
+pub fn uid_gid_for_user(username: &str) -> Option<(u32, u32)> {
+    parse_passwd().into_iter().find(|e| e.username == username).map(|e| (e.uid, e.gid))
+}
 #[allow(dead_code)]
 pub fn home_for_user(username: &str) -> Option<String> {
     parse_passwd().into_iter().find(|e| e.username == username).map(|e| e.home)
+}
+
+/// Returns true when the Linux host has SELinux in enforcing mode.
+/// Honors `DSD_SELINUX_ENFORCING=1|0` for deterministic tests.
+pub fn selinux_enforcing() -> bool {
+    if let Ok(v) = std::env::var("DSD_SELINUX_ENFORCING") {
+        let t = v.trim();
+        if t == "1" || t.eq_ignore_ascii_case("true") {
+            return true;
+        }
+        if t == "0" || t.eq_ignore_ascii_case("false") {
+            return false;
+        }
+    }
+    std::fs::read_to_string("/sys/fs/selinux/enforce")
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+}
+
+/// Inspect `/proc/net/{tcp,tcp6,udp,udp6}` for currently bound local ports so
+/// deploy wizards can detect conflicts with non-container host services too.
+pub fn host_listening_ports() -> Vec<(u16, String)> {
+    let mut seen: std::collections::BTreeSet<(u16, String)> = std::collections::BTreeSet::new();
+    let files = [
+        ("/proc/net/tcp", "tcp", "0A"),
+        ("/proc/net/tcp6", "tcp", "0A"),
+        ("/proc/net/udp", "udp", "07"),
+        ("/proc/net/udp6", "udp", "07"),
+    ];
+    for (path, proto, want_state) in files {
+        let Ok(content) = std::fs::read_to_string(path) else { continue };
+        for line in content.lines().skip(1) {
+            let mut cols = line.split_whitespace();
+            let _sl = cols.next();
+            let Some(local_addr) = cols.next() else { continue };
+            let _rem = cols.next();
+            let Some(state) = cols.next() else { continue };
+            if !state.eq_ignore_ascii_case(want_state) {
+                continue;
+            }
+            if let Some((_, port_hex)) = local_addr.rsplit_once(':') {
+                if let Ok(port) = u16::from_str_radix(port_hex, 16) {
+                    if port > 0 {
+                        seen.insert((port, proto.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    seen.into_iter().collect()
 }
 
 /// Run a program with root privileges. As root: direct. Otherwise `sudo`,

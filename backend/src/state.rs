@@ -15,6 +15,12 @@ pub struct InstallJob {
     pub success: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct DeployJob {
+    pub events: Vec<serde_json::Value>,
+    pub done: bool,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Arc<Db>,
@@ -24,6 +30,7 @@ pub struct AppState {
     pub current: Arc<std::sync::Mutex<Option<SystemSnapshot>>>,
     pub sampler: Arc<std::sync::Mutex<Sampler>>,
     pub jobs: Arc<Mutex<HashMap<String, InstallJob>>>,
+    pub deploy_jobs: Arc<Mutex<HashMap<String, DeployJob>>>,
     pub runtimes_cache: Arc<Mutex<Vec<crate::models::RuntimeInfo>>>,
     pub runtimes_cache_at: Arc<Mutex<Option<std::time::Instant>>>,
     pub container_events: broadcast::Sender<String>,
@@ -70,6 +77,7 @@ impl AppState {
             current: Arc::new(std::sync::Mutex::new(None)),
             sampler: Arc::new(std::sync::Mutex::new(Sampler::new())),
             jobs: Arc::new(Mutex::new(HashMap::new())),
+            deploy_jobs: Arc::new(Mutex::new(HashMap::new())),
             runtimes_cache: Arc::new(Mutex::new(Vec::new())),
             runtimes_cache_at: Arc::new(Mutex::new(None)),
             container_events: ev_tx,

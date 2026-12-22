@@ -66,7 +66,7 @@ export function TagPicker({
     );
   }
 
-  if (error || !tags) {
+  if (error || !tags || tags.length === 0) {
     return (
       <div className={compact ? 'flex items-center gap-1.5' : 'space-y-1.5'}>
         <div className="flex items-center gap-1.5">
@@ -78,11 +78,13 @@ export function TagPicker({
             placeholder="latest"
             aria-label="Image tag"
           />
-          <IconButton label="Retry loading tags" icon={RefreshCw} onClick={() => void load()} tone="default" />
+          {error && (
+            <IconButton label="Retry loading tags" icon={RefreshCw} onClick={() => void load()} tone="default" />
+          )}
         </div>
-        {!compact && (
+        {!compact && error && (
           <p className="text-[11px] text-amber-300/80">
-            Tag list unavailable ({error ?? 'unknown error'}) — using manual tag entry.
+            Tag list unavailable ({error}) — enter a tag manually.
           </p>
         )}
       </div>
@@ -99,7 +101,6 @@ export function TagPicker({
       aria-label="Image tag"
     >
       {!hasCurrent && value && <option value={value}>{value}</option>}
-      {tags.length === 0 && <option value="latest">latest</option>}
       {tags.map((t) => (
         <option key={t.name} value={t.name}>
           {t.name}

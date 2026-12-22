@@ -310,12 +310,15 @@ export interface PortMapping {
 export interface VolumeMapping {
   host: string;
   container: string;
+  mode?: string;
 }
 
 export interface EnvVar {
   key: string;
   value: string;
   description?: string;
+  required?: boolean;
+  generate?: string;
 }
 
 export interface CatalogApp {
@@ -330,6 +333,39 @@ export interface CatalogApp {
   volumes: VolumeMapping[];
   env: EnvVar[];
   recommended_engine: Engine;
+  aliases?: string[];
+  compose_yaml?: string | null;
+  web_port?: number | null;
+  notes?: string | null;
+}
+
+export interface HostPortInfo {
+  port: number;
+  proto: string;
+}
+
+export interface ImageInspectResult {
+  image: string;
+  tag: string;
+  ports: PortMapping[];
+  volumes: VolumeMapping[];
+  env: EnvVar[];
+  source: string;
+  template_id?: string | null;
+  web_port?: number | null;
+  notes?: string | null;
+}
+
+export interface DeployedContainerCheck {
+  id: string;
+  runtime_id: string;
+  name: string;
+  state: string;
+  status: string;
+  exit_code?: number | null;
+  restart_count: number;
+  ports: string[];
+  crashed: boolean;
 }
 
 export interface HubSearchResult {
@@ -376,6 +412,8 @@ export interface DeployPayload {
   volumes: VolumeMapping[];
   env: { key: string; value: string }[];
   restart_policy: string;
+  compose_yaml?: string;
+  env_file?: string;
 }
 
 export interface ContainerUpdate {
