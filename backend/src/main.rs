@@ -182,6 +182,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/appstore/repo", get(handlers::appstore_repo))
         .route("/api/appstore/tags", get(handlers::appstore_tags))
         .route("/api/appstore/inspect", get(handlers::appstore_inspect))
+        .route("/api/appstore/github", get(handlers::appstore_github))
         .route("/api/appstore/deploy", post(handlers::appstore_deploy))
         .route("/api/appstore/deploy/start", post(handlers::appstore_deploy_start))
         .route("/api/ws/deploy/{job_id}", get(ws::ws_deploy))

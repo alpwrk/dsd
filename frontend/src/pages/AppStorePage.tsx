@@ -18,6 +18,7 @@ import {
   Home,
   Image as ImageIcon,
   Layers,
+  Link2,
   Lock,
   Plus,
   RefreshCw,
@@ -33,13 +34,15 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { api, getErrorMessage } from '../lib/api';
 import { classNames, formatCompact, formatRelative, sanitizeName } from '../lib/format';
-import type { CatalogApp, HubRepoDetail, HubSearchResult } from '../types';
+import type { CatalogApp, GitHubResolveResult, HubRepoDetail, HubSearchResult } from '../types';
 import {
   Badge,
   Button,
   Card,
   Drawer,
   EmptyState,
+  Field,
+  Modal,
   Notice,
   PageHeader,
   Skeleton,
@@ -251,6 +254,41 @@ function catalogAppToSeed(app: CatalogApp): DeploySeed {
   };
 }
 
+function looksLikeUrlOrRegistry(raw: string): boolean {
+  const s = raw.trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.startsWith('http://') ||
+    s.startsWith('https://') ||
+    s.startsWith('github.com/') ||
+    s.startsWith('raw.githubusercontent.com/') ||
+    s.startsWith('ghcr.io/') ||
+    s.startsWith('lscr.io/') ||
+    s.startsWith('quay.io/') ||
+    s.startsWith('docker pull ') ||
+    s.startsWith('podman pull ')
+  );
+}
+
+function githubResultToSeed(res: GitHubResolveResult): DeploySeed {
+  return {
+    name: sanitizeName(res.name) || 'app',
+    image: res.image,
+    tag: res.tag || 'latest',
+    ports: res.ports,
+    volumes: res.volumes,
+    env: res.env,
+    restartPolicy: res.restart_policy || 'unless-stopped',
+    description: res.description,
+    notes: res.notes ?? null,
+    compose_yaml: res.compose_yaml ?? null,
+    web_port: res.web_port ?? null,
+    readme: res.readme ?? null,
+    sourceUrl: res.source_url ?? null,
+    skipInspect: true,
+  };
+}
+
 export function AppStorePage() {
   const navigate = useNavigate();
 
@@ -272,6 +310,10 @@ export function AppStorePage() {
 
   const [deploySeed, setDeploySeed] = useState<DeploySeed | null>(null);
   const [deploySeedKey, setDeploySeedKey] = useState(0);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importUrl, setImportUrl] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [inspectRepo, setInspectRepo] = useState<HubSearchResult | null>(null);
   const [repoDetail, setRepoDetail] = useState<HubRepoDetail | null>(null);
   const [repoLoading, setRepoLoading] = useState(false);
@@ -444,6 +486,27 @@ export function AppStorePage() {
     });
   }, [launchSeed]);
 
+  const resolveAndOpenUrl = useCallback(async (raw: string) => {
+    const target = raw.trim();
+    if (!target) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const res = await api<GitHubResolveResult>(
+        `/api/appstore/github?url=${encodeURIComponent(target)}`,
+      );
+      setImportModalOpen(false);
+      setImportUrl('');
+      launchSeed(githubResultToSeed(res));
+    } catch (err) {
+      setImportError(getErrorMessage(err));
+    } finally {
+      setImporting(false);
+    }
+  }, [launchSeed]);
+
+  const queryLooksLikeLink = useMemo(() => looksLikeUrlOrRegistry(queryInput), [queryInput]);
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
@@ -452,6 +515,17 @@ export function AppStorePage() {
         title="Docker Hub"
         actions={
           <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={Link2}
+              onClick={() => {
+                setImportError(null);
+                setImportModalOpen(true);
+              }}
+            >
+              From GitHub / URL
+            </Button>
             <Button variant="secondary" size="sm" icon={Plus} onClick={openCustomImage}>
               Custom image
             </Button>
@@ -553,11 +627,15 @@ export function AppStorePage() {
                   onChange={(e) => setQueryInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
+                      if (looksLikeUrlOrRegistry(queryInput)) {
+                        void resolveAndOpenUrl(queryInput);
+                        return;
+                      }
                       setPage(1);
                       setActiveQuery(queryInput.trim());
                     }
                   }}
-                  placeholder="Search Docker Hub"
+                  placeholder="Search Docker Hub or paste a GitHub / GHCR / Compose URL"
                   className="input pl-9 pr-8"
                 />
                 {queryInput && (
@@ -634,6 +712,25 @@ export function AppStorePage() {
               ))}
             </div>
           </Card>
+
+          {queryLooksLikeLink && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-[#2563eb]/40 bg-[#2563eb]/[0.08] px-3.5 py-2.5 text-xs">
+              <div className="min-w-0 flex-1">
+                <span className="text-[#d4d4d4]">Detected link: </span>
+                <span className="font-mono text-[#93c5fd]">{queryInput.trim()}</span>
+                {importError && <p className="mt-1 text-[#f59ea0]">{importError}</p>}
+              </div>
+              <Button
+                variant="primary"
+                size="xs"
+                icon={Link2}
+                loading={importing}
+                onClick={() => void resolveAndOpenUrl(queryInput)}
+              >
+                Import &amp; configure
+              </Button>
+            </div>
+          )}
 
           {error && (
             <Notice tone="rose">
@@ -831,6 +928,60 @@ export function AppStorePage() {
           </div>
         )}
       </Drawer>
+
+      {/* Import from GitHub / URL Modal */}
+      <Modal
+        open={importModalOpen}
+        onClose={() => {
+          if (!importing) setImportModalOpen(false);
+        }}
+        title="Import from GitHub or URL"
+        icon={Link2}
+        size="md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setImportModalOpen(false)} disabled={importing}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              icon={Rocket}
+              loading={importing}
+              disabled={!importUrl.trim()}
+              onClick={() => void resolveAndOpenUrl(importUrl)}
+            >
+              {importing ? 'Resolving…' : 'Import & configure'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field
+            label="GitHub repo, GHCR package, Compose YAML, or project URL"
+            htmlFor="github-import-url"
+            hint="Examples: github.com/owner/repo · ghcr.io/owner/app · docker-compose.yml link · project site"
+          >
+            <input
+              id="github-import-url"
+              className="input mono"
+              value={importUrl}
+              onChange={(e) => {
+                setImportUrl(e.target.value);
+                setImportError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && importUrl.trim() && !importing) {
+                  void resolveAndOpenUrl(importUrl);
+                }
+              }}
+              placeholder="https://github.com/owner/repo or https://opensync.pskv.cc/"
+              autoFocus
+              disabled={importing}
+            />
+          </Field>
+          {importError && <Notice tone="rose">{importError}</Notice>}
+        </div>
+      </Modal>
 
       {/* Guided Docker / Podman Deploy Wizard */}
       {deploySeed && (

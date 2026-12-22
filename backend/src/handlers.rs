@@ -734,6 +734,12 @@ fn hub_inspect_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntr
     CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+fn hub_github_cache() -> &'static std::sync::Mutex<HashMap<String, HubCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HubCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
 fn cached_json_response(body: String) -> Response {
     (
         [(axum::http::header::CONTENT_TYPE, "application/json")],
@@ -929,8 +935,15 @@ pub async fn appstore_tags(State(state): State<AppState>, headers: HeaderMap, Qu
     let stripped = repo_raw.strip_prefix("docker.io/").unwrap_or(&repo_raw);
     let first = stripped.split('/').next().unwrap_or("");
     if stripped.contains('/') && (first.contains('.') || first.contains(':') || first == "localhost") {
-        // Non-Docker-Hub registries (e.g. ghcr.io, lscr.io, quay.io) are not indexed by hub.docker.com.
-        return Ok(ok_json(json!({ "tags": [] })));
+        // Non-Docker-Hub OCI registries (ghcr.io, lscr.io, quay.io): query OCI v2 /tags/list.
+        if let Some(hit) = hub_cache_get(hub_tags_cache(), stripped, HUB_SEARCH_TTL_SECS) {
+            return Ok(cached_json_response(hit));
+        }
+        let oci_tags = collectors::appstore::fetch_oci_tags(&state.http, stripped).await;
+        let tags: Vec<Value> = oci_tags.into_iter().map(|name| json!({ "name": name, "last_updated": null, "full_size": null })).collect();
+        let body = serde_json::to_string(&json!({ "tags": tags })).map_err(|e| ApiErr::internal(e.to_string()))?;
+        hub_cache_put(hub_tags_cache(), stripped.to_string(), body.clone());
+        return Ok(cached_json_response(body));
     }
     let repo = if stripped.contains('/') { stripped.to_string() } else { format!("library/{stripped}") };
     if let Some(hit) = hub_cache_get(hub_tags_cache(), &repo, HUB_SEARCH_TTL_SECS) {
@@ -999,6 +1012,32 @@ pub async fn appstore_inspect(State(state): State<AppState>, headers: HeaderMap,
     let result = collectors::appstore::inspect_image(&state.http, &image, &tag).await;
     let body = serde_json::to_string(&result).map_err(|e| ApiErr::internal(e.to_string()))?;
     hub_cache_put(hub_inspect_cache(), cache_key, body.clone());
+    Ok(cached_json_response(body))
+}
+
+#[derive(Deserialize)]
+pub struct GitHubResolveQuery {
+    pub url: Option<String>,
+    pub refresh: Option<String>,
+}
+
+pub async fn appstore_github(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<GitHubResolveQuery>) -> ApiResult<Response> {
+    state.require(&headers, "viewer")?;
+    let url = q.url.unwrap_or_default().trim().to_string();
+    if url.is_empty() {
+        return Err(ApiErr::bad("url parameter required"));
+    }
+    let force_refresh = matches!(q.refresh.as_deref(), Some("1") | Some("true"));
+    if !force_refresh {
+        if let Some(hit) = hub_cache_get(hub_github_cache(), &url, HUB_SEARCH_TTL_SECS) {
+            return Ok(cached_json_response(hit));
+        }
+    }
+    let res = collectors::appstore::resolve_github_source(&state.http, &url)
+        .await
+        .map_err(|e| ApiErr::bad(&e))?;
+    let body = serde_json::to_string(&res).map_err(|e| ApiErr::internal(e.to_string()))?;
+    hub_cache_put(hub_github_cache(), url, body.clone());
     Ok(cached_json_response(body))
 }
 

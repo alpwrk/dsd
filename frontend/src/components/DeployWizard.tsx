@@ -60,6 +60,9 @@ export interface DeploySeed {
   notes?: string | null;
   compose_yaml?: string | null;
   web_port?: number | null;
+  restartPolicy?: string;
+  readme?: string | null;
+  sourceUrl?: string | null;
   customImage?: boolean;
   skipInspect?: boolean;
   repoForDocs?: string;
@@ -293,7 +296,7 @@ export function DeployWizard({
       required: e.required,
     })),
   );
-  const [restartPolicy, setRestartPolicy] = useState('unless-stopped');
+  const [restartPolicy, setRestartPolicy] = useState(seed.restartPolicy || 'unless-stopped');
 
   // Auto-inspection state
   const [inspecting, setInspecting] = useState(false);
@@ -304,7 +307,7 @@ export function DeployWizard({
   // Inline docs drawer state
   const [docsOpen, setDocsOpen] = useState(false);
   const [docsLoading, setDocsLoading] = useState(false);
-  const [docsContent, setDocsContent] = useState<string | null>(null);
+  const [docsContent, setDocsContent] = useState<string | null>(seed.readme ?? null);
 
   // Streaming deploy state
   const [deploying, setDeploying] = useState(false);
@@ -1010,8 +1013,21 @@ export function DeployWizard({
         <div className="space-y-5">
           {seed.description && (
             <div className="flex items-start justify-between gap-3 border border-white/[0.08] bg-white/[0.025] px-3.5 py-2.5 text-xs text-[#b3b3b3]">
-              <span className="min-w-0 flex-1">{seed.description}</span>
-              {!seed.customImage && !isComposeTemplate && (
+              <div className="min-w-0 flex-1 space-y-1">
+                <div>{seed.description}</div>
+                {seed.sourceUrl && (
+                  <a
+                    href={seed.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-[#60a5fa] hover:underline"
+                  >
+                    {seed.sourceUrl}
+                    <ExternalLink className="size-2.5" />
+                  </a>
+                )}
+              </div>
+              {(seed.readme || (!seed.customImage && !isComposeTemplate)) && (
                 <Button
                   variant="ghost"
                   size="xs"

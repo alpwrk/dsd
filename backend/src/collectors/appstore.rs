@@ -840,6 +840,822 @@ pub async fn inspect_image(http: &reqwest::Client, image: &str, tag: &str) -> Im
     }
 }
 
+/// List tags from any OCI v2 registry (e.g. `ghcr.io/owner/pkg`, `lscr.io/...`, `quay.io/...`)
+/// using the standard `WWW-Authenticate: Bearer` challenge flow.
+pub async fn fetch_oci_tags(http: &reqwest::Client, image: &str) -> Vec<String> {
+    let (registry, repo) = parse_registry_repo(image);
+    let url = format!("https://{registry}/v2/{repo}/tags/list?n=100");
+    let Ok(resp) = http.get(&url).send().await else { return Vec::new() };
+    let tags_resp = if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        let Some(auth_hdr) = resp.headers().get("www-authenticate").and_then(|h| h.to_str().ok()).map(str::to_string) else {
+            return Vec::new();
+        };
+        let Some((realm, service, scope)) = parse_www_authenticate(&auth_hdr) else {
+            return Vec::new();
+        };
+        let mut tok_url = realm;
+        let mut sep = if tok_url.contains('?') { '&' } else { '?' };
+        if let Some(svc) = service {
+            tok_url.push(sep);
+            tok_url.push_str(&format!("service={svc}"));
+            sep = '&';
+        }
+        if let Some(sc) = scope {
+            tok_url.push(sep);
+            tok_url.push_str(&format!("scope={sc}"));
+        }
+        let Ok(tok_resp) = http.get(&tok_url).send().await else { return Vec::new() };
+        let Ok(tok_json) = tok_resp.json::<Value>().await else { return Vec::new() };
+        let Some(t) = tok_json.get("token").or_else(|| tok_json.get("access_token")).and_then(|x| x.as_str()) else {
+            return Vec::new();
+        };
+        match http.get(&url).bearer_auth(t).send().await {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        }
+    } else {
+        resp
+    };
+    if !tags_resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(v) = tags_resp.json::<Value>().await else { return Vec::new() };
+    let mut tags: Vec<String> = v
+        .get("tags")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .filter(|t| !t.ends_with(".sig") && !t.ends_with(".att") && !t.ends_with(".sbom") && !t.starts_with("sha256-"))
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    // Keep `latest` (and `release`/`stable`) at the top, with newest semver-like tags next.
+    tags.reverse();
+    for pinned in ["stable", "release", "latest"] {
+        if let Some(pos) = tags.iter().position(|t| t == pinned) {
+            let item = tags.remove(pos);
+            tags.insert(0, item);
+        }
+    }
+    tags.truncate(50);
+    tags
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitHubResolveResult {
+    pub name: String,
+    pub image: String,
+    pub tag: String,
+    pub description: String,
+    pub ports: Vec<PortMapping>,
+    pub volumes: Vec<VolumeMapping>,
+    pub env: Vec<EnvVar>,
+    pub restart_policy: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compose_yaml: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readme: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    pub source_kind: String, // "github-compose" | "github-stack" | "github-ghcr" | "github-readme" | "oci-image"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+enum ParsedSourceInput {
+    GitHubRepo { owner: String, repo: String, branch: Option<String>, subpath: Option<String> },
+    GitHubPackage { owner: String, repo: Option<String>, package: String },
+    RawComposeUrl { url: String, owner: Option<String>, repo: Option<String>, branch: Option<String> },
+    WebsiteUrl(String),
+    ImageRef(String),
+}
+
+fn is_safe_public_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else { return false };
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else { return false };
+    let lower = host.to_lowercase();
+    if lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".internal") || lower.ends_with(".ts.net") {
+        return false;
+    }
+    if let Ok(ip) = lower.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                if v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() {
+                    return false;
+                }
+                // Block CGNAT / Tailscale 100.64.0.0/10
+                let oct = v4.octets();
+                if oct[0] == 100 && (oct[1] & 0b1100_0000) == 64 {
+                    return false;
+                }
+            }
+            std::net::IpAddr::V6(v6) => {
+                if v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn clean_input_url(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches(|c| c == '"' || c == '\'' || c == '`').trim().to_string();
+    for prefix in ["docker pull ", "podman pull ", "docker run "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim().to_string();
+            break;
+        }
+    }
+    s
+}
+
+fn parse_source_input(raw: &str) -> ParsedSourceInput {
+    let cleaned = clean_input_url(raw);
+    let with_scheme = if cleaned.starts_with("github.com/") || cleaned.starts_with("www.github.com/") || cleaned.starts_with("raw.githubusercontent.com/") {
+        format!("https://{cleaned}")
+    } else {
+        cleaned.clone()
+    };
+
+    if let Ok(parsed) = url::Url::parse(&with_scheme) {
+        if parsed.scheme() == "http" || parsed.scheme() == "https" {
+            let host = parsed.host_str().unwrap_or("").to_lowercase();
+            let segs: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
+
+            if host == "raw.githubusercontent.com" && segs.len() >= 4 {
+                let owner = segs[0].to_string();
+                let repo = segs[1].to_string();
+                let branch = if segs.len() >= 6 && segs[2] == "refs" && segs[3] == "heads" {
+                    segs[4].to_string()
+                } else {
+                    segs[2].to_string()
+                };
+                return ParsedSourceInput::RawComposeUrl {
+                    url: with_scheme,
+                    owner: Some(owner),
+                    repo: Some(repo),
+                    branch: Some(branch),
+                };
+            }
+
+            if host == "github.com" || host == "www.github.com" {
+                // github.com/users/<owner>/packages/container/package/<pkg>
+                // github.com/orgs/<org>/packages/container/package/<pkg>
+                if segs.len() >= 6 && (segs[0] == "users" || segs[0] == "orgs") && segs[2] == "packages" && segs[3] == "container" {
+                    let pkg = segs[5..].join("/").replace("%2F", "/").replace("%2f", "/");
+                    return ParsedSourceInput::GitHubPackage {
+                        owner: segs[1].to_string(),
+                        repo: None,
+                        package: pkg,
+                    };
+                }
+                if segs.len() >= 2 {
+                    let owner = segs[0].to_string();
+                    let repo = segs[1].trim_end_matches(".git").to_string();
+                    // github.com/<owner>/<repo>/pkgs/container/<pkg>
+                    if segs.len() >= 5 && segs[2] == "pkgs" && segs[3] == "container" {
+                        let pkg = segs[4..].join("/").replace("%2F", "/").replace("%2f", "/");
+                        return ParsedSourceInput::GitHubPackage { owner, repo: Some(repo), package: pkg };
+                    }
+                    // github.com/<owner>/<repo>/blob/<branch>/<file.yml|yaml>
+                    if segs.len() >= 5 && segs[2] == "blob" {
+                        let branch = segs[3].to_string();
+                        let file_path = segs[4..].join("/");
+                        if file_path.ends_with(".yml") || file_path.ends_with(".yaml") {
+                            let raw_url = format!("https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{file_path}");
+                            return ParsedSourceInput::RawComposeUrl {
+                                url: raw_url,
+                                owner: Some(owner),
+                                repo: Some(repo),
+                                branch: Some(branch),
+                            };
+                        }
+                    }
+                    // github.com/<owner>/<repo>/tree/<branch>[/<subpath>]
+                    if segs.len() >= 4 && segs[2] == "tree" {
+                        let branch = Some(segs[3].to_string());
+                        let subpath = if segs.len() > 4 { Some(segs[4..].join("/")) } else { None };
+                        return ParsedSourceInput::GitHubRepo { owner, repo, branch, subpath };
+                    }
+                    return ParsedSourceInput::GitHubRepo { owner, repo, branch: None, subpath: None };
+                }
+            }
+
+            // Direct compose YAML URL on another public host
+            if parsed.path().ends_with(".yml") || parsed.path().ends_with(".yaml") {
+                return ParsedSourceInput::RawComposeUrl { url: with_scheme, owner: None, repo: None, branch: None };
+            }
+
+            return ParsedSourceInput::WebsiteUrl(with_scheme);
+        }
+    }
+
+    ParsedSourceInput::ImageRef(cleaned)
+}
+
+/// Extract the primary `https://github.com/<owner>/<repo>` link from a project's HTML page.
+pub fn extract_github_repo_from_html(html: &str) -> Option<(String, String)> {
+    let mut counts: std::collections::HashMap<(String, String), usize> = std::collections::HashMap::new();
+    let needle = "github.com/";
+    let mut rest = html;
+    while let Some(pos) = rest.find(needle) {
+        rest = &rest[pos + needle.len()..];
+        let end = rest
+            .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | ' ' | '\n' | '\r' | '\t' | ')' | ']' | '?' | '#'))
+            .unwrap_or(rest.len());
+        let path = &rest[..end];
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.len() >= 2 {
+            let owner = segs[0];
+            let repo = segs[1].trim_end_matches(".git");
+            let bad_owner = matches!(
+                owner.to_lowercase().as_str(),
+                "features" | "sponsors" | "marketplace" | "topics" | "orgs" | "users" | "about" | "pricing" | "login" | "join" | "settings" | "site"
+            );
+            let valid = !bad_owner
+                && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && !repo.is_empty()
+                && repo.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+            if valid {
+                // Weight bare repo links higher than deep release/file links.
+                let weight = if segs.len() == 2 { 5 } else { 1 };
+                *counts.entry((owner.to_string(), repo.to_string())).or_insert(0) += weight;
+            }
+        }
+    }
+    counts.into_iter().max_by_key(|(_, w)| *w).map(|(k, _)| k)
+}
+
+/// Extract `${VAR}` / `${VAR:-default}` variables referenced in a Compose YAML file.
+fn extract_compose_env_placeholders(yaml: &str, defaults: &std::collections::HashMap<String, String>) -> Vec<EnvVar> {
+    let mut vars: Vec<EnvVar> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let bytes = yaml.as_bytes();
+    let mut i = 0usize;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'$' && bytes[i + 1] == b'{' {
+            if let Some(rel_end) = yaml[i + 2..].find('}') {
+                let expr = &yaml[i + 2..i + 2 + rel_end];
+                let (key, def) = if let Some((k, d)) = expr.split_once(":-") {
+                    (k.trim(), d.to_string())
+                } else if let Some((k, d)) = expr.split_once('-') {
+                    (k.trim(), d.to_string())
+                } else if let Some((k, _)) = expr.split_once(":?") {
+                    (k.trim(), String::new())
+                } else {
+                    (expr.trim(), String::new())
+                };
+                if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && seen.insert(key.to_string()) {
+                    let val = defaults.get(key).cloned().filter(|v| !v.is_empty()).unwrap_or(def);
+                    let upper = key.to_uppercase();
+                    let is_secret = val.is_empty() && (upper.contains("PASSWORD") || upper.contains("SECRET") || upper.contains("TOKEN") || upper.ends_with("_KEY"));
+                    vars.push(EnvVar {
+                        key: key.to_string(),
+                        value: val,
+                        description: if is_secret { "Auto-generated secret".into() } else { String::new() },
+                        required: Some(true),
+                        generate: if is_secret { Some("secret".into()) } else { None },
+                    });
+                }
+                i = i + 2 + rel_end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // Include any extra defaults from .env.example that weren't in ${...}
+    for (k, v) in defaults {
+        if seen.insert(k.clone()) {
+            let upper = k.to_uppercase();
+            let is_secret = v.is_empty() && (upper.contains("PASSWORD") || upper.contains("SECRET"));
+            vars.push(EnvVar {
+                key: k.clone(),
+                value: v.clone(),
+                description: String::new(),
+                required: None,
+                generate: if is_secret { Some("secret".into()) } else { None },
+            });
+        }
+    }
+    vars
+}
+
+fn split_image_and_tag(raw: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    let last_slash = trimmed.rfind('/');
+    let last_colon = trimmed.rfind(':');
+    if let Some(c) = last_colon {
+        if last_slash.map(|s| c > s).unwrap_or(true) {
+            let repo = trimmed[..c].to_string();
+            let tag = trimmed[c + 1..].to_string();
+            return (repo, if tag.is_empty() { "latest".into() } else { tag });
+        }
+    }
+    (trimmed.to_string(), "latest".into())
+}
+
+fn parse_single_service_compose(
+    yaml: &str,
+    fallback_name: &str,
+    fallback_image: Option<&str>,
+    env_defaults: &std::collections::HashMap<String, String>,
+) -> Option<(String, String, String, Vec<PortMapping>, Vec<VolumeMapping>, Vec<EnvVar>, String)> {
+    let expanded = if env_defaults.is_empty() {
+        yaml.to_string()
+    } else {
+        crate::compose::interpolate_env(yaml, env_defaults)
+    };
+    let doc: serde_yaml::Value = serde_yaml::from_str(&expanded).ok()?;
+    let services = doc.get("services")?.as_mapping()?;
+    if services.len() != 1 {
+        return None;
+    }
+    let (svc_key, svc_val) = services.iter().next()?;
+    let name = svc_val
+        .get("container_name")
+        .and_then(|v| v.as_str())
+        .or_else(|| svc_key.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback_name)
+        .to_string();
+
+    let raw_image = svc_val
+        .get("image")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(fallback_image)?;
+    // Expand simple `${VAR:-default}` inside image tag if still unexpanded
+    let resolved_image = if raw_image.contains("${") {
+        crate::compose::interpolate_env(raw_image, env_defaults)
+    } else {
+        raw_image.to_string()
+    };
+    let (repo, tag) = split_image_and_tag(&resolved_image);
+
+    let mut ports = Vec::new();
+    if let Some(seq) = svc_val.get("ports").and_then(|v| v.as_sequence()) {
+        for p in seq {
+            if let Some(ps) = p.as_str() {
+                if let Some(pm) = parse_port_spec_hint(ps) {
+                    ports.push(pm);
+                }
+            } else if let Some(pm) = p.as_mapping() {
+                let target = pm.get("target").and_then(|x| x.as_u64());
+                let published = pm.get("published").and_then(|x| x.as_u64().or_else(|| x.as_str()?.parse().ok()));
+                let proto = pm.get("protocol").and_then(|x| x.as_str()).unwrap_or("tcp").to_lowercase();
+                if let (Some(h), Some(c)) = (published, target) {
+                    if h > 0 && h <= 65535 && c > 0 && c <= 65535 {
+                        ports.push(PortMapping { host: h as u16, container: c as u16, proto });
+                    }
+                }
+            }
+        }
+    }
+
+    let mut volumes = Vec::new();
+    if let Some(seq) = svc_val.get("volumes").and_then(|v| v.as_sequence()) {
+        for v in seq {
+            if let Some(vs) = v.as_str() {
+                let parts: Vec<&str> = vs.trim().split(':').collect();
+                if parts.len() >= 2 {
+                    let host_raw = parts[0].trim();
+                    let container = parts[1].trim();
+                    let mode = if parts.len() >= 3 && !parts[2].trim().is_empty() {
+                        Some(parts[2..].join(":"))
+                    } else {
+                        None
+                    };
+                    if !host_raw.is_empty() && !container.is_empty() {
+                        let host = if host_raw.starts_with("./") || host_raw == "." {
+                            let leaf = host_raw.trim_start_matches("./").trim_matches('/');
+                            let slug = sanitize_slug(&name);
+                            if leaf.is_empty() { format!("/data/{slug}") } else { format!("/data/{slug}/{leaf}") }
+                        } else {
+                            host_raw.to_string()
+                        };
+                        volumes.push(VolumeMapping { host, container: container.to_string(), mode });
+                    }
+                }
+            } else if let Some(vm) = v.as_mapping() {
+                let src = vm.get("source").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let tgt = vm.get("target").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let ro = vm.get("read_only").and_then(|x| x.as_bool()).unwrap_or(false);
+                if !src.is_empty() && !tgt.is_empty() {
+                    volumes.push(VolumeMapping {
+                        host: src.to_string(),
+                        container: tgt.to_string(),
+                        mode: if ro { Some("ro".into()) } else { None },
+                    });
+                }
+            }
+        }
+    }
+
+    let mut env = Vec::new();
+    if let Some(ev) = svc_val.get("environment") {
+        if let Some(map) = ev.as_mapping() {
+            for (k, val) in map {
+                if let Some(ks) = k.as_str() {
+                    let vs = match val {
+                        serde_yaml::Value::String(s) => s.clone(),
+                        serde_yaml::Value::Bool(b) => b.to_string(),
+                        serde_yaml::Value::Number(n) => n.to_string(),
+                        serde_yaml::Value::Null => String::new(),
+                        other => serde_yaml::to_string(other).unwrap_or_default().trim().to_string(),
+                    };
+                    env.push(EnvVar { key: ks.to_string(), value: vs, description: String::new(), required: None, generate: None });
+                }
+            }
+        } else if let Some(seq) = ev.as_sequence() {
+            for item in seq {
+                if let Some(s) = item.as_str() {
+                    if let Some((k, v)) = s.split_once('=') {
+                        env.push(EnvVar { key: k.trim().to_string(), value: v.to_string(), description: String::new(), required: None, generate: None });
+                    } else if !s.trim().is_empty() {
+                        env.push(EnvVar { key: s.trim().to_string(), value: String::new(), description: String::new(), required: None, generate: None });
+                    }
+                }
+            }
+        }
+    }
+
+    let restart = svc_val
+        .get("restart")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("unless-stopped")
+        .to_string();
+
+    Some((sanitize_slug(&name), repo, tag, ports, volumes, env, restart))
+}
+
+fn extract_image_from_readme(readme: &str) -> Option<String> {
+    for token in readme.split_whitespace() {
+        let t = token.trim_matches(|c| matches!(c, '"' | '\'' | '`' | ',' | ')' | '(' | ';'));
+        if t.starts_with("ghcr.io/") || t.starts_with("lscr.io/") || t.starts_with("quay.io/") {
+            if t.matches('/').count() >= 2 && !t.contains('{') && !t.contains('<') {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+async fn fetch_text_bounded(http: &reqwest::Client, url: &str, max_bytes: usize) -> Option<String> {
+    let resp = http.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let slice = if bytes.len() > max_bytes { &bytes[..max_bytes] } else { &bytes[..] };
+    Some(String::from_utf8_lossy(slice).into_owned())
+}
+
+/// Resolve a pasted GitHub repo URL, GHCR package URL, raw Compose URL, project website URL,
+/// or OCI image reference into a ready-to-configure DeployWizard seed.
+pub async fn resolve_github_source(http: &reqwest::Client, raw: &str) -> Result<GitHubResolveResult, String> {
+    let mut parsed = parse_source_input(raw);
+
+    // If a public project website (e.g. https://opensync.pskv.cc/) was pasted,
+    // follow its primary GitHub repository link.
+    if let ParsedSourceInput::WebsiteUrl(site_url) = parsed {
+        if !is_safe_public_url(&site_url) {
+            return Err("Refusing to fetch private or loopback URL".into());
+        }
+        let html = fetch_text_bounded(http, &site_url, 256 * 1024)
+            .await
+            .ok_or_else(|| format!("Could not fetch {site_url}"))?;
+        let (owner, repo) = extract_github_repo_from_html(&html)
+            .ok_or_else(|| format!("No GitHub repository link found on {site_url}"))?;
+        parsed = ParsedSourceInput::GitHubRepo { owner, repo, branch: None, subpath: None };
+    }
+
+    match parsed {
+        ParsedSourceInput::ImageRef(img) => {
+            if img.is_empty() {
+                return Err("Please enter a GitHub link or container image".into());
+            }
+            let (repo, tag) = split_image_and_tag(&img);
+            let slug = sanitize_slug(repo.rsplit('/').next().unwrap_or("app"));
+            let inspected = inspect_image(http, &repo, &tag).await;
+            Ok(GitHubResolveResult {
+                name: slug,
+                image: repo,
+                tag,
+                description: format!("OCI container image ({})", inspected.source),
+                ports: inspected.ports,
+                volumes: inspected.volumes,
+                env: inspected.env,
+                restart_policy: "unless-stopped".into(),
+                compose_yaml: None,
+                web_port: inspected.web_port,
+                readme: None,
+                source_url: None,
+                source_kind: "oci-image".into(),
+                notes: inspected.notes,
+            })
+        }
+        ParsedSourceInput::GitHubPackage { owner, repo, package } => {
+            let ghcr_repo = format!("ghcr.io/{}/{}", owner.to_lowercase(), package.to_lowercase());
+            let slug = sanitize_slug(package.rsplit('/').next().unwrap_or(&package));
+            let inspected = inspect_image(http, &ghcr_repo, "latest").await;
+            let mut description = format!("GitHub Container Registry package ({owner}/{package})");
+            let mut readme = None;
+            let source_url = Some(match &repo {
+                Some(r) => format!("https://github.com/{owner}/{r}"),
+                None => format!("https://github.com/{owner}"),
+            });
+            if let Some(r) = &repo {
+                if let Ok(meta) = http.get(format!("https://api.github.com/repos/{owner}/{r}")).send().await {
+                    if let Ok(v) = meta.json::<Value>().await {
+                        if let Some(d) = v.get("description").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                            description = d.to_string();
+                        }
+                        let br = v.get("default_branch").and_then(|x| x.as_str()).unwrap_or("main");
+                        readme = fetch_text_bounded(http, &format!("https://raw.githubusercontent.com/{owner}/{r}/{br}/README.md"), 128 * 1024).await;
+                    }
+                }
+            }
+            Ok(GitHubResolveResult {
+                name: slug,
+                image: ghcr_repo,
+                tag: "latest".into(),
+                description,
+                ports: inspected.ports,
+                volumes: inspected.volumes,
+                env: inspected.env,
+                restart_policy: "unless-stopped".into(),
+                compose_yaml: None,
+                web_port: inspected.web_port,
+                readme,
+                source_url,
+                source_kind: "github-ghcr".into(),
+                notes: inspected.notes,
+            })
+        }
+        ParsedSourceInput::RawComposeUrl { url, owner, repo, branch } => {
+            if !is_safe_public_url(&url) {
+                return Err("Refusing to fetch private or loopback URL".into());
+            }
+            let yaml = fetch_text_bounded(http, &url, 256 * 1024)
+                .await
+                .ok_or_else(|| format!("Could not fetch compose file from {url}"))?;
+            let fallback_name = repo.as_deref().unwrap_or("stack");
+            let env_defaults = if let (Some(o), Some(r), Some(b)) = (&owner, &repo, &branch) {
+                let ex = fetch_text_bounded(http, &format!("https://raw.githubusercontent.com/{o}/{r}/{b}/.env.example"), 32 * 1024).await;
+                ex.map(|s| crate::compose::parse_env_content(&s)).unwrap_or_default()
+            } else {
+                std::collections::HashMap::new()
+            };
+            let readme = if let (Some(o), Some(r), Some(b)) = (&owner, &repo, &branch) {
+                fetch_text_bounded(http, &format!("https://raw.githubusercontent.com/{o}/{r}/{b}/README.md"), 128 * 1024).await
+            } else {
+                None
+            };
+            let source_url = match (&owner, &repo) {
+                (Some(o), Some(r)) => Some(format!("https://github.com/{o}/{r}")),
+                _ => Some(url.clone()),
+            };
+            resolve_from_compose_yaml(http, &yaml, fallback_name, owner.as_deref(), repo.as_deref(), &env_defaults, None, readme, source_url).await
+        }
+        ParsedSourceInput::GitHubRepo { owner, repo, branch, subpath } => {
+            let repo_url = format!("https://github.com/{owner}/{repo}");
+            let mut default_branch = branch.unwrap_or_else(|| "main".into());
+            let mut description = format!("GitHub repository {owner}/{repo}");
+            if let Ok(resp) = http.get(format!("https://api.github.com/repos/{owner}/{repo}")).send().await {
+                if resp.status().is_success() {
+                    if let Ok(v) = resp.json::<Value>().await {
+                        if let Some(br) = v.get("default_branch").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                            default_branch = br.to_string();
+                        }
+                        if let Some(desc) = v.get("description").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                            description = desc.to_string();
+                        }
+                    }
+                }
+            }
+
+            let prefix = match subpath.as_deref().map(|s| s.trim_matches('/')).filter(|s| !s.is_empty()) {
+                Some(p) => format!("{p}/"),
+                None => String::new(),
+            };
+            let raw_base = format!("https://raw.githubusercontent.com/{owner}/{repo}/{default_branch}");
+            let u_c1 = format!("{raw_base}/{prefix}docker-compose.yml");
+            let u_c2 = format!("{raw_base}/{prefix}compose.yaml");
+            let u_c3 = format!("{raw_base}/{prefix}compose.yml");
+            let u_c4 = format!("{raw_base}/{prefix}docker-compose.yaml");
+            let u_rm = format!("{raw_base}/README.md");
+            let u_env = format!("{raw_base}/{prefix}.env.example");
+            let (c1, c2, c3, c4, readme, env_ex) = tokio::join!(
+                fetch_text_bounded(http, &u_c1, 256 * 1024),
+                fetch_text_bounded(http, &u_c2, 256 * 1024),
+                fetch_text_bounded(http, &u_c3, 256 * 1024),
+                fetch_text_bounded(http, &u_c4, 256 * 1024),
+                fetch_text_bounded(http, &u_rm, 128 * 1024),
+                fetch_text_bounded(http, &u_env, 32 * 1024),
+            );
+            let compose_found = c1.or(c2).or(c3).or(c4);
+            let env_defaults = env_ex.map(|s| crate::compose::parse_env_content(&s)).unwrap_or_default();
+
+            if let Some(yaml) = compose_found {
+                if let Ok(res) = resolve_from_compose_yaml(
+                    http,
+                    &yaml,
+                    &repo,
+                    Some(&owner),
+                    Some(&repo),
+                    &env_defaults,
+                    Some(description.clone()),
+                    readme.clone(),
+                    Some(repo_url.clone()),
+                ).await {
+                    return Ok(res);
+                }
+            }
+
+            // Fallback 1: check ghcr.io/<owner>/<repo>:latest directly
+            let ghcr_cand = format!("ghcr.io/{}/{}", owner.to_lowercase(), repo.to_lowercase());
+            if fetch_oci_config_blob(http, &ghcr_cand, "latest").await.is_some() {
+                let mut inspected = inspect_image(http, &ghcr_cand, "latest").await;
+                if let Some(rm) = &readme {
+                    let (rp, rv) = extract_readme_hints(&sanitize_slug(&repo), rm);
+                    if inspected.ports.is_empty() { inspected.ports = rp; }
+                    if inspected.volumes.is_empty() { inspected.volumes = rv; }
+                }
+                let web_port = inspected.web_port.or_else(|| infer_web_port(&inspected.ports));
+                return Ok(GitHubResolveResult {
+                    name: sanitize_slug(&repo),
+                    image: ghcr_cand,
+                    tag: "latest".into(),
+                    description,
+                    ports: inspected.ports,
+                    volumes: inspected.volumes,
+                    env: inspected.env,
+                    restart_policy: "unless-stopped".into(),
+                    compose_yaml: None,
+                    web_port,
+                    readme,
+                    source_url: Some(repo_url),
+                    source_kind: "github-ghcr".into(),
+                    notes: Some("Resolved published GHCR package for this repository.".into()),
+                });
+            }
+
+            // Fallback 2: scan README.md for ghcr.io / lscr.io / quay.io image ref
+            if let Some(rm) = &readme {
+                if let Some(img_ref) = extract_image_from_readme(rm) {
+                    let (img_repo, img_tag) = split_image_and_tag(&img_ref);
+                    let mut inspected = inspect_image(http, &img_repo, &img_tag).await;
+                    let (rp, rv) = extract_readme_hints(&sanitize_slug(&repo), rm);
+                    if inspected.ports.is_empty() { inspected.ports = rp; }
+                    if inspected.volumes.is_empty() { inspected.volumes = rv; }
+                    let web_port = inspected.web_port.or_else(|| infer_web_port(&inspected.ports));
+                    return Ok(GitHubResolveResult {
+                        name: sanitize_slug(&repo),
+                        image: img_repo,
+                        tag: img_tag,
+                        description,
+                        ports: inspected.ports,
+                        volumes: inspected.volumes,
+                        env: inspected.env,
+                        restart_policy: "unless-stopped".into(),
+                        compose_yaml: None,
+                        web_port,
+                        readme,
+                        source_url: Some(repo_url),
+                        source_kind: "github-readme".into(),
+                        notes: Some("Extracted image and defaults from repository README.".into()),
+                    });
+                }
+            }
+
+            Err(format!("No docker-compose.yml or published GHCR image found for {owner}/{repo}"))
+        }
+        ParsedSourceInput::WebsiteUrl(_) => unreachable!(),
+    }
+}
+
+async fn resolve_from_compose_yaml(
+    http: &reqwest::Client,
+    yaml: &str,
+    fallback_name: &str,
+    owner: Option<&str>,
+    repo: Option<&str>,
+    env_defaults: &std::collections::HashMap<String, String>,
+    description: Option<String>,
+    readme: Option<String>,
+    source_url: Option<String>,
+) -> Result<GitHubResolveResult, String> {
+    let doc: serde_yaml::Value = serde_yaml::from_str(yaml)
+        .map_err(|e| format!("Invalid compose YAML: {e}"))?;
+    let services = doc
+        .get("services")
+        .and_then(|v| v.as_mapping())
+        .ok_or_else(|| "Compose file has no services section".to_string())?;
+    if services.is_empty() {
+        return Err("Compose file defines 0 services".into());
+    }
+
+    // If a single-service compose file exists, parse it into full editable DeployWizard controls!
+    if services.len() == 1 {
+        let mut fallback_ghcr: Option<String> = None;
+        let has_image = services.values().next().and_then(|s| s.get("image")).and_then(|v| v.as_str()).is_some();
+        if !has_image {
+            if let (Some(o), Some(r)) = (owner, repo) {
+                let cand = format!("ghcr.io/{}/{}", o.to_lowercase(), r.to_lowercase());
+                if fetch_oci_config_blob(http, &cand, "latest").await.is_some() {
+                    fallback_ghcr = Some(format!("{cand}:latest"));
+                }
+            }
+        }
+        if let Some((name, img_repo, img_tag, mut ports, mut volumes, mut env, restart)) =
+            parse_single_service_compose(yaml, fallback_name, fallback_ghcr.as_deref(), env_defaults)
+        {
+            // Supplement any missing ports/volumes/env from OCI config
+            if ports.is_empty() || volumes.is_empty() {
+                let inspected = inspect_image(http, &img_repo, &img_tag).await;
+                if ports.is_empty() { ports = inspected.ports; }
+                if volumes.is_empty() { volumes = inspected.volumes; }
+                for e in inspected.env {
+                    if !env.iter().any(|x| x.key == e.key) {
+                        env.push(e);
+                    }
+                }
+            }
+            let web_port = infer_web_port(&ports);
+            return Ok(GitHubResolveResult {
+                name,
+                image: img_repo,
+                tag: img_tag,
+                description: description.unwrap_or_else(|| format!("Imported from {}", source_url.as_deref().unwrap_or("GitHub"))),
+                ports,
+                volumes,
+                env,
+                restart_policy: restart,
+                compose_yaml: None,
+                web_port,
+                readme,
+                source_url,
+                source_kind: "github-compose".into(),
+                notes: Some("Imported from repository docker-compose.yml — all container, port, volume and Podman options are editable below.".into()),
+            });
+        }
+        return Err("Single-service compose file uses `build:` without a published container image".into());
+    }
+
+    // Multi-service compose stack
+    let env = extract_compose_env_placeholders(yaml, env_defaults);
+    // Find first exposed port across services for web_port hint
+    let mut first_ports = Vec::new();
+    let expanded = if env_defaults.is_empty() { yaml.to_string() } else { crate::compose::interpolate_env(yaml, env_defaults) };
+    if let Ok(ed) = serde_yaml::from_str::<serde_yaml::Value>(&expanded) {
+        if let Some(svcs) = ed.get("services").and_then(|v| v.as_mapping()) {
+            for svc in svcs.values() {
+                if let Some(seq) = svc.get("ports").and_then(|v| v.as_sequence()) {
+                    for p in seq {
+                        if let Some(ps) = p.as_str() {
+                            if let Some(pm) = parse_port_spec_hint(ps) {
+                                first_ports.push(pm);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let first_image = services
+        .values()
+        .find_map(|s| s.get("image").and_then(|v| v.as_str()))
+        .unwrap_or(fallback_name);
+    let (img_repo, img_tag) = split_image_and_tag(first_image);
+    Ok(GitHubResolveResult {
+        name: sanitize_slug(fallback_name),
+        image: img_repo,
+        tag: img_tag,
+        description: description.unwrap_or_else(|| format!("Multi-service stack ({} services)", services.len())),
+        ports: first_ports.clone(),
+        volumes: Vec::new(),
+        env,
+        restart_policy: "unless-stopped".into(),
+        compose_yaml: Some(yaml.to_string()),
+        web_port: infer_web_port(&first_ports),
+        readme,
+        source_url,
+        source_kind: "github-stack".into(),
+        notes: Some(format!("Imported {}-service Compose stack from GitHub.", services.len())),
+    })
+}
+
 /// Analyze startup container logs to produce actionable diagnostic hints when a deployment crashes.
 pub fn diagnose_startup_logs(logs: &[String]) -> Vec<String> {
     let joined = logs.join("\n").to_lowercase();
@@ -927,5 +1743,67 @@ mod tests {
         ]);
         assert!(hints.iter().any(|h| h.contains(":Z")));
         assert!(hints.iter().any(|h| h.contains("EULA=TRUE")));
+    }
+
+    #[test]
+    fn parses_github_urls_and_extracts_from_html() {
+        assert_eq!(
+            parse_source_input("https://github.com/piskevalee-cpu/OpenSync"),
+            ParsedSourceInput::GitHubRepo { owner: "piskevalee-cpu".into(), repo: "OpenSync".into(), branch: None, subpath: None }
+        );
+        assert_eq!(
+            parse_source_input("https://github.com/piskevalee-cpu/OpenSync/pkgs/container/opensync"),
+            ParsedSourceInput::GitHubPackage { owner: "piskevalee-cpu".into(), repo: Some("OpenSync".into()), package: "opensync".into() }
+        );
+        assert_eq!(
+            parse_source_input("https://github.com/piskevalee-cpu/OpenSync/blob/main/docker-compose.yml"),
+            ParsedSourceInput::RawComposeUrl {
+                url: "https://raw.githubusercontent.com/piskevalee-cpu/OpenSync/main/docker-compose.yml".into(),
+                owner: Some("piskevalee-cpu".into()),
+                repo: Some("OpenSync".into()),
+                branch: Some("main".into()),
+            }
+        );
+        assert_eq!(
+            parse_source_input("docker pull ghcr.io/piskevalee-cpu/opensync:latest"),
+            ParsedSourceInput::ImageRef("ghcr.io/piskevalee-cpu/opensync:latest".into())
+        );
+        assert_eq!(
+            parse_source_input("https://opensync.pskv.cc/"),
+            ParsedSourceInput::WebsiteUrl("https://opensync.pskv.cc/".into())
+        );
+
+        let html = r#"<a href="https://github.com/piskevalee-cpu/OpenSync">GitHub</a><a href="https://github.com/piskevalee-cpu/OpenSync/releases/latest">Release</a>"#;
+        assert_eq!(extract_github_repo_from_html(html), Some(("piskevalee-cpu".into(), "OpenSync".into())));
+        assert!(is_safe_public_url("https://opensync.pskv.cc/"));
+        assert!(!is_safe_public_url("http://127.0.0.1:8440/"));
+        assert!(!is_safe_public_url("http://100.68.196.2:8440/"));
+        assert!(!is_safe_public_url("http://192.168.1.1/"));
+    }
+
+    #[test]
+    fn parses_opensync_single_service_compose() {
+        let yaml = r#"
+services:
+  opensync:
+    image: ghcr.io/piskevalee-cpu/opensync:latest
+    ports:
+      - "3000:3000"
+    volumes:
+      - opensync-data:/data
+    restart: unless-stopped
+volumes:
+  opensync-data:
+"#;
+        let parsed = parse_single_service_compose(yaml, "OpenSync", None, &std::collections::HashMap::new()).unwrap();
+        assert_eq!(parsed.0, "opensync");
+        assert_eq!(parsed.1, "ghcr.io/piskevalee-cpu/opensync");
+        assert_eq!(parsed.2, "latest");
+        assert_eq!(parsed.3.len(), 1);
+        assert_eq!(parsed.3[0].host, 3000);
+        assert_eq!(parsed.4.len(), 1);
+        assert_eq!(parsed.4[0].host, "opensync-data");
+        assert_eq!(parsed.4[0].container, "/data");
+        assert_eq!(parsed.6, "unless-stopped");
     }
 }

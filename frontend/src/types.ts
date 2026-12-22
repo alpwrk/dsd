@@ -356,6 +356,23 @@ export interface ImageInspectResult {
   notes?: string | null;
 }
 
+export interface GitHubResolveResult {
+  name: string;
+  image: string;
+  tag: string;
+  description: string;
+  ports: PortMapping[];
+  volumes: VolumeMapping[];
+  env: EnvVar[];
+  restart_policy: string;
+  compose_yaml?: string | null;
+  web_port?: number | null;
+  readme?: string | null;
+  source_url?: string | null;
+  source_kind: string;
+  notes?: string | null;
+}
+
 export interface DeployedContainerCheck {
   id: string;
   runtime_id: string;
