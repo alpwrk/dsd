@@ -239,11 +239,108 @@ pub async fn compose_cmd(state: &AppState, dir: &Path, engine: &str, owner: &str
     compose_cmd_status(state, dir, engine, owner, args).await.0
 }
 
+fn parse_bind_source(spec: &str, stack_dir: &Path) -> Option<PathBuf> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return None;
+    }
+    let src = spec.split(':').next()?.trim();
+    if src.is_empty() || src.contains('$') {
+        return None;
+    }
+    if src.starts_with('/') {
+        Some(PathBuf::from(src))
+    } else if src == "." || src == ".." || src.starts_with("./") || src.starts_with("../") {
+        Some(stack_dir.join(src))
+    } else {
+        // Named volume (e.g. `pgdata:/var/lib/postgresql/data`).
+        None
+    }
+}
+
+pub fn bind_mount_host_paths(yaml: &str, stack_dir: &Path) -> Vec<PathBuf> {
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(yaml) else {
+        return Vec::new();
+    };
+    let Some(services) = doc.get("services").and_then(|v| v.as_mapping()) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for (_, svc) in services {
+        let Some(vols) = svc.get("volumes").and_then(|v| v.as_sequence()) else {
+            continue;
+        };
+        for v in vols {
+            let candidate = if let Some(s) = v.as_str() {
+                parse_bind_source(s, stack_dir)
+            } else if let Some(m) = v.as_mapping() {
+                let kind = m.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                if kind.eq_ignore_ascii_case("bind") {
+                    m.get("source")
+                        .and_then(|x| x.as_str())
+                        .and_then(|s| parse_bind_source(s, stack_dir))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(p) = candidate {
+                if !paths.iter().any(|seen| seen == &p) {
+                    paths.push(p);
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn ensure_bind_mount_dirs(yaml: &str, stack_dir: &Path, owner: &str) {
+    let should_chown = util::is_root() && owner != "root" && util::uid_for_user(owner).is_some();
+    for path in bind_mount_host_paths(yaml, stack_dir) {
+        if path.exists() {
+            continue;
+        }
+        // Track newly created directories so we can hand ownership to rootless stack owners.
+        let mut to_chown: Vec<PathBuf> = Vec::new();
+        if should_chown {
+            let mut cur = path.as_path();
+            while !cur.exists() {
+                if cur == Path::new("/") {
+                    break;
+                }
+                to_chown.push(cur.to_path_buf());
+                match cur.parent() {
+                    Some(parent) => cur = parent,
+                    None => break,
+                }
+            }
+        }
+        if let Err(e) = std::fs::create_dir_all(&path) {
+            tracing::warn!(path = %path.display(), error = %e, "failed to create bind-mount host directory");
+            continue;
+        }
+        if should_chown && !to_chown.is_empty() {
+            for created in to_chown.into_iter().rev() {
+                let _ = std::process::Command::new("chown")
+                    .arg(owner)
+                    .arg(&created)
+                    .status();
+            }
+        }
+    }
+}
+
 /// Same as [`compose_cmd`], but also reports whether the command succeeded,
 /// so callers can avoid claiming a deploy worked when the engine is absent
 /// or `compose up` failed.
 pub async fn compose_cmd_status(state: &AppState, dir: &Path, engine: &str, owner: &str, args: &[&str]) -> (String, bool) {
     let file = compose_file(dir).unwrap_or_else(|| dir.join("compose.yaml"));
+    if args.first() == Some(&"up") {
+        if let Ok(yaml) = std::fs::read_to_string(&file) {
+            ensure_bind_mount_dirs(&yaml, dir, owner);
+        }
+    }
     let bin = engine.to_string(); // docker | podman
     let mut full_args: Vec<String> = vec!["compose".into(), "-f".into(), file.to_string_lossy().into()];
     if dir.join(".env").is_file() {
@@ -695,6 +792,154 @@ mod tests {
         assert!(validate_stack_name("a/b").is_err());
         assert!(validate_stack_name("").is_err());
         assert!(validate_stack_name(".").is_err());
+    }
+    #[test]
+    fn extracts_and_creates_bind_mount_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let stack_dir = dir.path().join("stack");
+        std::fs::create_dir_all(&stack_dir).unwrap();
+        let abs_data = dir.path().join("nextcloud/data");
+        let yaml = format!(
+            r#"
+services:
+  nextcloud:
+    image: docker.io/library/nextcloud:latest
+    volumes:
+      - {}:/var/www/html
+      - ./config:/config:ro
+      - named_vol:/var/lib/data
+      - ${{DATA_DIR}}:/skip
+      - type: bind
+        source: ./extra
+        target: /extra
+      - type: volume
+        source: other_vol
+        target: /other
+"#,
+            abs_data.display()
+        );
+        let paths = bind_mount_host_paths(&yaml, &stack_dir);
+        assert_eq!(paths, vec![abs_data.clone(), stack_dir.join("./config"), stack_dir.join("./extra")]);
+        ensure_bind_mount_dirs(&yaml, &stack_dir, "root");
+        assert!(abs_data.is_dir());
+        assert!(stack_dir.join("config").is_dir());
+        assert!(stack_dir.join("extra").is_dir());
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fake_env_direct_fallback_creates_dirs_and_guards_pull() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake_bin = dir.path().join("fake-engine");
+        let log_file = dir.path().join("calls.log");
+        // Fake engine simulating pure Podman (no compose provider) and strict statfs on -v host dirs.
+        let script = r#"#!/usr/bin/env bash
+set -e
+echo "$*" >> "$FAKE_ENGINE_LOG"
+case "$1" in
+  compose)
+    echo "Error: looking up compose provider failed" >&2
+    exit 125
+    ;;
+  pull)
+    img="$2"
+    if [[ "$img" == *"dhi.io/nextcloud"* ]]; then
+      echo "Error: reading manifest latest in dhi.io/nextcloud: requested access to the resource is denied" >&2
+      exit 125
+    fi
+    if [[ "$img" == *"local-only"* ]]; then
+      echo "Error: connection refused" >&2
+      exit 125
+    fi
+    echo "Pulled $img"
+    exit 0
+    ;;
+  image)
+    if [[ "$2" == "inspect" && "$3" == *"local-only"* ]]; then
+      exit 0
+    fi
+    exit 1
+    ;;
+  rm)
+    exit 0
+    ;;
+  run)
+    prev=""
+    for arg in "$@"; do
+      if [[ "$prev" == "-v" ]]; then
+        host="${arg%%:*}"
+        if [[ "$host" == /* ]]; then
+          if [[ ! -d "$host" ]]; then
+            echo "Error: statfs $host: no such file or directory" >&2
+            exit 125
+          fi
+        fi
+      fi
+      prev="$arg"
+    done
+    echo "fake-container-id-123"
+    exit 0
+    ;;
+esac
+exit 1
+"#;
+        std::fs::write(&fake_bin, script).unwrap();
+        let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_bin, perms).unwrap();
+
+        let stack_dir = dir.path().join("stacks/nextcloud");
+        std::fs::create_dir_all(&stack_dir).unwrap();
+        let missing_abs = dir.path().join("opt/stacks/nextcloud/data");
+        assert!(!missing_abs.exists());
+
+        let yaml_ok = format!(
+            "services:\n  nextcloud:\n    image: library/nextcloud:latest\n    volumes:\n      - {}:/var/www/html\n      - ./cfg:/config:ro\n",
+            missing_abs.display()
+        );
+        std::fs::write(stack_dir.join("compose.yaml"), &yaml_ok).unwrap();
+
+        // Point FAKE_ENGINE_LOG and run direct_compose_fallback + ensure_bind_mount_dirs directly
+        // so we don't mutate process-global PATH across parallel tests.
+        std::env::set_var("FAKE_ENGINE_LOG", &log_file);
+        ensure_bind_mount_dirs(&yaml_ok, &stack_dir, "root");
+        assert!(missing_abs.is_dir(), "missing absolute bind-mount dir should be created");
+        assert!(stack_dir.join("cfg").is_dir(), "missing relative bind-mount dir should be created");
+
+        let bin_str = fake_bin.to_string_lossy().into_owned();
+        let (out, ok) = direct_compose_fallback(&bin_str, "root", "nextcloud", &yaml_ok, &["up", "-d"]).await.unwrap();
+        assert!(ok, "expected fake deploy to succeed, got: {out}");
+        assert!(out.contains("fake-container-id-123"));
+
+        // Case 2: DHI auth failure without local image must stop before rm/run and include login hint.
+        std::fs::write(&log_file, "").unwrap();
+        let missing_dhi = dir.path().join("opt/stacks/dhi-app/data");
+        let yaml_dhi = format!(
+            "services:\n  app:\n    image: dhi/nextcloud:latest\n    volumes:\n      - {}:/var/www/html\n",
+            missing_dhi.display()
+        );
+        ensure_bind_mount_dirs(&yaml_dhi, &stack_dir, "root");
+        assert!(missing_dhi.is_dir());
+        let (out, ok) = direct_compose_fallback(&bin_str, "root", "dhi-app", &yaml_dhi, &["up", "-d"]).await.unwrap();
+        assert!(!ok, "expected DHI pull failure");
+        assert!(out.contains("login dhi.io"), "expected dhi.io hint, got: {out}");
+        let calls = std::fs::read_to_string(&log_file).unwrap();
+        assert!(!calls.contains("\nrm ") && !calls.contains("\nrun "), "should not run rm/run after uncached pull failure:\n{calls}");
+
+        // Case 3: Pull failure when image EXISTS locally should warn and still start container.
+        std::fs::write(&log_file, "").unwrap();
+        let missing_local = dir.path().join("opt/stacks/local-app/data");
+        let yaml_local = format!(
+            "services:\n  app:\n    image: local-only:1\n    volumes:\n      - {}:/data\n",
+            missing_local.display()
+        );
+        ensure_bind_mount_dirs(&yaml_local, &stack_dir, "root");
+        assert!(missing_local.is_dir());
+        let (out, ok) = direct_compose_fallback(&bin_str, "root", "local-app", &yaml_local, &["up", "-d"]).await.unwrap();
+        assert!(ok, "expected cached local image fallback to succeed, got: {out}");
+        assert!(out.contains("pull warning"));
+        assert!(out.contains("fake-container-id-123"));
     }
     #[test]
     fn project_name_normalization_and_short_output() {

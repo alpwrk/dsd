@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.42] - 2026-12-22
+### Fixed
+- **Auto-create missing bind-mount host directories** (`backend/src/compose.rs`): `compose_cmd_status` now creates missing host bind-mount directories (absolute, relative, and long-syntax `type: bind`) before running `up` — fixing Podman `statfs ...: no such file or directory` errors on stacks like Nextcloud. When running as `root` for a non-root stack owner (e.g. `rootless`), newly created directories are `chown`ed to that owner.
+- **Website** (`site/index.html`): bumped displayed version to `v0.1.42`.
+
 ## [0.1.41] - 2026-12-22
 ### Fixed
 - **Docker Hardened Images (`dhi/*`) qualification & search ordering** (`backend/src/compose.rs`, `backend/src/handlers.rs`): `qualify_image` now maps `dhi/*` and `docker.io/dhi/*` references to `dhi.io/*` instead of `docker.io/dhi/*`, and Docker Hub search results de-prioritize `dhi/*` entries so official/public images aren't buried below gated images.
