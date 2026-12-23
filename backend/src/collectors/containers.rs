@@ -528,7 +528,8 @@ fn map_container(v: &Value, rt: &RuntimeInfo, update: Option<bool>) -> Container
         .map(|s| s.trim_start_matches('/').to_string())
         .unwrap_or_else(|| id.chars().take(12).collect());
     let image = v.get("Image").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let state = v.get("State").and_then(|x| x.as_str()).unwrap_or("unknown").to_string();
+    let state = v.get("State").and_then(Value::as_str).map(str::trim)
+        .filter(|s| !s.is_empty()).unwrap_or("unknown").to_ascii_lowercase();
     let status = v.get("Status").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let created = v.get("Created").and_then(|x| x.as_i64()).unwrap_or(0);
     let mut ports = Vec::new();
@@ -556,6 +557,8 @@ fn map_container(v: &Value, rt: &RuntimeInfo, update: Option<bool>) -> Container
         .and_then(|x| x.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
+    let path_label = |key: &str| labels?.get(key)?.as_str()
+        .map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
     let compose_service = labels
         .and_then(|l| l.get("com.docker.compose.service").or_else(|| l.get("io.podman.compose.service")))
         .and_then(|x| x.as_str())
@@ -587,6 +590,8 @@ fn map_container(v: &Value, rt: &RuntimeInfo, update: Option<bool>) -> Container
         owner: rt.owner.clone(),
         stack,
         compose_service,
+        compose_working_dir: path_label("com.docker.compose.project.working_dir"),
+        compose_config_files: path_label("com.docker.compose.project.config_files"),
         health,
         exit_code,
         command,
