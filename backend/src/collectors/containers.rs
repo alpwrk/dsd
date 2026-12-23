@@ -1826,6 +1826,49 @@ mod tests {
     }
 
     #[test]
+    fn compose_paths_take_priority_over_project_names() {
+        use crate::compose::container_belongs_to_stack;
+        let rt = RuntimeInfo {
+            id: "docker-system".into(), engine: "docker".into(), scope: "system".into(),
+            owner: "root".into(), uid: Some(0), socket: "/var/run/docker.sock".into(),
+            available: true, version: None, error: None,
+        };
+        let dir = Path::new("/var/lib/dsd/stacks/site-prod");
+        let other = Path::new("/var/lib/dsd/stacks/site");
+        let mut row = json!({
+            "Names": ["/site-web-1"], "State": " Running ", "Status": "Up 5 hours (healthy)",
+            "Labels": {
+                "com.docker.compose.project": "site",
+                "com.docker.compose.project.working_dir": dir,
+                "com.docker.compose.project.config_files": dir.join("compose.yaml")
+            }
+        });
+        let c = map_container(&row, &rt, None);
+        assert_eq!(c.state, "running");
+        assert_eq!(c.health.as_deref(), Some("healthy"));
+        assert!(!serde_json::to_string(&c).unwrap().contains("/var/lib/dsd"));
+        for (working_dir, files) in [
+            (Some(dir), Some("/var/lib/dsd/stacks/site-prod/compose.yaml")),
+            (None, Some("/var/lib/dsd/stacks/site-prod/compose.yaml")),
+            (Some(dir), Some("base.yaml, compose.yaml")),
+            (Some(dir), None),
+            (Some(other), Some("/var/lib/dsd/stacks/site-prod/compose.yaml")),
+        ] {
+            row["Labels"]["com.docker.compose.project.working_dir"] = json!(working_dir);
+            row["Labels"]["com.docker.compose.project.config_files"] = json!(files);
+            let c = map_container(&row, &rt, None);
+            assert!(container_belongs_to_stack(&c, dir));
+            assert!(!container_belongs_to_stack(&c, other));
+        }
+        let podman = RuntimeInfo { engine: "podman".into(), ..rt };
+        row["Labels"] = json!({"io.podman.compose.project": "site"});
+        let c = map_container(&row, &podman, None);
+        assert!(container_belongs_to_stack(&c, other));
+        assert!(container_belongs_to_stack(&c, Path::new("/stacks/Site")));
+        assert!(!container_belongs_to_stack(&c, dir));
+    }
+
+    #[test]
     fn map_container_does_not_fake_stack_from_oci_title() {
         let rt = RuntimeInfo {
             id: "docker-system".into(), engine: "docker".into(), scope: "system".into(),
